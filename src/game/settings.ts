@@ -1,0 +1,112 @@
+import type { Action, Settings } from "./types";
+import { VIEW_MODES, WORLD_THEMES } from "./types";
+
+export const DEFAULT_BINDINGS: Record<Action, string[]> = {
+  pitchUp: ["KeyS", "ArrowDown"],
+  pitchDown: ["KeyW", "ArrowUp"],
+  rollLeft: ["KeyA", "ArrowLeft"],
+  rollRight: ["KeyD", "ArrowRight"],
+  yawLeft: ["KeyQ"],
+  yawRight: ["KeyE"],
+  throttleUp: ["ShiftLeft", "ShiftRight", "Equal"],
+  throttleDown: ["ControlLeft", "ControlRight", "Minus"],
+  afterburner: ["Space"],
+  view: ["KeyC"],
+  map: ["KeyM"],
+  pause: ["KeyP", "Escape"],
+  guide: ["KeyH"],
+  fullscreen: ["KeyF"],
+  theme: ["KeyT"],
+  gear: ["KeyG"],
+  mute: ["KeyN"],
+};
+
+export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
+  return {
+    quality: "auto",
+    bloom: !isTouch,
+    motionBlur: false,
+    showFps: false,
+    volume: { master: 0.8, engine: 0.8, effects: 0.9, music: 0.35 },
+    muted: false,
+    music: false,
+    bindings: structuredClone(DEFAULT_BINDINGS),
+    invertY: false,
+    sensitivity: { pitch: 1, roll: 1, yaw: 1 },
+    mouseFlight: false,
+    gamepad: true,
+    controlScheme: "auto",
+    touch: {
+      steer: "joystick",
+      size: 1,
+      opacity: 0.7,
+      sensitivity: 1,
+      deadZone: 0.08,
+      haptics: true,
+      layout: {
+        stick: { x: 0, y: 0, hidden: false },
+        throttle: { x: 0, y: 0, hidden: false },
+        yaw: { x: 0, y: 0, hidden: false },
+        buttons: { x: 0, y: 0, hidden: false },
+      },
+    },
+    view: "chase-near",
+    worldTheme: "morning",
+    uiTheme: "nepal",
+    hudColor: "green",
+    colorBlind: false,
+    units: { speed: "kmh", alt: "m" },
+    language: "en",
+    orientation: "landscape",
+    copilotVoice: false,
+    hints: true,
+    startLocation: "kathmandu",
+    tutorialDone: false,
+    ...(isLowEnd ? { bloom: false } : {}),
+  };
+}
+
+/**
+ * Deep-merges stored values over defaults, keeping only keys that exist in the defaults and
+ * whose types match. Protects against corrupted, partial or old-schema data.
+ */
+export function sanitize<T>(defaults: T, stored: unknown): T {
+  if (stored === null || typeof stored !== typeof defaults) return defaults;
+  if (Array.isArray(defaults)) {
+    if (!Array.isArray(stored)) return defaults;
+    return stored.filter((v) => typeof v === typeof (defaults[0] ?? v)) as T;
+  }
+  if (typeof defaults === "object" && defaults !== null) {
+    const out = { ...defaults } as Record<string, unknown>;
+    const src = stored as Record<string, unknown>;
+    for (const k of Object.keys(out)) if (k in src) out[k] = sanitize((defaults as Record<string, unknown>)[k], src[k]);
+    return out as T;
+  }
+  if (typeof defaults === "number" && !Number.isFinite(stored as number)) return defaults;
+  return stored as T;
+}
+
+const ENUMS: Partial<Record<keyof Settings, readonly string[]>> = {
+  quality: ["auto", "low", "medium", "high"],
+  view: VIEW_MODES,
+  worldTheme: WORLD_THEMES,
+  uiTheme: ["nepal", "dark", "light", "contrast"],
+  hudColor: ["green", "amber", "cyan"],
+  language: ["en", "ne"],
+  orientation: ["landscape", "any"],
+  startLocation: ["kathmandu", "lukla", "pokhara-air", "everest-air"],
+  controlScheme: ["auto", "keyboard", "touch"],
+};
+
+/** sanitize() plus enum checks, so an unknown stored value falls back to its default. */
+export function sanitizeSettings(defaults: Settings, stored: unknown): Settings {
+  const s = sanitize(defaults, stored);
+  const rec = s as unknown as Record<string, unknown>;
+  for (const [k, allowed] of Object.entries(ENUMS)) {
+    if (!allowed!.includes(rec[k] as string)) rec[k] = (defaults as unknown as Record<string, unknown>)[k];
+  }
+  if (!["joystick", "drag", "tilt"].includes(s.touch.steer)) s.touch.steer = defaults.touch.steer;
+  if (!["kmh", "mph"].includes(s.units.speed)) s.units.speed = "kmh";
+  if (!["m", "ft"].includes(s.units.alt)) s.units.alt = "m";
+  return s;
+}

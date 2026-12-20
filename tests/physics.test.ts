@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import {
+  airDensity, liftCoefficient, dragCoefficient, engineThrust, controlAuthority, stallSpeed, levelTopSpeed, waveDrag, msToKmh, JET,
+} from "../src/game/physics/aero";
+import { Aircraft } from "../src/game/physics/flight";
+import { HeightField } from "../src/game/terrain/heightfield";
+
+describe("aero helpers", () => {
+  it("air thins with altitude", () => {
+    expect(airDensity(0)).toBeCloseTo(1.225);
+    expect(airDensity(8500)).toBeCloseTo(1.225 / Math.E, 3);
+    expect(airDensity(-100)).toBeCloseTo(1.225);
+  });
+  it("lift is linear then drops after the stall", () => {
+    expect(liftCoefficient(0)).toBe(0);
+    expect(liftCoefficient(0.1)).toBeCloseTo(JET.clAlpha * 0.1);
+    expect(liftCoefficient(-0.1)).toBeCloseTo(-liftCoefficient(0.1));
+    expect(liftCoefficient(JET.alphaStall + 0.3)).toBeLessThan(liftCoefficient(JET.alphaStall));
+  });
+  it("drag grows with lift, transonic speed and gear", () => {
+    expect(dragCoefficient(1, 0.5, 0)).toBeGreaterThan(dragCoefficient(0, 0.5, 0));
+    expect(dragCoefficient(0, 1.0, 0)).toBeGreaterThan(dragCoefficient(0, 0.5, 0));
+    expect(dragCoefficient(0, 0.5, 1)).toBeGreaterThan(dragCoefficient(0, 0.5, 0));
+    expect(waveDrag(0.5)).toBe(0);
+  });
+  it("afterburner adds thrust and thrust lapses with altitude", () => {
+    expect(engineThrust(1, true, 1.225)).toBeGreaterThan(engineThrust(1, false, 1.225));
+    expect(engineThrust(1, false, airDensity(8000))).toBeLessThan(engineThrust(1, false, 1.225));
+    expect(engineThrust(0, false, 1.225)).toBe(0);
+  });
+  it("controls are mushy when slow and full when fast", () => {
+    expect(controlAuthority(0)).toBeCloseTo(0.12);
+    expect(controlAuthority(1e6)).toBe(1);
+  });
+  it("has fighter-like speeds", () => {
+    const vs = msToKmh(stallSpeed(0));
+    expect(vs).toBeGreaterThan(200);
+    expect(vs).toBeLessThan(300);
+    const dry = msToKmh(levelTopSpeed(0, 1, false)), ab = msToKmh(levelTopSpeed(0, 1, true));
+    expect(dry).toBeGreaterThan(1000);
+    expect(dry).toBeLessThan(1300);
+    expect(ab).toBeGreaterThan(dry + 150); // supersonic only with afterburner
+  });
+});
+
+/** Flat 1000 m terrain for flight tests. */
+function flatField(level = 50): HeightField {
+  const cols = 64, rows = 64;
+  const header = { cols, rows, cell: 2000, minX: -64000, minZ: -64000, lonW: 80, latN: 30, dLon: 0.01, dLat: 0.01, compression: 3 };
+  return new HeightField(header, new Float32Array(cols * rows).fill(level), new Uint8Array(cols * rows));
+}
+
+describe("Aircraft", () => {
+  const hf = flatField();
+  const neutral = { pitch: 0, roll: 0, yaw: 0, throttle: 0.8, afterburner: false };
+
+  it("takes off from a runway with full throttle and a gentle pull", () => {
+    const ac = new Aircraft();
+    ac.reset(0, 50 + 2.3, 0, 0, 0, true);
+    let airborneAt = -1;
+    for (let i = 0; i < 120 * 60; i++) {
+      const pull = ac.speed > 75 ? 0.6 : 0;
+      const r = ac.step(1 / 120, { ...neutral, throttle: 1, pitch: pull }, hf, false);
+      expect(r).not.toBe("crash");
+      if (!ac.onGround && airborneAt < 0) airborneAt = i / 120;
+      if (ac.agl > 200) break;
+    }
+    expect(airborneAt).toBeGreaterThan(5);
+    expect(airborneAt).toBeLessThan(40);
+    expect(ac.agl).toBeGreaterThan(200);
+    expect(ac.gearDown).toBe(false); // auto-retracted after climbing out
+  });
+
+  it("holds roughly level flight hands-off at cruise", () => {
+    const ac = new Aircraft();
+    ac.reset(0, 3000, 0, 0, 220, false);
+    for (let i = 0; i < 120 * 10; i++) ac.step(1 / 120, neutral, hf, false);
+    expect(Math.abs(ac.pos.y - 3000)).toBeLessThan(400);
+    expect(ac.speed).toBeGreaterThan(150);
+  });
+
+  it("turns when banked and pulled, respecting the G limit", () => {
+    const ac = new Aircraft();
+    ac.reset(0, 4000, 0, 0, 250, false);
+    const h0 = ac.headingDeg();
+    let maxG = 0;
+    for (let i = 0; i < 120 * 6; i++) {
+      const roll = Math.abs(ac.rollDeg()) < 70 ? 1 : 0;
+      ac.step(1 / 120, { ...neutral, throttle: 1, roll, pitch: 1 }, hf, false);
+      maxG = Math.max(maxG, ac.gForce);
+    }
+    const turned = Math.abs(((ac.headingDeg() - h0 + 540) % 360) - 180);
+    expect(turned).toBeGreaterThan(45);
+    expect(maxG).toBeLessThan(JET.maxG + 1);
+  });
+
+  it("crashes into terrain, or bounces in free flight", () => {
+    const dive = () => {
+      const ac = new Aircraft();
+      ac.reset(0, 250, 0, 0, 200, false);
+      ac.quat.setFromAxisAngle({ x: 1, y: 0, z: 0 } as never, -0.6);
+      ac.vel.set(0, -120, -160);
+      return ac;
+    };
+    let ac = dive(), result = "none";
+    for (let i = 0; i < 120 * 10 && result === "none"; i++) result = ac.step(1 / 120, neutral, hf, false);
+    expect(result).toBe("crash");
+    ac = dive();
+    result = "none";
+    for (let i = 0; i < 120 * 10 && result === "none"; i++) result = ac.step(1 / 120, neutral, hf, true);
+    expect(result).toBe("bump");
+    expect(ac.pos.y).toBeGreaterThan(50);
+  });
+
+  it("stalls when far too slow", () => {
+    const ac = new Aircraft();
+    ac.reset(0, 5000, 0, 0, 45, false);
+    let stalled = false;
+    for (let i = 0; i < 120 * 2; i++) { ac.step(1 / 120, { ...neutral, throttle: 0 }, hf, false); stalled ||= ac.stalling; }
+    expect(stalled).toBe(true);
+  });
+});

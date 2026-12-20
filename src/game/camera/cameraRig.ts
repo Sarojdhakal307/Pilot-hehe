@@ -1,0 +1,199 @@
+import * as THREE from "three";
+import type { ViewMode } from "../types";
+import type { HeightField } from "../terrain/heightfield";
+import { clamp, damp, easeInOut, valueNoise } from "../core/math";
+
+export interface CameraTarget {
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  vel: THREE.Vector3;
+  speed: number;
+  afterburner: boolean;
+  gForce: number;
+  agl: number;
+}
+
+const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _up = new THREE.Vector3();
+const _fwd = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+
+/** Third-person, cockpit and cinematic cameras with eased transitions between them. */
+export class CameraRig {
+  readonly camera: THREE.PerspectiveCamera;
+  mode: ViewMode = "chase-near";
+  /** Free-look drag angles. */
+  readonly look = { yaw: 0, pitch: 0.12 };
+  private rigQuat = new THREE.Quaternion();
+  private fromOffset = new THREE.Vector3();
+  private fromQuat = new THREE.Quaternion();
+  private fromFov = 60;
+  private transT = 1;
+  private targetPos = new THREE.Vector3();
+  private targetQuat = new THREE.Quaternion();
+  private targetFov = 60;
+  private impulse = 0;
+  private time = 0;
+  private cine = { timer: 0, flyby: false, spot: new THREE.Vector3(), angle: 0, spotTimer: 0 };
+  private initialized = false;
+
+  constructor(aspect: number) {
+    this.camera = new THREE.PerspectiveCamera(62, aspect, 1, 140000);
+  }
+
+  get hideJet(): boolean {
+    return this.mode === "cockpit" && this.transT > 0.6;
+  }
+
+  setMode(mode: ViewMode, jetPos: THREE.Vector3, instant = false): void {
+    if (mode === this.mode && !instant) return;
+    this.fromOffset.copy(this.camera.position).sub(jetPos);
+    this.fromQuat.copy(this.camera.quaternion);
+    this.fromFov = this.camera.fov;
+    this.mode = mode;
+    this.transT = instant || !this.initialized ? 1 : 0;
+    this.cine.timer = 0;
+    this.cine.spotTimer = 0;
+  }
+
+  shake(amount: number): void {
+    this.impulse = Math.min(3, this.impulse + amount);
+  }
+
+  dragLook(dx: number, dy: number): void {
+    this.look.yaw -= dx * 0.005;
+    this.look.pitch = clamp(this.look.pitch + dy * 0.004, -1.2, 1.3);
+  }
+
+  update(dt: number, t: CameraTarget, hf: HeightField | null): void {
+    this.time += dt;
+    if (!this.initialized) {
+      this.rigQuat.copy(t.quat);
+      this.initialized = true;
+    }
+    // orientation lag for chase views (no positional lag, so speed never stretches the camera away)
+    this.rigQuat.slerp(t.quat, damp(5.5, dt));
+    _fwd.set(0, 0, -1).applyQuaternion(t.quat);
+    const speedK = clamp((t.speed - 120) / 380, 0, 1);
+    let fov = 60;
+
+    switch (this.mode) {
+      case "chase-near":
+      case "chase-far": {
+        const far = this.mode === "chase-far";
+        _v.set(0, far ? 7.5 : 3.4, (far ? 40 : 17) + speedK * (far ? 6 : 3)).applyQuaternion(this.rigQuat);
+        this.targetPos.copy(t.pos).add(_v);
+        _v2.set(0, 0, -30).applyQuaternion(this.rigQuat).add(t.pos);
+        _up.set(0, 1, 0).applyQuaternion(this.rigQuat).lerp(WORLD_UP, 0.55).normalize();
+        this.lookAt(this.targetPos, _v2, _up);
+        fov = 60 + speedK * 13 + (t.afterburner ? 4 : 0);
+        break;
+      }
+      case "cockpit": {
+        _v.set(0, 0.95, -3.75).applyQuaternion(t.quat);
+        this.targetPos.copy(t.pos).add(_v);
+        this.targetQuat.copy(t.quat);
+        fov = 72 + speedK * 8;
+        break;
+      }
+      case "wingtip": {
+        _v.set(-8.5, 1.3, 2.5).applyQuaternion(t.quat);
+        this.targetPos.copy(t.pos).add(_v);
+        _v2.set(1.5, 0, -14).applyQuaternion(t.quat).add(t.pos);
+        _up.set(0, 1, 0).applyQuaternion(t.quat);
+        this.lookAt(this.targetPos, _v2, _up);
+        fov = 58 + speedK * 8;
+        break;
+      }
+      case "topdown": {
+        this.targetPos.set(t.pos.x, t.pos.y + 240, t.pos.z);
+        _v2.copy(t.pos);
+        _up.set(_fwd.x, 0, _fwd.z);
+        if (_up.lengthSq() < 1e-4) _up.set(0, 0, -1);
+        _up.normalize();
+        this.lookAt(this.targetPos, _v2, _up);
+        fov = 55;
+        break;
+      }
+      case "cinematic": {
+        this.updateCinematic(dt, t, hf);
+        fov = this.cine.flyby ? 38 : 50;
+        break;
+      }
+      case "freelook": {
+        _e.set(this.look.pitch, this.look.yaw, 0, "YXZ");
+        _q.setFromEuler(_e);
+        _v.set(0, 0, 24).applyQuaternion(_q).applyQuaternion(this.rigQuat);
+        this.targetPos.copy(t.pos).add(_v);
+        _up.set(0, 1, 0).applyQuaternion(this.rigQuat).lerp(WORLD_UP, 0.7).normalize();
+        this.lookAt(this.targetPos, t.pos, _up);
+        fov = 60;
+        break;
+      }
+    }
+    this.targetFov = fov;
+
+    // keep the camera above the ground
+    if (hf) {
+      const g = hf.heightAt(this.targetPos.x, this.targetPos.z) + 2.5;
+      if (this.targetPos.y < g) this.targetPos.y = g;
+    }
+
+    // blend from the previous view (offset relative to the jet so speed doesn't matter)
+    if (this.transT < 1) {
+      this.transT = Math.min(1, this.transT + dt / 0.9);
+      const k = easeInOut(this.transT);
+      _v.copy(this.fromOffset).add(t.pos).lerp(this.targetPos, k);
+      this.camera.position.copy(_v);
+      this.camera.quaternion.copy(this.fromQuat).slerp(this.targetQuat, k);
+      this.camera.fov = this.fromFov + (this.targetFov - this.fromFov) * k;
+    } else {
+      this.camera.position.copy(this.targetPos);
+      this.camera.quaternion.copy(this.targetQuat);
+      this.camera.fov += (this.targetFov - this.camera.fov) * damp(3, dt);
+    }
+
+    // shake: speed buffeting, afterburner rumble, low-level turbulence, G and impulses
+    this.impulse = Math.max(0, this.impulse - dt * 1.8);
+    const amp = speedK * 0.0025 + (t.afterburner ? 0.003 : 0) + (t.agl < 150 ? (1 - t.agl / 150) * speedK * 0.004 : 0)
+      + Math.max(0, t.gForce - 5) * 0.0008 + this.impulse * 0.02;
+    if (amp > 0 && this.mode !== "topdown") {
+      const s = this.time * 18;
+      _e.set(valueNoise(s, 1.3) * amp, valueNoise(s, 7.9) * amp, valueNoise(s, 4.1) * amp * 0.6, "YXZ");
+      _q.setFromEuler(_e);
+      this.camera.quaternion.multiply(_q);
+    }
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+  }
+
+  private lookAt(eye: THREE.Vector3, target: THREE.Vector3, up: THREE.Vector3): void {
+    _m.lookAt(eye, target, up);
+    this.targetQuat.setFromRotationMatrix(_m);
+  }
+
+  private updateCinematic(dt: number, t: CameraTarget, hf: HeightField | null): void {
+    const c = this.cine;
+    c.timer += dt;
+    if (c.timer > 14) { c.timer = 0; c.flyby = !c.flyby; c.spotTimer = 0; }
+    if (c.flyby) {
+      c.spotTimer -= dt;
+      if (c.spotTimer <= 0) {
+        // park the camera ahead of the jet, off to one side, and let it fly past
+        const lead = Math.max(120, t.speed * 3);
+        _v.copy(t.vel).setY(0);
+        if (_v.lengthSq() < 1) _v.copy(_fwd).setY(0);
+        _v.normalize();
+        _v2.set(-_v.z, 0, _v.x);
+        c.spot.copy(t.pos).addScaledVector(_v, lead).addScaledVector(_v2, (Math.random() > 0.5 ? 1 : -1) * 45);
+        c.spot.y = t.pos.y + 10;
+        if (hf) c.spot.y = Math.max(c.spot.y, hf.heightAt(c.spot.x, c.spot.z) + 8);
+        c.spotTimer = Math.max(4, (lead * 2) / Math.max(t.speed, 30));
+      }
+      this.targetPos.copy(c.spot);
+    } else {
+      c.angle += dt * 0.22;
+      this.targetPos.set(t.pos.x + Math.cos(c.angle) * 30, t.pos.y - 2 + Math.sin(c.angle * 0.7) * 4, t.pos.z + Math.sin(c.angle) * 30);
+    }
+    this.lookAt(this.targetPos, t.pos, WORLD_UP);
+  }
+}

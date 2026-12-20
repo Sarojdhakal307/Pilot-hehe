@@ -1,0 +1,1084 @@
+import * as THREE from "three";
+import { Emitter } from "./core/events";
+import { clamp, damp, DEG, lerp, angleDiff, wrap360 } from "./core/math";
+import type {
+  EngineEvents, GameMode, Settings, StartLocation, Telemetry, ViewMode, WorldThemeId, FlightRecord, Action,
+} from "./types";
+import { VIEW_MODES, WORLD_THEMES } from "./types";
+import { loadTerrain } from "./terrain/format";
+import { HeightField, applyFlatZones } from "./terrain/heightfield";
+import { TerrainSystem } from "./terrain/chunks";
+import { createTerrainMaterials, MAX_CITIES } from "./terrain/material";
+import { Environment } from "./effects/environment";
+import { createNoiseTexture } from "./effects/noiseTexture";
+import { Sky } from "./effects/sky";
+import { Clouds, SnowPlumes, createPuffTexture } from "./effects/clouds";
+import { Explosion, Snowfall, SpeedLines } from "./effects/particles";
+import { Trail } from "./effects/trails";
+import { Trees, CityLights, Runways, Beacons } from "./effects/ground";
+import { PostFX } from "./effects/postfx";
+import { Aircraft } from "./physics/flight";
+import { msToKmh } from "./physics/aero";
+import { JetModel } from "./aircraft/jetModel";
+import { CameraRig } from "./camera/cameraRig";
+import { Input } from "./input/input";
+import { AudioSystem } from "./audio/audio";
+import { ScoreKeeper, HIMAL_FIRST_VISIT, HIMAL_LOW_PASS, LANDMARK_FIRST_VISIT, MISSION_COMPLETE } from "./scoring/scoring";
+import { QualityManager, TIERS } from "./quality/quality";
+import { HIMALS, PLACES, CITIES, type Place } from "./himals/himals";
+import { geoToWorld, runwaysWorld, runwayZones, crestLine, headingVector, type RunwayWorld } from "./world/world";
+
+const STEP = 1 / 120;
+const SCORE_ATTACK_SECONDS = 300;
+const REPLAY_SECONDS = 20;
+const REPLAY_HZ = 30;
+
+export interface PlaceWorld extends Place {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Implemented by the React HUD; called once per rendered frame with mutable data (no allocations). */
+export interface HudSink {
+  update(t: Telemetry, labels: Float32Array, fx: ScreenFx, dt: number): void;
+}
+
+export interface ScreenFx {
+  sunX: number;
+  sunY: number;
+  sunVis: number;
+  gTunnel: number; // 0..1 grey-out at high G
+  redout: number; // 0..1 at strong negative G
+  flash: number; // crash / sonic boom flash
+}
+
+export interface EngineOptions {
+  container: HTMLElement;
+  settings: Settings;
+  isMobile: boolean;
+  terrainUrl: string;
+}
+
+type State = "loading" | "attract" | "playing" | "paused" | "crashed" | "ended" | "replay";
+
+const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _euler = new THREE.Euler(0, 0, 0, "YXZ");
+const _up = new THREE.Vector3(), _right = new THREE.Vector3(), _fwd = new THREE.Vector3();
+const COMPASS = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+
+export class Engine {
+  readonly events = new Emitter<EngineEvents>();
+  readonly input = new Input();
+  readonly audio = new AudioSystem();
+  readonly telemetry: Telemetry = {
+    score: 0, multiplier: 1, combo: 0, agl: 0, msl: 0, speed: 0, heading: 0, pitch: 0, roll: 0, throttle: 0, afterburner: false,
+    gForce: 1, gearDown: true, onGround: false, stall: false, pullUp: false, outOfBounds: false, mach: 0, fps: 60, timeLeft: -1,
+    x: 0, z: 0, nearest: null, visited: 0, totalHimals: HIMALS.length,
+  };
+  readonly fx: ScreenFx = { sunX: 0, sunY: 0, sunVis: 0, gTunnel: 0, redout: 0, flash: 0 };
+  /** Per place: screen x, screen y (CSS px), visible (0/1), distance (m). */
+  labels = new Float32Array(PLACES.length * 4);
+  places: PlaceWorld[] = [];
+  runways: RunwayWorld[] = [];
+  hf: HeightField | null = null;
+  state: State = "loading";
+  mode: GameMode = "free";
+  /** Visited flags for PLACES in the current run. */
+  visited: boolean[] = PLACES.map(() => false);
+
+  private settings: Settings;
+  private opts: EngineOptions;
+  private renderer!: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private rig: CameraRig;
+  private env = new Environment();
+  private terrain: TerrainSystem | null = null;
+  private terrainUniforms: ReturnType<typeof createTerrainMaterials>["uniforms"] | null = null;
+  private disposables: Array<{ dispose(): void }> = [];
+  private sky!: Sky;
+  private clouds!: Clouds;
+  private plumes: SnowPlumes | null = null;
+  private explosion!: Explosion;
+  private snow!: Snowfall;
+  private speedLines!: SpeedLines;
+  private trailL!: Trail;
+  private trailR!: Trail;
+  private contrail!: Trail;
+  private trees!: Trees;
+  private cityLights: CityLights | null = null;
+  private runwayFx: Runways | null = null;
+  private beacons: Beacons | null = null;
+  private post: PostFX | null = null;
+  private jet = new JetModel();
+  private ac = new Aircraft();
+  private quality: QualityManager;
+  private score: ScoreKeeper;
+  private hud: HudSink | null = null;
+  private raf = 0;
+  private last = 0;
+  private acc = 0;
+  private time = 0;
+  private disposed = false;
+  private abort = new AbortController();
+  private resizeObs: ResizeObserver | null = null;
+  private renderPos = new THREE.Vector3();
+  private renderQuat = new THREE.Quaternion();
+  private viewport = { w: 1, h: 1 };
+  private lastRebake = 0;
+  private pausedFrame = 0;
+
+  // run state
+  private runTime = 0;
+  private stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0 };
+  private valleyTimer = 0;
+  private valley = false;
+  private pullUpTimer = 0;
+  private boomArmed = true;
+  private crashTimer = 0;
+  private landedTimer = 0;
+  private completeTimer = -1;
+  private hintTimer = 0;
+  private highTimer = 0;
+  private stallHintAt = -99;
+  private hapticAt = -99;
+  private touchedDown = false;
+  private runEnded = false;
+
+  // attract mode
+  private attractCurve: THREE.CatmullRomCurve3 | null = null;
+  private attractT = 0;
+  private attractY = 4000;
+  private attractBank = 0;
+  private attractPrevHeading = 0;
+
+  // replay ring buffer: x y z qx qy qz qw
+  private replayBuf = new Float32Array(REPLAY_SECONDS * REPLAY_HZ * 7);
+  private replayHead = 0;
+  private replayCount = 0;
+  private replayAcc = 0;
+  private replayT = 0;
+  private replayFrom: State = "ended";
+
+  constructor(opts: EngineOptions) {
+    this.opts = opts;
+    this.settings = opts.settings;
+    this.quality = new QualityManager(opts.settings.quality, opts.isMobile);
+    this.rig = new CameraRig(1);
+    this.score = new ScoreKeeper((text, points, kind) => {
+      this.events.emit("popup", { text, points, kind });
+      if (kind !== "warn") this.audio.bonus();
+    });
+  }
+
+  // ---------------------------------------------------------------- lifecycle
+
+  async init(): Promise<void> {
+    const { container } = this.opts;
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.opts.isMobile, powerPreference: "high-performance", stencil: false, preserveDrawingBuffer: false,
+    });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    const canvas = this.renderer.domElement;
+    canvas.style.width = "100%";
+    canvas.style.height = "100%";
+    canvas.style.display = "block";
+    canvas.style.touchAction = "none";
+    container.appendChild(canvas);
+    canvas.addEventListener("webglcontextlost", this.onContextLost);
+    canvas.addEventListener("webglcontextrestored", this.onContextRestored);
+    canvas.addEventListener("pointerdown", this.onCanvasPointerDown);
+    window.addEventListener("pointermove", this.onCanvasPointerMove);
+    window.addEventListener("pointerup", this.onCanvasPointerUp);
+
+    this.scene.fog = this.env.fog;
+    this.scene.add(this.env.sunLight, this.env.sunLight.target, this.env.hemiLight, this.rig.camera);
+    this.env.setTheme(this.settings.worldTheme, true);
+    this.input.applySettings(this.settings);
+    this.input.attach(window);
+    this.input.onAction = (a) => this.handleAction(a);
+
+    this.resizeObs = new ResizeObserver(() => this.resize());
+    this.resizeObs.observe(container);
+    this.resize();
+
+    this.events.emit("progress", { value: 0.02, label: "Downloading Himalayan terrain…" });
+    const data = await loadTerrain(this.opts.terrainUrl, (f) => this.events.emit("progress", { value: 0.02 + f * 0.6, label: "Downloading Himalayan terrain…" }), this.abort.signal);
+    if (this.disposed) return;
+    this.events.emit("progress", { value: 0.64, label: "Shaping the mountains…" });
+    await new Promise((r) => setTimeout(r, 0));
+
+    const zones = runwayZones(data.header);
+    applyFlatZones(data.header, data.heights, zones);
+    const hf = new HeightField(data.header, data.heights, data.water, zones);
+    this.hf = hf;
+    this.runways = runwaysWorld(data.header);
+    this.places = PLACES.map((p) => this.placeWorld(hf, p));
+    this.buildWorld(hf, data.water);
+    this.events.emit("progress", { value: 0.7, label: "Building terrain…" });
+
+    // start the loop (menu flyover) and wait until the first terrain rings have streamed in
+    this.startAttract();
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+    await new Promise<void>((resolve) => {
+      const id = window.setInterval(() => {
+        this.events.emit("progress", { value: 0.7 + this.terrain!.initialProgress * 0.28, label: "Building terrain…" });
+      }, 150);
+      const done = () => { clearInterval(id); resolve(); };
+      this.abort.signal.addEventListener("abort", done);
+      this.terrain!.onInitialReady = done;
+    });
+    if (this.disposed) return;
+    this.events.emit("progress", { value: 1, label: "Ready" });
+    this.events.emit("ready", undefined);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.abort.abort();
+    cancelAnimationFrame(this.raf);
+    this.resizeObs?.disconnect();
+    this.input.detach();
+    this.audio.dispose();
+    window.removeEventListener("pointermove", this.onCanvasPointerMove);
+    window.removeEventListener("pointerup", this.onCanvasPointerUp);
+    if (this.renderer) {
+      const c = this.renderer.domElement;
+      c.removeEventListener("webglcontextlost", this.onContextLost);
+      c.removeEventListener("webglcontextrestored", this.onContextRestored);
+      c.removeEventListener("pointerdown", this.onCanvasPointerDown);
+    }
+    this.terrain?.dispose();
+    for (const d of this.disposables) d.dispose();
+    this.jet.dispose();
+    this.post?.dispose();
+    if (this.renderer) {
+      this.renderer.dispose();
+      this.renderer.forceContextLoss();
+      this.renderer.domElement.remove();
+    }
+    this.events.clear();
+    this.scene.clear();
+  }
+
+  setHud(h: HudSink | null): void {
+    this.hud = h;
+  }
+
+  private placeWorld(hf: HeightField, p: Place): PlaceWorld {
+    const w = geoToWorld(hf.header, p.lon, p.lat);
+    let x = w.x, z = w.z, y = hf.heightAt(x, z);
+    if (p.kind === "himal") {
+      // snap to the highest terrain nearby (the grid smooths summits slightly off their true spot)
+      for (let dz = -1500; dz <= 1500; dz += 150) for (let dx = -1500; dx <= 1500; dx += 150) {
+        const h = hf.heightAt(w.x + dx, w.z + dz);
+        if (h > y) { y = h; x = w.x + dx; z = w.z + dz; }
+      }
+    }
+    return { ...p, x, y, z };
+  }
+
+  private buildWorld(hf: HeightField, water: Uint8Array): void {
+    const tier = TIERS[this.quality.tier];
+    const noise = createNoiseTexture();
+    const puff = createPuffTexture();
+    this.disposables.push(noise, puff);
+    const mats = createTerrainMaterials(this.env, hf.header, water, noise);
+    this.terrainUniforms = mats.uniforms;
+    this.disposables.push(mats.near, mats.far, mats.waterTex);
+    const cities = CITIES.slice(0, MAX_CITIES).map((c) => {
+      const p = geoToWorld(hf.header, c.lon, c.lat);
+      return { x: p.x, z: p.z, r: (c.r * 1000) / hf.header.compression, lights: c.lights };
+    });
+    cities.forEach((c, i) => mats.uniforms.uCities.value[i].set(c.x, c.z, c.r, 0));
+    const crest = crestLine(hf.header);
+    mats.uniforms.uCrest.value.set(crest.a, crest.b);
+    const cityDiscs = new Float32Array(cities.flatMap((c) => [c.x, c.z, c.r * 0.7]));
+    this.terrain = new TerrainSystem(hf, mats.near, mats.far, tier.terrain, cityDiscs);
+    this.scene.add(this.terrain.group);
+    this.env.update(0, 0);
+    this.terrain.setSun(this.env.uniforms.uSunDir.value);
+    this.env.bakedSun.copy(this.env.uniforms.uSunDir.value);
+
+    this.sky = new Sky(this.env);
+    this.clouds = new Clouds(this.env, puff);
+    this.explosion = new Explosion(this.env, puff);
+    this.snow = new Snowfall(this.env);
+    this.speedLines = new SpeedLines(this.env);
+    this.trailL = new Trail(70, 0.35, 1.6, 0xffffff);
+    this.trailR = new Trail(70, 0.35, 1.6, 0xffffff);
+    this.contrail = new Trail(120, 1.2, 6, 0xf4f6fa, 0.08);
+    this.trees = new Trees(tier.trees);
+    this.cityLights = new CityLights(this.env, hf, cities, tier.villages);
+    this.runwayFx = new Runways(this.runways);
+    const himalPlaces = this.places.filter((p) => p.kind === "himal");
+    this.plumes = new SnowPlumes(this.env, puff, himalPlaces.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
+    this.beacons = new Beacons(this.places.map((p) => new THREE.Vector3(p.x, p.y + 50, p.z)));
+    for (const o of [this.sky.mesh, this.clouds.mesh, this.explosion.mesh, this.snow.points, this.speedLines.mesh, this.trailL.mesh,
+      this.trailR.mesh, this.contrail.mesh, this.trees.group, this.cityLights.points, this.runwayFx.group, this.plumes.mesh, this.beacons.group, this.jet.group]) {
+      this.scene.add(o);
+    }
+    this.disposables.push(this.sky, this.clouds, this.explosion, this.snow, this.speedLines, this.trailL, this.trailR, this.contrail,
+      this.trees, this.cityLights, this.runwayFx, this.plumes, this.beacons);
+    this.applyTier();
+  }
+
+  // ---------------------------------------------------------------- settings / quality
+
+  applySettings(s: Settings): void {
+    const prev = this.settings;
+    this.settings = s;
+    this.input.applySettings(s);
+    this.audio.setVolumes(s);
+    if (s.quality !== prev.quality) {
+      this.quality.setPreset(s.quality, this.opts.isMobile);
+      this.applyTier();
+    }
+    if (this.post) {
+      this.post.bloom = s.bloom ? this.env.params.bloom : 0;
+      this.post.blur = 0;
+    }
+    if (s.worldTheme !== this.env.theme) this.env.setTheme(s.worldTheme);
+    if (s.view !== this.rig.mode && (this.state === "playing" || this.state === "paused")) this.rig.setMode(s.view, this.ac.pos);
+  }
+
+  private applyTier(): void {
+    const tier = TIERS[this.quality.tier];
+    this.terrain?.setQuality(tier.terrain);
+    this.trees?.setCapacity(tier.trees);
+    if (this.plumes) this.plumes.mesh.visible = tier.plumes;
+    this.rig.camera.far = tier.far;
+    this.env.uniforms.uFar.value = tier.far;
+    if (tier.postfx && !this.post && this.renderer) {
+      this.post = new PostFX(this.renderer, tier.msaa);
+    } else if (!tier.postfx && this.post) {
+      this.post.dispose();
+      this.post = null;
+    }
+    if (this.post) this.post.bloom = this.settings.bloom ? this.env.params.bloom : 0;
+    this.resize();
+    this.events.emit("qualityChanged", { tier: this.quality.tier, scale: this.quality.scale });
+  }
+
+  private resize(): void {
+    if (!this.renderer) return;
+    const el = this.opts.container;
+    const w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight);
+    this.viewport.w = w;
+    this.viewport.h = h;
+    const cap = Math.min(TIERS[this.quality.tier].pixelRatioCap, this.opts.isMobile ? 1.5 : 2);
+    const pr = Math.min(window.devicePixelRatio || 1, cap) * this.quality.scale;
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(w, h, false);
+    this.rig.camera.aspect = w / h;
+    this.rig.camera.updateProjectionMatrix();
+    this.post?.setSize(Math.floor(w * pr), Math.floor(h * pr));
+  }
+
+  // ---------------------------------------------------------------- runs
+
+  startRun(mode: GameMode, start: StartLocation): void {
+    const hf = this.hf;
+    if (!hf) return;
+    this.mode = mode;
+    let x = 0, z = 0, y = 0, heading = 0, speed = 0, onGround = true;
+    if (start === "kathmandu" || start === "lukla") {
+      const r = this.runways.find((rw) => rw.id === start)!;
+      const d = headingVector(r.heading);
+      x = r.x - d.x * (r.length / 2 - 120);
+      z = r.z - d.z * (r.length / 2 - 120);
+      heading = r.heading;
+      y = hf.heightAt(x, z) + 2.3;
+    } else {
+      const p = this.places.find((pl) => pl.id === (start === "pokhara-air" ? "pokhara" : "lukla"))!;
+      x = p.x;
+      z = p.z;
+      heading = start === "pokhara-air" ? 0 : 35 * DEG;
+      // clear everything along the first 6 km of the flight path (Khumbu walls rise fast)
+      const d = headingVector(heading);
+      let clear = hf.heightAt(x, z) + 700;
+      for (let s = 0; s <= 6000; s += 250) {
+        for (const side of [-600, 0, 600]) {
+          clear = Math.max(clear, hf.heightAt(x + d.x * s - d.z * side, z + d.z * s + d.x * side) + 350);
+        }
+      }
+      y = clear;
+      speed = 190;
+      onGround = false;
+    }
+    this.ac.reset(x, y, z, heading, speed, onGround);
+    this.input.reset(onGround ? 0 : 0.75);
+    this.score.reset();
+    // the landmark you start at counts as already visited: no free bonus for spawning there
+    this.visited = this.places.map((p) => p.kind !== "himal" && Math.hypot(x - p.x, z - p.z) < 2600);
+    this.runTime = 0;
+    this.stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0 };
+    this.crashTimer = 0;
+    this.landedTimer = 0;
+    this.completeTimer = -1;
+    this.hintTimer = 8;
+    this.highTimer = 0;
+    this.touchedDown = false;
+    this.runEnded = false;
+    this.boomArmed = true;
+    this.replayCount = 0;
+    this.replayHead = 0;
+    this.trailL.clear();
+    this.trailR.clear();
+    this.contrail.clear();
+    this.jet.group.visible = true;
+    this.acc = 0;
+    this.renderPos.copy(this.ac.pos);
+    this.renderQuat.copy(this.ac.quat);
+    this.rig.setMode(this.settings.view, this.ac.pos, true);
+    this.state = "playing";
+    this.input.flightEnabled = true;
+    this.input.actionsEnabled = true;
+    this.audio.unlock();
+    const where = start === "kathmandu" ? "Kathmandu runway 02" : start === "lukla" ? "Lukla runway 06" : "the air";
+    this.events.emit("hint", { text: onGround ? `Cleared for take-off from ${where}. Full throttle, then pull up gently.` : "You have control. Dive low for maximum points!" });
+  }
+
+  pause(): void {
+    if (this.state !== "playing") return;
+    this.state = "paused";
+    this.input.flightEnabled = false;
+    this.audio.setWarning(false);
+  }
+
+  resume(): void {
+    if (this.state !== "paused") return;
+    this.state = "playing";
+    this.input.flightEnabled = true;
+    this.last = performance.now();
+  }
+
+  /** Ends the current run on request (pause menu). */
+  endRun(): void {
+    if (this.state === "playing" || this.state === "paused") this.finish("ended");
+  }
+
+  /** Back to the menu flyover. */
+  toMenu(): void {
+    this.input.flightEnabled = false;
+    this.input.actionsEnabled = false;
+    this.audio.setWarning(false);
+    this.startAttract();
+  }
+
+  get isRunning(): boolean {
+    return this.state === "playing" || this.state === "paused";
+  }
+
+  cycleView(): ViewMode {
+    const i = VIEW_MODES.indexOf(this.rig.mode);
+    return VIEW_MODES[(i + 1) % VIEW_MODES.length];
+  }
+
+  nextTheme(): WorldThemeId {
+    const i = WORLD_THEMES.indexOf(this.env.theme);
+    return WORLD_THEMES[(i + 1) % WORLD_THEMES.length];
+  }
+
+  toggleGear(): void {
+    if (this.ac.onGround) return;
+    this.ac.gearDown = !this.ac.gearDown;
+    this.ac.autoGear = false;
+    this.audio.gear();
+  }
+
+  private handleAction(a: Action): void {
+    if (a === "gear") { if (this.state === "playing") this.toggleGear(); return; }
+    this.events.emit("action", a);
+  }
+
+  private finish(outcome: FlightRecord["outcome"]): void {
+    if (this.runEnded) return;
+    this.runEnded = true;
+    this.state = outcome === "crashed" ? "crashed" : "ended";
+    this.input.flightEnabled = false;
+    this.audio.setWarning(false);
+    const rec: FlightRecord = {
+      id: `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`,
+      date: Date.now(),
+      mode: this.mode,
+      score: Math.round(this.score.score),
+      duration: Math.round(this.runTime),
+      maxSpeed: Math.round(this.stats.maxSpeed),
+      minAgl: Number.isFinite(this.stats.minAgl) ? Math.round(this.stats.minAgl) : 0,
+      maxAgl: Math.round(this.stats.maxAgl),
+      himals: PLACES.filter((p, i) => this.visited[i] && p.kind === "himal").map((p) => p.id),
+      outcome,
+    };
+    this.events.emit("runEnd", { ...rec, newBest: false });
+  }
+
+  // ---------------------------------------------------------------- replay
+
+  startReplay(): boolean {
+    if (this.replayCount < REPLAY_HZ) return false;
+    this.replayFrom = this.state;
+    this.state = "replay";
+    this.replayT = 0;
+    this.jet.group.visible = true;
+    this.rig.setMode("cinematic", this.ac.pos, true);
+    return true;
+  }
+
+  stopReplay(): void {
+    if (this.state !== "replay") return;
+    this.state = this.replayFrom;
+    this.jet.group.visible = this.state !== "crashed";
+  }
+
+  private recordReplay(dt: number): void {
+    this.replayAcc += dt;
+    if (this.replayAcc < 1 / REPLAY_HZ) return;
+    this.replayAcc -= 1 / REPLAY_HZ;
+    const n = this.replayBuf.length / 7, o = this.replayHead * 7, p = this.ac.pos, q = this.ac.quat;
+    this.replayBuf[o] = p.x; this.replayBuf[o + 1] = p.y; this.replayBuf[o + 2] = p.z;
+    this.replayBuf[o + 3] = q.x; this.replayBuf[o + 4] = q.y; this.replayBuf[o + 5] = q.z; this.replayBuf[o + 6] = q.w;
+    this.replayHead = (this.replayHead + 1) % n;
+    this.replayCount = Math.min(n, this.replayCount + 1);
+  }
+
+  private updateReplay(dt: number): void {
+    const n = this.replayBuf.length / 7;
+    this.replayT += dt * REPLAY_HZ;
+    if (this.replayT >= this.replayCount - 1) {
+      if (this.replayFrom === "crashed") this.explosion.trigger(this.ac.pos);
+      this.replayT = 0;
+    }
+    const i0 = Math.floor(this.replayT), f = this.replayT - i0;
+    const start = (this.replayHead - this.replayCount + n) % n;
+    const a = ((start + i0) % n) * 7, b = ((start + i0 + 1) % n) * 7, B = this.replayBuf;
+    this.renderPos.set(lerp(B[a], B[b], f), lerp(B[a + 1], B[b + 1], f), lerp(B[a + 2], B[b + 2], f));
+    this.renderQuat.set(B[a + 3], B[a + 4], B[a + 5], B[a + 6]);
+    _q.set(B[b + 3], B[b + 4], B[b + 5], B[b + 6]);
+    this.renderQuat.slerp(_q, f);
+  }
+
+  // ---------------------------------------------------------------- attract mode
+
+  private startAttract(): void {
+    const hf = this.hf;
+    if (!hf) return;
+    this.state = "attract";
+    this.jet.group.visible = true;
+    if (!this.attractCurve) {
+      const pts: Array<[number, number]> = [
+        [86.6, 27.62], [86.8, 27.86], [86.98, 27.9], [87.2, 27.75], [86.95, 27.6], [86.35, 27.8], [85.8, 27.95], [85.4, 28.15],
+        [84.8, 28.3], [84.2, 28.35], [83.9, 28.15], [84.4, 27.9], [85.3, 27.75], [86.0, 27.6],
+      ];
+      this.attractCurve = new THREE.CatmullRomCurve3(pts.map(([lon, lat]) => { const p = geoToWorld(hf.header, lon, lat); return new THREE.Vector3(p.x, 0, p.z); }), true, "centripetal");
+      this.attractT = 0;
+    }
+    const p = this.attractCurve.getPointAt(this.attractT);
+    this.attractY = hf.heightAt(p.x, p.z) + 900;
+    this.rig.setMode("cinematic", p, true);
+  }
+
+  private updateAttract(dt: number): void {
+    const hf = this.hf!, curve = this.attractCurve!;
+    const len = curve.getLength();
+    const speed = 210;
+    this.attractT = (this.attractT + (speed * dt) / len) % 1;
+    const p = curve.getPointAt(this.attractT, _v);
+    const ahead = curve.getPointAt((this.attractT + 0.004) % 1, _v2);
+    // terrain following: look ahead for the highest ground
+    let maxH = 0;
+    for (let k = 0; k <= 4; k++) {
+      const t = (this.attractT + k * 0.0015) % 1;
+      const s = curve.getPointAt(t, _fwd);
+      maxH = Math.max(maxH, hf.heightAt(s.x, s.z));
+    }
+    const target = maxH + 750;
+    this.attractY += clamp(target - this.attractY, -40 * dt, 90 * dt);
+    p.y = this.attractY;
+    const heading = Math.atan2(ahead.x - p.x, -(ahead.z - p.z));
+    const turn = angleDiff(heading / DEG, this.attractPrevHeading / DEG) * DEG / Math.max(dt, 1e-3);
+    this.attractPrevHeading = heading;
+    this.attractBank += (clamp(-turn * 6, -1.1, 1.1) - this.attractBank) * damp(1.5, dt);
+    const climb = clamp((target - this.attractY) / 2000, -0.15, 0.25);
+    _euler.set(climb, -heading, this.attractBank, "YXZ");
+    _q.setFromEuler(_euler);
+    this.ac.prevPos.copy(this.ac.pos);
+    this.ac.pos.copy(p);
+    this.ac.vel.set(Math.sin(heading), 0, -Math.cos(heading)).multiplyScalar(speed);
+    this.ac.quat.copy(_q);
+    this.ac.gearDown = false;
+    this.ac.gearT = 0;
+    this.ac.throttle = 0.8;
+    this.ac.agl = p.y - hf.heightAt(p.x, p.z);
+    this.renderPos.copy(p);
+    this.renderQuat.copy(_q);
+  }
+
+  // ---------------------------------------------------------------- gameplay
+
+  private physicsStep(): void {
+    const hf = this.hf!;
+    const invulnerable = this.mode === "free";
+    const res = this.ac.step(STEP, this.input.controls, hf, invulnerable);
+    if (res === "crash") this.crash();
+    else if (res === "bump") {
+      this.rig.shake(1.5);
+      this.audio.thump();
+      this.events.emit("popup", { text: "TERRAIN!", points: 0, kind: "warn" });
+      this.haptic(120);
+    } else if (res === "touchdown") {
+      this.touchedDown = true;
+      this.rig.shake(0.4);
+      this.audio.thump();
+    }
+  }
+
+  private crash(): void {
+    if (this.state !== "playing") return;
+    this.state = "crashed";
+    this.crashTimer = 0;
+    this.explosion.trigger(this.ac.pos);
+    this.audio.explosion();
+    this.audio.setWarning(false);
+    this.rig.shake(3);
+    this.fx.flash = 1;
+    this.jet.group.visible = false;
+    this.input.flightEnabled = false;
+    this.haptic([80, 40, 200]);
+    this.events.emit("crash", undefined);
+    if (this.rig.mode !== "cinematic") this.rig.setMode("chase-far", this.ac.pos);
+  }
+
+  private haptic(pattern: number | number[]): void {
+    if (!this.settings.touch.haptics || this.time - this.hapticAt < 0.6) return;
+    this.hapticAt = this.time;
+    if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+      try { navigator.vibrate(pattern); } catch { /* unsupported */ }
+    }
+  }
+
+  private gameplay(dt: number): void {
+    const hf = this.hf!, ac = this.ac, t = this.telemetry;
+    this.runTime += dt;
+    const speedKmh = msToKmh(ac.speed);
+    const airborne = !ac.onGround;
+    if (airborne) {
+      this.stats.minAgl = Math.min(this.stats.minAgl, ac.agl);
+      this.stats.maxAgl = Math.max(this.stats.maxAgl, ac.agl);
+    }
+    this.stats.maxSpeed = Math.max(this.stats.maxSpeed, speedKmh);
+
+    // valley detection: terrain rising above us on both sides
+    this.valleyTimer -= dt;
+    if (this.valleyTimer <= 0) {
+      this.valleyTimer = 0.25;
+      this.valley = false;
+      if (airborne && ac.agl < 450) {
+        _fwd.set(0, 0, -1).applyQuaternion(ac.quat).setY(0).normalize();
+        const sx = -_fwd.z, sz = _fwd.x;
+        const side = (s: number) => Math.max(hf.heightAt(ac.pos.x + sx * 500 * s, ac.pos.z + sz * 500 * s), hf.heightAt(ac.pos.x + sx * 1300 * s, ac.pos.z + sz * 1300 * s));
+        this.valley = side(1) > ac.pos.y + 90 && side(-1) > ac.pos.y + 90;
+      }
+    }
+    this.score.update(dt, { agl: ac.agl, speedKmh, valley: this.valley, airborne });
+
+    // checkpoints
+    for (let i = 0; i < this.places.length; i++) {
+      if (this.visited[i]) continue;
+      const p = this.places[i];
+      const d = Math.hypot(ac.pos.x - p.x, ac.pos.z - p.z);
+      const ok = p.kind === "himal" ? d < 3000 && ac.pos.y < p.y + 2200 : d < 2600 && ac.agl < 1500;
+      if (!ok) continue;
+      this.visited[i] = true;
+      if (p.kind === "himal") {
+        this.score.addBonus(HIMAL_FIRST_VISIT, p.name.toUpperCase());
+        if (d < 1600 && ac.agl < 450) this.score.addBonus(HIMAL_LOW_PASS, "LOW PASS");
+      } else this.score.addBonus(LANDMARK_FIRST_VISIT, p.name.toUpperCase());
+      this.audio.chime();
+      this.haptic([40, 30, 40]);
+      this.events.emit("himal", { id: p.id, name: p.name, height: p.height });
+    }
+    const himalVisited = PLACES.reduce((n, p, i) => n + (p.kind === "himal" && this.visited[i] ? 1 : 0), 0);
+    if (this.mode === "mission" && himalVisited === HIMALS.length && this.completeTimer < 0) {
+      this.completeTimer = 0;
+      this.score.addBonus(MISSION_COMPLETE, "MISSION COMPLETE");
+    }
+    if (this.completeTimer >= 0) {
+      this.completeTimer += dt;
+      if (this.completeTimer > 4) this.finish("completed");
+    }
+    if (this.mode === "score" && this.runTime >= SCORE_ATTACK_SECONDS) this.finish("timeup");
+
+    // landing: rolled to a stop after having flown
+    if (ac.onGround && ac.everAirborne && this.touchedDown && ac.speed < 8) {
+      this.landedTimer += dt;
+      if (this.landedTimer > 1.2) {
+        this.score.addBonus(1500, "SAFE LANDING");
+        this.finish("landed");
+      }
+    } else this.landedTimer = 0;
+
+    // pull-up warning: predicted terrain impact along the velocity vector
+    this.pullUpTimer -= dt;
+    if (this.pullUpTimer <= 0) {
+      this.pullUpTimer = 1 / 15;
+      let warn = false;
+      const approach = ac.gearDown && ac.speed < 110;
+      if (airborne && !approach && ac.vel.y < 5) {
+        for (let s = 0.75; s <= 4; s += 0.75) {
+          const px = ac.pos.x + ac.vel.x * s, py = ac.pos.y + ac.vel.y * s, pz = ac.pos.z + ac.vel.z * s;
+          if (py < hf.heightAt(px, pz) + 12) { warn = true; break; }
+        }
+      }
+      if (warn && !t.pullUp) this.haptic(60);
+      t.pullUp = warn;
+      this.audio.setWarning(warn);
+    }
+    t.outOfBounds = !hf.inBounds(ac.pos.x, ac.pos.z, 6000);
+
+    // sonic boom on crossing Mach 1
+    if (ac.mach > 1.0 && this.boomArmed) {
+      this.boomArmed = false;
+      this.audio.sonicBoom();
+      this.rig.shake(1.2);
+      this.fx.flash = 0.35;
+      this.events.emit("popup", { text: "SONIC BOOM", points: 0, kind: "bonus" });
+    } else if (ac.mach < 0.95) this.boomArmed = true;
+
+    if (ac.stalling && airborne && this.time - this.stallHintAt > 10) {
+      this.stallHintAt = this.time;
+      this.events.emit("hint", { text: "Stall! Lower the nose and add throttle." });
+    }
+    this.copilot(dt);
+    this.recordReplay(dt);
+  }
+
+  private copilot(dt: number): void {
+    const ac = this.ac;
+    this.highTimer = ac.agl > 1200 && !ac.onGround ? this.highTimer + dt : 0;
+    this.hintTimer -= dt;
+    if (!this.settings.hints || this.hintTimer > 0 || ac.onGround) return;
+    this.hintTimer = 32;
+    if (this.highTimer > 20) {
+      this.events.emit("hint", { text: "Fly lower for more points — below 300 m above the ground scores ×5." });
+      return;
+    }
+    const n = this.telemetry.nearest;
+    if (n) {
+      const dir = COMPASS[Math.round(wrap360(n.bearing) / 45) % 8];
+      this.events.emit("hint", { text: `${n.name} is ${(n.dist / 1000).toFixed(0)} km ${dir}.` });
+    }
+  }
+
+  // ---------------------------------------------------------------- frame loop
+
+  private frame = (now: number) => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.frame);
+    let dt = (now - this.last) / 1000;
+    this.last = now;
+    if (!(dt > 0)) return;
+    dt = Math.min(dt, 0.1);
+    this.time += dt;
+
+    const qc = this.quality.sample(dt);
+    if (qc === "tier") this.applyTier();
+    else if (qc === "scale") this.resize();
+
+    // paused: render at a low rate to save battery
+    if (this.state === "paused") {
+      this.pausedFrame++;
+      if (this.pausedFrame % 6 !== 0) return;
+    }
+
+    this.input.update(dt);
+    const ac = this.ac;
+    if (this.state === "playing") {
+      this.acc += dt;
+      let steps = 0;
+      while (this.acc >= STEP && steps < 24 && this.state === "playing") {
+        this.physicsStep();
+        this.acc -= STEP;
+        steps++;
+      }
+      const alpha = clamp(this.acc / STEP, 0, 1);
+      this.renderPos.copy(ac.prevPos).lerp(ac.pos, alpha);
+      this.renderQuat.copy(ac.prevQuat).slerp(ac.quat, alpha);
+      if (this.state === "playing") this.gameplay(dt);
+    } else if (this.state === "attract") {
+      this.updateAttract(dt);
+    } else if (this.state === "crashed") {
+      this.crashTimer += dt;
+      if (this.crashTimer > 2.6 && !this.runEnded) this.finish("crashed");
+    } else if (this.state === "replay") {
+      this.updateReplay(dt);
+    }
+
+    this.updateWorld(dt);
+    this.updateTelemetry();
+    this.hud?.update(this.telemetry, this.labels, this.fx, dt);
+    this.audio.update({
+      active: this.state === "playing", throttle: ac.throttle, speedKmh: msToKmh(ac.speed), afterburner: ac.afterburner,
+      agl: ac.agl, gForce: ac.gForce,
+    });
+    this.render();
+  };
+
+  private updateWorld(dt: number): void {
+    const hf = this.hf;
+    if (!hf || !this.terrain) return;
+    const env = this.env, ac = this.ac;
+    env.update(dt, this.time);
+    const p = env.params;
+    // re-bake terrain shadows when the light has moved (rarely, and not mid-transition)
+    const threshold = env.theme === "auto" ? 9 * DEG : 2.5 * DEG;
+    if (this.time - this.lastRebake > 3 && env.bakedSun.angleTo(env.uniforms.uSunDir.value) > threshold) {
+      this.lastRebake = this.time;
+      env.bakedSun.copy(env.uniforms.uSunDir.value);
+      this.terrain.setSun(env.bakedSun);
+    }
+    this.renderer.toneMappingExposure = p.exposure;
+
+    // jet
+    const visibleJet = this.state !== "crashed" && !(this.state === "playing" && this.rig.hideJet) && !(this.state === "paused" && this.rig.hideJet);
+    this.jet.group.visible = visibleJet && this.state !== "loading";
+    this.jet.group.position.copy(this.renderPos);
+    this.jet.group.quaternion.copy(this.renderQuat);
+    this.jet.update(ac.surfaces, ac.gearT, ac.throttle, ac.afterburner || (this.state === "attract" && Math.sin(this.time * 0.2) > 0.85), this.time, p.night);
+
+    // camera
+    const camTarget = { pos: this.renderPos, quat: this.renderQuat, vel: ac.vel, speed: ac.speed, afterburner: ac.afterburner, gForce: ac.gForce, agl: ac.agl };
+    if (this.state === "crashed") { camTarget.speed = 0; camTarget.afterburner = false; }
+    this.rig.update(dt, camTarget, hf);
+    const cam = this.rig.camera;
+    env.placeSun(this.renderPos);
+
+    this.terrain.update(cam.position.x, cam.position.z);
+    this.trees.sync(this.terrain.treeVersion, (fn) => this.terrain!.forEachTrees(fn));
+    this.sky.update(cam);
+    const tier = TIERS[this.quality.tier];
+    this.clouds.set(p.clouds, p.cloudBase, tier.clouds);
+    this.snow.set(p.snowfall, this.viewport.h);
+    this.cityLights?.update(this.viewport.h * this.renderer.getPixelRatio(), p.night);
+    this.runwayFx?.setNight(p.night);
+    this.explosion.update(dt);
+    if (this.post) this.post.bloom = this.settings.bloom ? p.bloom : 0;
+
+    // terrain uniforms: jet shadow
+    const tu = this.terrainUniforms!;
+    tu.uJetPos.value.copy(this.renderPos);
+    _fwd.set(0, 0, -1).applyQuaternion(this.renderQuat);
+    _right.set(1, 0, 0).applyQuaternion(this.renderQuat);
+    tu.uJetFwd.value.copy(_fwd);
+    tu.uJetRight.value.copy(_right);
+    tu.uJetShadow.value = this.jet.group.visible ? clamp(1 - ac.agl / 700, 0, 1) * (1 - p.night * 0.8) : 0;
+
+    // speed effects
+    const flying = this.state === "playing" || this.state === "replay";
+    const speedKmh = msToKmh(ac.speed);
+    const lines = flying && this.rig.mode !== "topdown" ? clamp((speedKmh - 650) / 700, 0, 1) * 0.8 + (ac.afterburner ? 0.25 : 0) : 0;
+    this.speedLines.set(ac.speed, lines);
+    if (this.post) this.post.blur = this.settings.motionBlur && flying ? clamp((speedKmh - 500) / 900, 0, 1) : 0;
+
+    // wingtip vortices in hard pulls (also humid low flight), contrail up high
+    _up.set(0, 1, 0).applyQuaternion(this.renderQuat);
+    const vortex = flying && this.jet.group.visible ? clamp((Math.abs(ac.gForce) - 3.2) / 3, 0, 1) + (ac.agl < 120 && speedKmh > 800 ? 0.25 : 0) : 0;
+    _v.copy(this.jet.wingtipL).applyQuaternion(this.renderQuat).add(this.renderPos);
+    this.trailL.update(dt, _v, _up, vortex);
+    _v.copy(this.jet.wingtipR).applyQuaternion(this.renderQuat).add(this.renderPos);
+    this.trailR.update(dt, _v, _up, vortex);
+    _v.copy(this.jet.nozzle).applyQuaternion(this.renderQuat).add(this.renderPos);
+    const contrail = flying && this.jet.group.visible ? clamp((ac.pos.y - 8500) / 1500, 0, 1) : 0;
+    this.contrail.update(dt, _v, _up, contrail);
+
+    // beacons show unvisited himals in Mission mode (and on the menu flyover)
+    const himalFlags = this.visited;
+    this.beacons?.update(cam.position, himalFlags, this.state !== "attract" && this.mode === "mission");
+
+    // screen effects
+    const fx = this.fx;
+    fx.flash = Math.max(0, fx.flash - dt * 1.5);
+    fx.gTunnel += ((this.state === "playing" ? clamp((ac.gForce - 6.5) / 3, 0, 1) : 0) - fx.gTunnel) * damp(3, dt);
+    fx.redout += ((this.state === "playing" ? clamp((-ac.gForce - 1.5) / 2, 0, 1) : 0) - fx.redout) * damp(3, dt);
+    this.updateSunFlare();
+    this.updateLabels();
+  }
+
+  private updateSunFlare(): void {
+    const fx = this.fx, cam = this.rig.camera, hf = this.hf!;
+    const sun = this.env.uniforms.uSunDir.value;
+    _v.copy(sun).multiplyScalar(1000).add(cam.position).project(cam);
+    let vis = 0;
+    if (_v.z < 1 && Math.abs(_v.x) < 1.2 && Math.abs(_v.y) < 1.2 && sun.y > -0.02 && this.env.params.sunDisc > 0.5) {
+      vis = 1;
+      // occlusion by terrain: march toward the sun
+      for (let d = 200; d < 30000; d *= 1.6) {
+        const px = cam.position.x + sun.x * d, py = cam.position.y + sun.y * d, pz = cam.position.z + sun.z * d;
+        if (py < hf.heightAt(px, pz)) { vis = 0; break; }
+      }
+      vis *= 1 - clamp(Math.max(Math.abs(_v.x), Math.abs(_v.y)) - 0.8, 0, 0.4) / 0.4;
+    }
+    fx.sunVis += (vis - fx.sunVis) * 0.2;
+    fx.sunX = (_v.x * 0.5 + 0.5) * this.viewport.w;
+    fx.sunY = (-_v.y * 0.5 + 0.5) * this.viewport.h;
+  }
+
+  private updateLabels(): void {
+    const cam = this.rig.camera, L = this.labels;
+    for (let i = 0; i < this.places.length; i++) {
+      const p = this.places[i];
+      _v.set(p.x, p.y + 120, p.z);
+      const d = _v.distanceTo(cam.position);
+      _v.project(cam);
+      const visible = _v.z < 1 && Math.abs(_v.x) < 1.05 && Math.abs(_v.y) < 1.05 && d < (p.kind === "himal" ? 75000 : 25000) && this.state !== "loading";
+      L[i * 4] = (_v.x * 0.5 + 0.5) * this.viewport.w;
+      L[i * 4 + 1] = (-_v.y * 0.5 + 0.5) * this.viewport.h;
+      L[i * 4 + 2] = visible ? 1 : 0;
+      L[i * 4 + 3] = d;
+    }
+  }
+
+  private updateTelemetry(): void {
+    const t = this.telemetry, ac = this.ac;
+    t.score = this.score.score;
+    t.multiplier = this.score.multiplier;
+    t.combo = this.score.comboLevel;
+    t.agl = Math.max(0, ac.agl);
+    t.msl = ac.pos.y;
+    t.speed = msToKmh(ac.speed);
+    t.heading = ac.headingDeg();
+    t.pitch = ac.pitchDeg();
+    t.roll = ac.rollDeg();
+    t.throttle = ac.throttle;
+    t.afterburner = ac.afterburner;
+    t.gForce = ac.gForce;
+    t.gearDown = ac.gearDown;
+    t.onGround = ac.onGround;
+    t.stall = ac.stalling && !ac.onGround && this.state === "playing";
+    t.mach = ac.mach;
+    t.fps = this.quality.fps;
+    t.timeLeft = this.mode === "score" && this.isRunning ? Math.max(0, SCORE_ATTACK_SECONDS - this.runTime) : -1;
+    t.x = ac.pos.x;
+    t.z = ac.pos.z;
+    if (this.state !== "playing") { t.pullUp = false; }
+    // nearest unvisited himal
+    let best = -1, bestD = Infinity, visited = 0;
+    for (let i = 0; i < this.places.length; i++) {
+      const p = this.places[i];
+      if (p.kind !== "himal") continue;
+      if (this.visited[i]) { visited++; continue; }
+      const d = Math.hypot(p.x - ac.pos.x, p.z - ac.pos.z);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    t.visited = visited;
+    if (best >= 0) {
+      const p = this.places[best];
+      const brg = wrap360(Math.atan2(p.x - ac.pos.x, -(p.z - ac.pos.z)) / DEG);
+      t.nearest = t.nearest ?? { id: "", name: "", dist: 0, bearing: 0, height: 0 };
+      t.nearest.id = p.id;
+      t.nearest.name = p.name;
+      t.nearest.dist = bestD;
+      t.nearest.bearing = brg;
+      t.nearest.height = p.height;
+    } else t.nearest = null;
+  }
+
+  private render(): void {
+    if (this.state === "loading" && !this.terrain) return;
+    this.renderer.info.autoReset = false;
+    this.renderer.info.reset();
+    if (this.post) this.post.render(this.scene, this.rig.camera, this.env.params.exposure);
+    else {
+      this.renderer.setRenderTarget(null);
+      this.renderer.render(this.scene, this.rig.camera);
+    }
+  }
+
+  // ---------------------------------------------------------------- misc handlers
+
+  private dragging: number | null = null;
+  private lastPointer = { x: 0, y: 0 };
+  private onCanvasPointerDown = (e: PointerEvent) => {
+    if (this.rig.mode !== "freelook") return;
+    this.dragging = e.pointerId;
+    this.lastPointer.x = e.clientX;
+    this.lastPointer.y = e.clientY;
+  };
+  private onCanvasPointerMove = (e: PointerEvent) => {
+    if (this.dragging !== e.pointerId) return;
+    this.rig.dragLook(e.clientX - this.lastPointer.x, e.clientY - this.lastPointer.y);
+    this.lastPointer.x = e.clientX;
+    this.lastPointer.y = e.clientY;
+  };
+  private onCanvasPointerUp = (e: PointerEvent) => {
+    if (this.dragging === e.pointerId) this.dragging = null;
+  };
+
+  private onContextLost = (e: Event) => {
+    e.preventDefault();
+    cancelAnimationFrame(this.raf);
+    this.events.emit("contextLost", true);
+  };
+  private onContextRestored = () => {
+    this.last = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+    this.events.emit("contextLost", false);
+  };
+
+  /** World bounds and a shaded-relief image for the minimap and big map. */
+  createMapImage(width = 640): { canvas: HTMLCanvasElement; minX: number; minZ: number; maxX: number; maxZ: number } | null {
+    const hf = this.hf;
+    if (!hf) return null;
+    const height = Math.round((width * (hf.maxZ - hf.minZ)) / (hf.maxX - hf.minX));
+    const c = document.createElement("canvas");
+    c.width = width;
+    c.height = height;
+    const g = c.getContext("2d")!;
+    const img = g.createImageData(width, height);
+    const sx = (hf.cols - 1) / (width - 1), sz = (hf.rows - 1) / (height - 1);
+    const H = hf.heights, W = hf.water, cols = hf.cols;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = Math.min(hf.cols - 2, Math.round(x * sx)), j = Math.min(hf.rows - 2, Math.round(y * sz));
+        const k = j * cols + i;
+        const h = H[k];
+        const shade = clamp(1 + (H[k] - H[k + cols + 1]) / 250, 0.55, 1.35);
+        let r: number, gg: number, b: number;
+        if (h < 300) { r = 120; gg = 150; b = 80; }
+        else if (h < 1500) { const f = (h - 300) / 1200; r = 120 - f * 50; gg = 150 - f * 40; b = 80 - f * 30; }
+        else if (h < 3500) { const f = (h - 1500) / 2000; r = 70 + f * 70; gg = 110 + f * 10; b = 50 + f * 50; }
+        else if (h < 5200) { const f = (h - 3500) / 1700; r = 140 + f * 40; gg = 120 + f * 40; b = 100 + f * 50; }
+        else { r = 235; gg = 238; b = 245; }
+        const w = W[k];
+        if (w > 100) { r = 60; gg = 120; b = 170; }
+        const o = (y * width + x) * 4;
+        img.data[o] = clamp(r * shade, 0, 255);
+        img.data[o + 1] = clamp(gg * shade, 0, 255);
+        img.data[o + 2] = clamp(b * shade, 0, 255);
+        img.data[o + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+    return { canvas: c, minX: hf.minX, minZ: hf.minZ, maxX: hf.maxX, maxZ: hf.maxZ };
+  }
+
+  /** For the HUD's heading-relative arrows: the world position of a place. */
+  placeById(id: string): PlaceWorld | undefined {
+    return this.places.find((p) => p.id === id);
+  }
+
+  get viewMode(): ViewMode {
+    return this.rig.mode;
+  }
+
+  get qualityTier(): number {
+    return this.quality.tier;
+  }
+
+  /** Debug counters for the FPS overlay. */
+  debugInfo(): string {
+    const info = this.renderer?.info;
+    return `${TIERS[this.quality.tier].name} ×${this.quality.scale.toFixed(2)} · ${info?.render.calls ?? 0} draws · ${this.terrain?.visibleChunks ?? 0} chunks`;
+  }
+}

@@ -1,0 +1,118 @@
+import * as THREE from "three";
+import type { WorldThemeId } from "../types";
+import { themeParams, blendThemes, cloneTheme, baseTheme, type ThemeParams } from "../world/themes";
+import { DEG } from "../core/math";
+
+/**
+ * Owns the time-of-day/weather state. Its uniforms are shared by reference with every custom
+ * material, so one write per frame updates terrain, sky, clouds and water together.
+ */
+export class Environment {
+  readonly uniforms = {
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+    uSunColor: { value: new THREE.Color() },
+    uFogColor: { value: new THREE.Color() },
+    uFogDensity: { value: 5e-5 },
+    uFogFalloff: { value: 1 / 2500 },
+    uFar: { value: 120000 },
+    uSkyZenith: { value: new THREE.Color() },
+    uSkyHorizon: { value: new THREE.Color() },
+    uAmbSky: { value: new THREE.Color() },
+    uAmbGround: { value: new THREE.Color() },
+    uStars: { value: 0 },
+    uNight: { value: 0 },
+    uTime: { value: 0 },
+    uSnowLine: { value: 5100 },
+    uSnowCover: { value: 0 },
+    uSunDisc: { value: 1 },
+    uCloudColor: { value: new THREE.Color() },
+  };
+  readonly sunLight = new THREE.DirectionalLight(0xffffff, 1);
+  readonly hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
+  readonly fog = new THREE.FogExp2(0xaaaaaa, 0.00004);
+
+  params: ThemeParams = cloneTheme(baseTheme("noon"));
+  private from: ThemeParams = cloneTheme(this.params);
+  private target: ThemeParams = cloneTheme(this.params);
+  private blend = 1;
+  private themeId: WorldThemeId = "noon";
+  private autoTime = 0;
+  /** Light direction the baked terrain shadows were made for. */
+  readonly bakedSun = new THREE.Vector3(0, 1, 0);
+
+  constructor() {
+    this.sunLight.position.set(0, 1, 0);
+    this.sunLight.target.position.set(0, 0, 0);
+  }
+
+  setTheme(id: WorldThemeId, instant = false): void {
+    this.themeId = id;
+    this.from = cloneTheme(this.params);
+    themeParams(id, this.autoTime, this.target);
+    this.blend = instant ? 1 : 0;
+    if (instant) this.params = cloneTheme(this.target);
+  }
+
+  get theme(): WorldThemeId {
+    return this.themeId;
+  }
+
+  /** Advances transitions and the auto day cycle, then writes uniforms and lights. */
+  update(dt: number, time: number): void {
+    this.uniforms.uTime.value = time;
+    if (this.themeId === "auto") {
+      this.autoTime += dt;
+      themeParams("auto", this.autoTime, this.target);
+    }
+    if (this.blend < 1) {
+      this.blend = Math.min(1, this.blend + dt / 2.2);
+      const s = this.blend * this.blend * (3 - 2 * this.blend);
+      blendThemes(this.from, this.target, s, this.params);
+    } else {
+      blendThemes(this.target, this.target, 0, this.params);
+    }
+    this.apply();
+  }
+
+  private apply(): void {
+    const p = this.params, u = this.uniforms;
+    const el = p.sunElev * DEG, az = p.sunAzim * DEG;
+    u.uSunDir.value.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).normalize();
+    u.uSunColor.value.setRGB(p.sunColor[0], p.sunColor[1], p.sunColor[2]);
+    u.uFogColor.value.setRGB(p.fogColor[0], p.fogColor[1], p.fogColor[2]);
+    u.uFogDensity.value = p.fogDensity;
+    u.uFogFalloff.value = p.fogFalloff;
+    u.uSkyZenith.value.setRGB(p.skyZenith[0], p.skyZenith[1], p.skyZenith[2]);
+    u.uSkyHorizon.value.setRGB(p.skyHorizon[0], p.skyHorizon[1], p.skyHorizon[2]);
+    u.uAmbSky.value.setRGB(p.ambSky[0], p.ambSky[1], p.ambSky[2]);
+    u.uAmbGround.value.setRGB(p.ambGround[0], p.ambGround[1], p.ambGround[2]);
+    u.uStars.value = p.stars;
+    u.uNight.value = p.night;
+    u.uSnowLine.value = p.snowLine;
+    u.uSnowCover.value = p.snowCover;
+    u.uSunDisc.value = p.sunDisc;
+    u.uCloudColor.value.setRGB(p.cloudColor[0], p.cloudColor[1], p.cloudColor[2]);
+
+    // Lights for the standard materials (jet, trees). Intensities are tuned to match the terrain shader.
+    this.sunLight.color.setRGB(p.sunColor[0], p.sunColor[1], p.sunColor[2]);
+    this.sunLight.intensity = 1.4;
+    this.hemiLight.color.setRGB(p.ambSky[0], p.ambSky[1], p.ambSky[2]);
+    this.hemiLight.groundColor.setRGB(p.ambGround[0], p.ambGround[1], p.ambGround[2]);
+    this.hemiLight.intensity = 1.6;
+    this.fog.color.setRGB(p.fogColor[0], p.fogColor[1], p.fogColor[2]);
+    this.fog.density = p.fogDensity * 1.2;
+  }
+
+  /** Places the directional light relative to a focus point (only direction matters without shadow maps). */
+  placeSun(focus: THREE.Vector3): void {
+    const d = this.uniforms.uSunDir.value;
+    this.sunLight.position.set(focus.x + d.x * 1000, focus.y + d.y * 1000, focus.z + d.z * 1000);
+    this.sunLight.target.position.copy(focus);
+    this.sunLight.target.updateMatrixWorld();
+  }
+
+  /** True when the light has moved enough since the last bake to justify re-baking terrain shadows. */
+  sunNeedsRebake(): boolean {
+    return this.bakedSun.angleTo(this.uniforms.uSunDir.value) > 2.5 * DEG;
+  }
+}

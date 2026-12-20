@@ -1,0 +1,198 @@
+@import "tailwindcss";
+
+/* ---------- UI themes (data-ui on <html>) ---------- */
+:root,
+[data-ui="nepal"] {
+  --bg: #0b1430;
+  --panel: rgba(12, 22, 52, 0.86);
+  --panel-2: rgba(255, 255, 255, 0.06);
+  --border: rgba(255, 255, 255, 0.14);
+  --text: #f4f6ff;
+  --muted: #aab4d4;
+  --accent: #dc143c; /* crimson */
+  --accent-2: #2f6fe0; /* flag blue, lifted for contrast */
+  --accent-text: #ffffff;
+  --good: #3ddc84;
+  --warn: #ff3b3b;
+  --gold: #ffc531;
+}
+[data-ui="dark"] {
+  --bg: #07080b;
+  --panel: rgba(18, 20, 26, 0.9);
+  --panel-2: rgba(255, 255, 255, 0.05);
+  --border: rgba(255, 255, 255, 0.1);
+  --text: #eceff4;
+  --muted: #9aa3b2;
+  --accent: #5b8cff;
+  --accent-2: #8a5bff;
+  --accent-text: #ffffff;
+}
+[data-ui="light"] {
+  --bg: #eef2f8;
+  --panel: rgba(255, 255, 255, 0.92);
+  --panel-2: rgba(10, 20, 50, 0.05);
+  --border: rgba(10, 20, 50, 0.14);
+  --text: #121a2e;
+  --muted: #4c5875;
+  --accent: #c8102e;
+  --accent-2: #003893;
+  --accent-text: #ffffff;
+  --good: #11833f;
+  --warn: #c41d1d;
+  --gold: #a86b00;
+}
+[data-ui="contrast"] {
+  --bg: #000;
+  --panel: #000;
+  --panel-2: #111;
+  --border: #fff;
+  --text: #fff;
+  --muted: #fff;
+  --accent: #ffea00;
+  --accent-2: #00e5ff;
+  --accent-text: #000;
+  --good: #00ff6a;
+  --warn: #ff4040;
+  --gold: #ffea00;
+}
+/* colour-blind friendly: blue/orange instead of green/red */
+[data-cb="true"] {
+  --good: #3fa7ff;
+  --warn: #ff9f1c;
+}
+
+/* ---------- HUD colour (data-hud) ---------- */
+:root,
+[data-hud="green"] { --hud: #5dff9b; --hud-dim: rgba(93, 255, 155, 0.35); }
+[data-hud="amber"] { --hud: #ffc23c; --hud-dim: rgba(255, 194, 60, 0.35); }
+[data-hud="cyan"] { --hud: #4fe9ff; --hud-dim: rgba(79, 233, 255, 0.35); }
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Devanagari", "Noto Sans", sans-serif;
+  transition: background-color 0.4s ease, color 0.4s ease;
+}
+
+.game-root {
+  position: fixed;
+  inset: 0;
+  touch-action: none;
+  overscroll-behavior: none;
+}
+
+/* ---------- reusable UI pieces ---------- */
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(14px) saturate(1.2);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  transition: background-color 0.4s ease, border-color 0.4s ease;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.6rem 1.1rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: transform 0.12s ease, background-color 0.2s ease, border-color 0.2s ease;
+}
+.btn:hover { border-color: var(--accent); }
+.btn:active { transform: scale(0.97); }
+.btn:focus-visible, .tab:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent-2); outline-offset: 2px; }
+.btn-primary {
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 70%, var(--accent-2)));
+  color: var(--accent-text);
+  border-color: transparent;
+}
+.btn-ghost { background: transparent; }
+.tab {
+  padding: 0.5rem 0.9rem;
+  border-radius: 10px;
+  color: var(--muted);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tab[aria-selected="true"] { background: var(--panel-2); color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
+.field-label { color: var(--muted); font-size: 0.85rem; }
+input[type="range"] { accent-color: var(--accent); width: 100%; }
+select {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.45rem 0.6rem;
+  min-height: 40px;
+}
+select option { background: #111a33; color: #fff; }
+.scroll-y { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; }
+
+/* ---------- screen transitions ---------- */
+@keyframes fade-up {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+.screen-enter { animation: fade-up 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.fade-in { animation: fade-in 0.4s ease both; }
+
+/* ---------- HUD ---------- */
+.hud { color: var(--hud); text-shadow: 0 0 6px rgba(0, 0, 0, 0.55), 0 0 2px rgba(0, 0, 0, 0.8); font-variant-numeric: tabular-nums; }
+.hud-box { border: 1.5px solid var(--hud-dim); border-radius: 8px; background: rgba(0, 0, 0, 0.22); }
+.hud-label { font-size: 10px; letter-spacing: 0.14em; opacity: 0.8; }
+
+@keyframes popup {
+  0% { opacity: 0; transform: translate(-50%, 8px) scale(0.8); }
+  15% { opacity: 1; transform: translate(-50%, 0) scale(1.08); }
+  30% { transform: translate(-50%, 0) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -60px) scale(1); }
+}
+.popup { position: absolute; left: 50%; white-space: nowrap; font-weight: 800; animation: popup 1.6s ease-out forwards; }
+@keyframes blink { 50% { opacity: 0.15; } }
+.blink { animation: blink 0.5s steps(1) infinite; }
+@keyframes toast { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: none; } }
+.toast { animation: toast 0.3s ease both; }
+
+/* safe-area helpers for notched phones */
+.safe-t { padding-top: max(10px, env(safe-area-inset-top)); }
+.safe-b { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+.safe-l { padding-left: max(10px, env(safe-area-inset-left)); }
+.safe-r { padding-right: max(10px, env(safe-area-inset-right)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-enter, .fade-in, .toast { animation: none; }
+}
+
+/* compact HUD on short landscape phones */
+@media (max-height: 520px) { .hud-compact { zoom: 0.8; } }
+@media (max-height: 400px) { .hud-compact { zoom: 0.66; } }
+
+/* landscape phones: the main menu must fit in ~360px of height */
+@media (max-height: 500px) {
+  .main-menu h1 { font-size: 2.75rem; line-height: 1; }
+  .main-menu p { font-size: 0.9rem; margin-top: 0.25rem; }
+  .main-menu .menu-body { gap: 0.75rem; }
+  .main-menu nav, .main-menu nav > div { gap: 0.45rem; }
+  .main-menu .btn { min-height: 38px; padding: 0.35rem 0.9rem; }
+  .main-menu .btn-primary { height: 2.75rem; font-size: 1rem; }
+}

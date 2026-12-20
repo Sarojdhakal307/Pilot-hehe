@@ -1,0 +1,35 @@
+{
+  "name": "himal-jet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Himal Jet: a fighter jet flight game over a real-elevation map of Nepal.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "test": "vitest run",
+    "terrain": "node scripts/build-terrain.mjs"
+  },
+  "dependencies": {
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "@types/three": "0.187.0",
+    "eslint": "^9",
+    "eslint-config-next": "16.5.3",
+    "playwright-core": "1.66.1",
+    "pngjs": "7.0.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "^5",
+    "vitest": "5.1.2"
+  },
+  "packageManager": "pnpm@10.22.0"
+}

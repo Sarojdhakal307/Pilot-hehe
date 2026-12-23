@@ -42,6 +42,14 @@ export class AudioSystem {
   private drone: { osc: OscillatorNode[]; gain: GainNode } | null = null;
   private delay!: DelayNode;
   private volumes = { master: 0.8, engine: 0.8, effects: 0.9, music: 0.35, muted: false };
+  // combat cockpit tones
+  private lockOsc: OscillatorNode | null = null;
+  private lockGain: GainNode | null = null;
+  private lockLfo: OscillatorNode | null = null;
+  private lockLfoGain: GainNode | null = null;
+  private warnLevel = 0;
+  private nextWarn = 0;
+  private warnHigh = false;
   private hidden = false;
 
   get ready(): boolean {
@@ -194,6 +202,12 @@ export class AudioSystem {
     const low = f.active && f.agl < 120 ? (1 - f.agl / 120) * speed : 0;
     this.whooshGain.gain.setTargetAtTime(low * 0.16, t, 0.12);
 
+    if (this.warnLevel > 0 && t >= this.nextWarn) {
+      // radar warning: faster and higher as the missile closes
+      this.tone(this.warnHigh ? 1720 : 1320, 0.07, 0.16 + this.warnLevel * 0.1, "square", t);
+      this.warnHigh = !this.warnHigh;
+      this.nextWarn = t + Math.max(0.09, 0.5 - this.warnLevel * 0.42);
+    }
     if (this.warnOn && t >= this.nextBeep) {
       this.tone(1046, 0.09, 0.22, "square", t);
       this.tone(1046, 0.09, 0.22, "square", t + 0.16);
@@ -285,6 +299,89 @@ export class AudioSystem {
     this.tone(120, 0.12, 0.12, "square", t + 1.3);
   }
 
+  // ---------------------------------------------------------------- combat
+
+  /** One gun burst from our own nose cannon: a short, tearing buzz. */
+  gun(): void {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    this.burst(0.09, 0.32, 2600, 700, t, "bandpass");
+    this.tone(95, 0.08, 0.22, "sawtooth", t);
+  }
+
+  /** Someone else's gun, quieter with distance. */
+  gunDistant(dist: number): void {
+    if (!this.ready) return;
+    const v = Math.max(0, 1 - dist / 2500) * 0.16;
+    if (v > 0.01) this.burst(0.12, v, 900, 300, this.ctx!.currentTime);
+  }
+
+  hitTaken(): void {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    this.burst(0.25, 0.55, 1800, 120, t);
+    this.tone(70, 0.2, 0.4, "square", t);
+  }
+
+  hitConfirm(): void {
+    if (!this.ready) return;
+    this.tone(2200, 0.04, 0.09, "sine", this.ctx!.currentTime);
+  }
+
+  missileLaunch(): void {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    this.burst(1.6, 0.5, 4000, 300, t);
+    this.burst(0.3, 0.35, 800, 100, t);
+  }
+
+  flare(): void {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    for (let i = 0; i < 3; i++) this.burst(0.12, 0.18, 3000, 900, t + i * 0.07, "highpass");
+  }
+
+  /** Missile seeker: a pulsing growl while searching, a steady high tone when locked. */
+  setLockTone(state: "none" | "seek" | "locked"): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (!this.lockOsc) {
+      this.lockOsc = ctx.createOscillator();
+      this.lockOsc.type = "sine";
+      this.lockGain = ctx.createGain();
+      this.lockGain.gain.value = 0;
+      this.lockLfo = ctx.createOscillator();
+      this.lockLfo.frequency.value = 9;
+      this.lockLfoGain = ctx.createGain();
+      this.lockLfoGain.gain.value = 0;
+      this.lockLfo.connect(this.lockLfoGain).connect(this.lockGain.gain);
+      this.lockOsc.connect(this.lockGain).connect(this.fxBus);
+      this.lockOsc.start();
+      this.lockLfo.start();
+      this.sources.push(this.lockOsc, this.lockLfo);
+    }
+    const t = ctx.currentTime;
+    const g = this.lockGain!.gain, lfo = this.lockLfoGain!.gain, f = this.lockOsc.frequency;
+    if (state === "none") { g.setTargetAtTime(0, t, 0.03); lfo.setTargetAtTime(0, t, 0.03); return; }
+    if (state === "seek") { f.setTargetAtTime(820, t, 0.02); g.setTargetAtTime(0.05, t, 0.03); lfo.setTargetAtTime(0.05, t, 0.03); return; }
+    f.setTargetAtTime(1650, t, 0.02);
+    lfo.setTargetAtTime(0, t, 0.02);
+    g.setTargetAtTime(0.085, t, 0.02);
+  }
+
+  /** Incoming missile warning, 0 (off) … 1 (imminent). */
+  setMissileWarning(level: number): void {
+    this.warnLevel = level;
+  }
+
+  /** Radio squelch: the click and hiss at the start or end of someone's transmission. */
+  squelch(open: boolean): void {
+    if (!this.ready) return;
+    const t = this.ctx!.currentTime;
+    this.burst(open ? 0.08 : 0.16, 0.12, 4000, 1500, t, "bandpass");
+    this.tone(open ? 1200 : 900, 0.03, 0.06, "square", t);
+  }
+
   private setMusic(on: boolean): void {
     if (on === this.musicOn || !this.ctx) { this.musicOn = on; return; }
     this.musicOn = on;
@@ -342,6 +439,8 @@ export class AudioSystem {
     if (!this.ctx) return;
     for (const s of this.sources) { try { s.stop(); } catch { /* already stopped */ } }
     this.sources = [];
+    this.lockOsc = this.lockLfo = null;
+    this.lockGain = this.lockLfoGain = null;
     void this.ctx.close();
     this.ctx = null;
   }

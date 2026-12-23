@@ -18,7 +18,7 @@ import { Trail } from "./effects/trails";
 import { Trees, CityLights, Runways, Beacons } from "./effects/ground";
 import { PostFX } from "./effects/postfx";
 import { Aircraft } from "./physics/flight";
-import { msToKmh } from "./physics/aero";
+import { msToKmh, speedOfSound } from "./physics/aero";
 import { JetModel } from "./aircraft/jetModel";
 import { CameraRig } from "./camera/cameraRig";
 import { Input } from "./input/input";
@@ -31,8 +31,14 @@ import { Gates } from "./race/gates";
 import { COURSES, RaceTracker, buildCourse, gateIndexFor, gridSlot, lapFor, respawnPoint, type BuiltCourse, type CourseId } from "./race/courses";
 import { RemotePlayers } from "./net/remotes";
 import type { NetClient } from "./net/client";
-import { FLAG_AB, FLAG_CRASHED, FLAG_GEAR, FLAG_GROUND, FLAG_RESPAWN, STATE_HZ, type StateTuple } from "./net/protocol";
-import type { RaceTelemetry, RemoteTag } from "./types";
+import { FLAG_AB, FLAG_CRASHED, FLAG_GEAR, FLAG_GROUND, FLAG_RESPAWN, STATE_HZ, type Handoff, type StateTuple } from "./net/protocol";
+import { INTERP_DELAY_MS, type Pose } from "./net/interp";
+import type { CombatMarker, CrewTelemetry, FormationTelemetry, RaceTelemetry, RemoteTag } from "./types";
+import { CombatController, type BattleKind, type CombatHost } from "./combat/controller";
+import { CombatFx } from "./combat/effects";
+import { arenaSpawn, type Spawn } from "./combat/arena";
+import { ENT_ID_BASE, HOSTILE_FORCE, RESPAWN_MS } from "./combat/weapons";
+import { FormationAutopilot, type LeaderState } from "./flight/formation";
 
 const STEP = 1 / 120;
 const RESPAWN_SECONDS = 2.5;
@@ -68,6 +74,23 @@ export interface EngineOptions {
   terrainUrl: string;
 }
 
+export interface BattleOptions {
+  mode: BattleKind;
+  start: StartLocation;
+  /** Spawn index (the jet's order in the room). */
+  index: number;
+  /** Battle start on the server clock (ms). */
+  startAt: number;
+  clock: () => number;
+}
+
+interface BattleRun extends BattleOptions {
+  respawnIn: number;
+  deaths: number;
+  goShown: boolean;
+  countdownShown: number;
+}
+
 export interface RaceOptions {
   course: BuiltCourse;
   /** Grid slot (0-based) behind the start line. */
@@ -96,6 +119,8 @@ type State = "loading" | "attract" | "playing" | "paused" | "crashed" | "ended" 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _euler = new THREE.Euler(0, 0, 0, "YXZ");
 const _up = new THREE.Vector3(), _right = new THREE.Vector3(), _fwd = new THREE.Vector3();
 const _state: StateTuple = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+const _pose: Pose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, speed: 0, throttle: 0, flags: 0 };
+const _vel = { x: 0, y: 0, z: 0 };
 const COMPASS = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
 
 export class Engine {
@@ -105,7 +130,7 @@ export class Engine {
   readonly telemetry: Telemetry = {
     score: 0, multiplier: 1, combo: 0, agl: 0, msl: 0, speed: 0, heading: 0, pitch: 0, roll: 0, throttle: 0, afterburner: false,
     gForce: 1, gearDown: true, onGround: false, stall: false, pullUp: false, outOfBounds: false, mach: 0, fps: 60, timeLeft: -1,
-    x: 0, z: 0, nearest: null, visited: 0, totalHimals: HIMALS.length, race: null,
+    x: 0, z: 0, nearest: null, visited: 0, totalHimals: HIMALS.length, race: null, combat: null, crew: null, formation: null,
   };
   readonly fx: ScreenFx = { sunX: 0, sunY: 0, sunVis: 0, gTunnel: 0, redout: 0, flash: 0 };
   /** Per place: screen x, screen y (CSS px), visible (0/1), distance (m). */
@@ -150,6 +175,25 @@ export class Engine {
   private stateAcc = 0;
   private respawnFlagUntil = 0;
   private race: RaceRun | null = null;
+  private battle: BattleRun | null = null;
+  private combat: CombatController | null = null;
+  /** Which seat we're in: the jet's owner slot, and whether we fly it / work its weapons. */
+  private seat = { aboard: false, flying: true, weapons: true, owner: -1 };
+  private crewTm: CrewTelemetry = { flying: true, weapons: true, pilot: "", wso: "", request: false };
+  private crewRequest: { from: number; flyer: number; gunner: number } | null = null;
+  private pendingHandoff: Handoff | null = null;
+  private tookControlAt = -99;
+  private mirrorHas = false;
+  private formation = new FormationAutopilot();
+  private formTm: FormationTelemetry = { leader: "", pos: 0, dist: 0, locked: false };
+  private formLeader: LeaderState = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), vel: new THREE.Vector3() };
+  private formOverride = 0;
+  /** Leader we're formating on (owner slot), from the room. */
+  private formSlot: number | null = null;
+  private formPos = 0;
+  private formValid = false;
+  private battleSpawn: Spawn | null = null;
+
   private raceTm: RaceTelemetry = {
     phase: "countdown", courseName: "", countdown: 0, timeMs: 0, k: 0, total: 0, lap: 1, laps: 1, loop: false,
     gateDist: 0, gateBearing: 0, gateDy: 0, position: 0, racers: 0, respawnIn: 0, online: false,
@@ -171,6 +215,7 @@ export class Engine {
   private resizeObs: ResizeObserver | null = null;
   private renderPos = new THREE.Vector3();
   private renderQuat = new THREE.Quaternion();
+  private ownView = { pos: this.renderPos, quat: this.renderQuat, vel: new THREE.Vector3(), alive: true };
   private viewport = { w: 1, h: 1 };
   private lastRebake = 0;
   private pausedFrame = 0;
@@ -306,6 +351,7 @@ export class Engine {
     this.jet.dispose();
     this.gates.dispose();
     this.remotes.dispose();
+    this.combat?.dispose();
     this.detachNet();
     this.post?.dispose();
     if (this.renderer) {
@@ -378,6 +424,8 @@ export class Engine {
     }
     this.disposables.push(this.sky, this.clouds, this.explosion, this.snow, this.speedLines, this.trailL, this.trailR, this.contrail,
       this.trees, this.cityLights, this.runwayFx, this.plumes, this.beacons, this.remoteExplosion);
+    this.combat = new CombatController(this.combatHost(), new CombatFx(this.env, puff));
+    this.scene.add(this.combat.group);
     this.applyTier();
   }
 
@@ -440,6 +488,7 @@ export class Engine {
     if (!hf) return;
     this.mode = mode;
     this.race = null;
+    this.endCombat();
     this.gates.setCourse(null);
     let x = 0, z = 0, y = 0, heading = 0, speed = 0, onGround = true;
     if (start === "kathmandu" || start === "lukla") {
@@ -504,6 +553,7 @@ export class Engine {
     const hf = this.hf;
     if (!hf) return;
     this.mode = "race";
+    this.endCombat();
     const g = gridSlot(opts.course, opts.slot);
     this.ac.reset(g.x, g.y, g.z, g.heading, RACE_SPEED, false);
     this.input.reset(0.75);
@@ -558,24 +608,437 @@ export class Engine {
     return !!r && !r.spectating && r.clock() < r.startAt;
   }
 
+  /** Co-op against AI waves, or a dogfight: airborne spawn in the arena, countdown, weapons. */
+  startBattle(opts: BattleOptions): void {
+    const hf = this.hf;
+    if (!hf) return;
+    this.race = null;
+    this.gates.setCourse(null);
+    this.mode = opts.mode;
+    this.spawnInArena(opts, opts.index);
+    this.score.reset();
+    this.visited = this.places.map(() => true); // no sightseeing bonuses in a fight
+    this.runTime = 0;
+    this.stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0 };
+    this.completeTimer = -1;
+    this.hintTimer = 9999;
+    this.runEnded = false;
+    this.replayCount = 0;
+    this.replayHead = 0;
+    this.onlineHold = false;
+    this.battle = { ...opts, respawnIn: 0, deaths: 0, goShown: false, countdownShown: 99 };
+    this.combat?.start(opts.mode);
+    this.rig.setMode(this.settings.view, this.ac.pos, true);
+    this.audio.unlock();
+  }
+
+  private spawnInArena(opts: BattleOptions, index: number): void {
+    const s = arenaSpawn(this.hf!, opts.start, index, opts.mode === "combat" ? "coop" : "ffa");
+    this.battleSpawn = s;
+    this.ac.reset(s.x, s.y, s.z, s.heading, 215, false);
+    this.input.reset(0.8);
+    this.crashTimer = 0;
+    this.landedTimer = 0;
+    this.touchedDown = false;
+    this.boomArmed = true;
+    this.trailL.clear();
+    this.trailR.clear();
+    this.contrail.clear();
+    this.jet.group.visible = true;
+    this.acc = 0;
+    this.renderPos.copy(this.ac.pos);
+    this.renderQuat.copy(this.ac.quat);
+    this.state = "playing";
+    this.input.flightEnabled = !this.onlineHold;
+    this.input.actionsEnabled = true;
+    this.formation.reset();
+  }
+
+  /** Holds the jet at its spawn until the battle starts. */
+  private get battleHold(): boolean {
+    const b = this.battle;
+    return !!b && b.clock() < b.startAt;
+  }
+
+  /** The room's battle is over: stop fighting (the results screen takes over). */
+  endBattle(): void {
+    if (!this.battle) return;
+    this.endCombat();
+    this.runEnded = true;
+    this.state = "ended";
+    this.input.flightEnabled = false;
+    this.audio.setWarning(false);
+  }
+
+  private endCombat(): void {
+    this.battle = null;
+    this.battleSpawn = null;
+    if (this.combat?.active) this.combat.stop();
+  }
+
+  /** Back in the arena after being shot down (the server revives us on FLAG_RESPAWN). */
+  private battleRespawn(): void {
+    const b = this.battle!;
+    b.deaths++;
+    this.spawnInArena(b, b.index + b.deaths * 3);
+    this.respawnFlagUntil = this.time + 0.5;
+    b.respawnIn = 0;
+    this.combat?.rearm();
+    this.rig.setMode(this.settings.view, this.ac.pos, true);
+    this.events.emit("popup", { text: "BACK IN THE FIGHT", points: 0, kind: "warn" });
+  }
+
+  /** Countdown beeps and the GO call for a battle. */
+  private updateBattle(): void {
+    const b = this.battle;
+    if (!b) return;
+    const now = b.clock();
+    if (now < b.startAt) {
+      const left = Math.ceil((b.startAt - now) / 1000);
+      if (left !== b.countdownShown && left <= 3) {
+        b.countdownShown = left;
+        this.audio.click();
+      }
+      return;
+    }
+    if (!b.goShown) {
+      b.goShown = true;
+      this.audio.bonus();
+      this.events.emit("popup", { text: b.mode === "combat" ? "FIGHTS ON" : "FIGHT!", points: 0, kind: "combo" });
+    }
+  }
+
+  /** Countdown to the battle start (s), or 0. */
+  get battleCountdown(): number {
+    const b = this.battle;
+    return b ? Math.max(0, (b.startAt - b.clock()) / 1000) : 0;
+  }
+
+  /** Distance from our jet to another jet (owner slot), or Infinity. */
+  distanceTo(slot: number): number {
+    const p = this.remotes.poseOf(slot);
+    return p ? p.pos.distanceTo(this.renderPos) : Infinity;
+  }
+
+  /** The seat we're in (for the shell). */
+  get seatInfo(): { aboard: boolean; flying: boolean; weapons: boolean } {
+    return this.seat;
+  }
+
+  get combatMarkers(): CombatMarker[] {
+    return this.combat?.markers ?? [];
+  }
+
+  // ---------------------------------------------------------------- combat host
+
+  private combatHost(): CombatHost {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const self = this;
+    return {
+      get net() { return self.net!; },
+      audio: this.audio,
+      popup: (text, kind) => this.events.emit("popup", { text, points: 0, kind }),
+      shake: (a) => this.rig.shake(a),
+      flash: (a) => { this.fx.flash = Math.max(this.fx.flash, a); },
+      remotePose: (slot) => this.remotes.poseOf(slot),
+      own: () => {
+        const o = this.ownView;
+        o.vel.copy(this.ac.vel);
+        o.alive = this.state !== "crashed";
+        return o;
+      },
+      shotDown: () => this.shotDown(),
+      nameOf: (id) => this.nameOf(id),
+    };
+  }
+
+  private nameOf(id: number): string {
+    if (id >= ENT_ID_BASE) return HOSTILE_FORCE.callsigns[id % HOSTILE_FORCE.callsigns.length];
+    const players = this.net?.room?.players ?? [];
+    const p = players.find((q) => q.slot === id);
+    if (!p) return "";
+    const mate = p.seat2 !== null ? players.find((q) => q.slot === p.seat2) : undefined;
+    return mate ? `${p.name} & ${mate.name}` : p.name;
+  }
+
+  private shotDown(): void {
+    if (this.state === "playing") {
+      this.crash();
+      if (this.battle) this.battle.respawnIn = RESPAWN_MS / 1000;
+    }
+  }
+
+  // ---------------------------------------------------------------- crews
+
+  /** Reads our seat (pilot / weapons) and formation from the room. */
+  private syncSeat(): void {
+    const net = this.net, seat = this.seat;
+    const me = net?.meInfo, jet = net?.jetInfo;
+    const wasFlying = seat.flying;
+    if (!net || !me || !jet) {
+      seat.aboard = false; seat.flying = true; seat.weapons = true; seat.owner = -1;
+      this.crewRequest = null;
+      this.jet.setLivery(0xc8102e);
+    } else {
+      seat.aboard = jet.seat2 !== null;
+      seat.owner = jet.slot;
+      seat.flying = jet.flyer === net.slot;
+      seat.weapons = jet.gunner === net.slot;
+      if (!seat.aboard) this.crewRequest = null;
+      // the shared jet wears its owner's colours; a jet of our own keeps the national livery
+      this.jet.setLivery(jet.slot === net.slot ? 0xc8102e : jet.color);
+      const name = (s: number) => net.room?.players.find((q) => q.slot === s)?.name ?? "";
+      this.crewTm.pilot = name(jet.flyer);
+      this.crewTm.wso = name(jet.gunner);
+    }
+    this.crewTm.flying = seat.flying;
+    this.crewTm.weapons = seat.weapons;
+    this.crewTm.request = !!this.crewRequest;
+    if (wasFlying && !seat.flying) this.mirrorHas = false;
+    // formation, as the server has it
+    const fw = seat.flying && jet ? jet.formWith : null;
+    if (fw !== this.formSlot) {
+      this.formation.reset();
+      if (fw === null && this.formSlot !== null) this.input.controls.throttle = clamp(this.ac.throttle, 0, 1);
+      this.formSlot = fw;
+      this.formOverride = 0;
+    }
+    this.formPos = jet?.formPos ?? 0;
+  }
+
+  /** The jet's state for the next pilot (we hand over the controls). */
+  private makeHandoff(): Handoff {
+    const ac = this.ac, p = ac.pos, q = ac.quat, v = ac.vel;
+    return [p.x, p.y, p.z, q.x, q.y, q.z, q.w, v.x, v.y, v.z, clamp(ac.throttle, 0, 1), ac.gearDown ? 1 : 0];
+  }
+
+  /** We have the stick: continue from the jet's state as the last pilot left it. */
+  private takeControls(hs: Handoff | null): void {
+    const ac = this.ac, hf = this.hf;
+    if (hs && hf) {
+      ac.pos.set(hs[0], hs[1], hs[2]);
+      ac.quat.set(hs[3], hs[4], hs[5], hs[6]).normalize();
+      ac.vel.set(hs[7], hs[8], hs[9]);
+      ac.throttle = hs[10];
+      ac.gearDown = hs[11] > 0.5;
+      ac.gearT = ac.gearDown ? 1 : 0;
+      ac.rates.set(0, 0, 0);
+      ac.prevPos.copy(ac.pos);
+      ac.prevQuat.copy(ac.quat);
+      const agl = ac.pos.y - hf.heightAt(ac.pos.x, ac.pos.z);
+      ac.onGround = agl < 3 && ac.speed < 60;
+      ac.everAirborne = true;
+      this.renderPos.copy(ac.pos);
+      this.renderQuat.copy(ac.quat);
+    }
+    this.acc = 0;
+    this.input.reset(clamp(ac.throttle, 0, 1));
+    this.tookControlAt = this.time;
+    if (this.state === "playing") this.events.emit("popup", { text: "YOU HAVE CONTROL", points: 0, kind: "combo" });
+  }
+
+  /** The Controls key: accept a swap, offer one, or ask for the stick. */
+  private controlsAction(): void {
+    const net = this.net, jet = net?.jetInfo;
+    if (!net || !jet || jet.seat2 === null) {
+      this.events.emit("popup", { text: "FLYING SOLO", points: 0, kind: "warn" });
+      return;
+    }
+    const me = net.slot, other = jet.slot === me ? jet.seat2 : jet.slot;
+    const req = this.crewRequest;
+    if (req) {
+      net.roles(req.flyer, req.gunner, this.seat.flying ? this.makeHandoff() : null);
+      this.crewRequest = null;
+      this.crewTm.request = false;
+      return;
+    }
+    if (this.seat.flying) {
+      net.roles(other, me, this.makeHandoff());
+      this.events.emit("popup", { text: "SWAP OFFERED", points: 0, kind: "warn" });
+    } else {
+      net.roles(me, other, null);
+      this.events.emit("popup", { text: "CONTROLS REQUESTED", points: 0, kind: "warn" });
+    }
+  }
+
+  /** Back seat: the jet moves as its pilot flies it (the owner's snapshots). */
+  private updateMirror(dt: number): void {
+    const net = this.net, hf = this.hf, ac = this.ac;
+    const st = net?.players.get(this.seat.owner);
+    if (!net || !hf || !st) return;
+    const t = net.serverNow() - INTERP_DELAY_MS;
+    if (!st.buffer.sample(t, _pose)) return;
+    ac.prevPos.copy(ac.pos);
+    ac.prevQuat.copy(ac.quat);
+    ac.pos.set(_pose.x, _pose.y, _pose.z);
+    ac.quat.set(_pose.qx, _pose.qy, _pose.qz, _pose.qw);
+    if (st.buffer.velocity(t, _vel)) {
+      // felt load factor from the change of velocity across the jet's up axis
+      _v.set(_vel.x - ac.vel.x, _vel.y - ac.vel.y, _vel.z - ac.vel.z).divideScalar(Math.max(dt, 1e-3));
+      _up.set(0, 1, 0).applyQuaternion(ac.quat);
+      const g = 1 + _v.dot(_up) / 9.81;
+      ac.gForce += (clamp(g, -3, 10) - ac.gForce) * damp(4, dt);
+      ac.vel.set(_vel.x, _vel.y, _vel.z);
+    }
+    ac.throttle = _pose.throttle;
+    ac.afterburner = (_pose.flags & FLAG_AB) !== 0;
+    ac.gearDown = (_pose.flags & FLAG_GEAR) !== 0;
+    ac.gearT += ((ac.gearDown ? 1 : 0) - ac.gearT) * damp(2, dt);
+    ac.onGround = (_pose.flags & FLAG_GROUND) !== 0;
+    ac.agl = ac.pos.y - hf.heightAt(ac.pos.x, ac.pos.z);
+    ac.mach = ac.speed / speedOfSound(ac.pos.y);
+    if (!this.mirrorHas) {
+      this.mirrorHas = true;
+      ac.prevPos.copy(ac.pos);
+      ac.prevQuat.copy(ac.quat);
+    }
+    this.renderPos.copy(ac.pos);
+    this.renderQuat.copy(ac.quat);
+  }
+
+  /** The jet we're in is flying (not destroyed) according to the server. */
+  private ownerAlive(): boolean {
+    const st = this.net?.players.get(this.seat.owner);
+    if (!st || st.hp <= 0) return false;
+    return st.buffer.sample(this.net!.serverNow() - INTERP_DELAY_MS, _pose) && (_pose.flags & FLAG_CRASHED) === 0;
+  }
+
+  // ---------------------------------------------------------------- formation
+
+  /** The Formation key: join the nearest friendly jet ahead, or break away. */
+  private formationAction(): void {
+    const net = this.net, jet = net?.jetInfo;
+    if (!net || !jet) {
+      this.events.emit("popup", { text: "FORMATION NEEDS AN ONLINE ROOM", points: 0, kind: "warn" });
+      return;
+    }
+    if (!this.seat.flying) {
+      this.events.emit("popup", { text: "ONLY THE PILOT CAN FORMATE", points: 0, kind: "warn" });
+      return;
+    }
+    if (jet.formWith !== null || this.formSlot !== null) {
+      this.breakFormation("FORMATION BREAK");
+      return;
+    }
+    if (this.mode === "dogfight") {
+      this.events.emit("popup", { text: "NO FORMATIONS IN A DOGFIGHT", points: 0, kind: "warn" });
+      return;
+    }
+    const ac = this.ac;
+    _fwd.set(0, 0, -1).applyQuaternion(ac.quat);
+    let best: number | null = null, bestScore = Infinity;
+    for (const p of net.room?.players ?? []) {
+      if (p.crewOf !== null || p.slot === jet.slot) continue;
+      const pose = this.remotes.poseOf(p.slot);
+      if (!pose) continue;
+      _v.subVectors(pose.pos, ac.pos);
+      const d = _v.length();
+      if (d > 8000) continue;
+      const ahead = _v.dot(_fwd) > 0;
+      const score = d * (ahead ? 1 : 2.5);
+      if (score < bestScore) { bestScore = score; best = p.slot; }
+    }
+    if (best === null) {
+      this.events.emit("popup", { text: "NO JET WITHIN 8 KM", points: 0, kind: "warn" });
+      return;
+    }
+    net.form(best);
+    this.events.emit("popup", { text: `JOINING ${this.nameOf(best).toUpperCase()}`, points: 0, kind: "combo" });
+    this.audio.click();
+  }
+
+  private breakFormation(reason: string): void {
+    this.net?.form(null);
+    if (this.formSlot !== null) this.input.controls.throttle = clamp(this.ac.throttle, 0, 1);
+    this.formSlot = null;
+    this.formation.reset();
+    this.formOverride = 0;
+    this.events.emit("popup", { text: reason, points: 0, kind: "warn" });
+  }
+
+  /** Samples the leader once a frame (the autopilot smooths between). */
+  private updateLeader(): boolean {
+    const net = this.net, slot = this.formSlot;
+    if (!net || slot === null) return false;
+    const st = net.players.get(slot);
+    if (!st) return false;
+    const t = net.serverNow() - INTERP_DELAY_MS;
+    if (!st.buffer.sample(t, _pose) || (_pose.flags & FLAG_CRASHED) !== 0) return false;
+    const L = this.formLeader;
+    L.pos.set(_pose.x, _pose.y, _pose.z);
+    L.quat.set(_pose.qx, _pose.qy, _pose.qz, _pose.qw);
+    if (st.buffer.velocity(t, _vel)) L.vel.set(_vel.x, _vel.y, _vel.z);
+    else L.vel.set(0, 0, -1).applyQuaternion(L.quat).multiplyScalar(_pose.speed);
+    this.formLeaderThrottle = _pose.throttle;
+    return true;
+  }
+  private formLeaderThrottle = 0.7;
+
+  /** One autopilot step in formation. Returns false when the pilot (or the ground) breaks it. */
+  private formationStep(): boolean {
+    const c = this.input.controls, ac = this.ac, hf = this.hf!;
+    const stick = Math.max(Math.abs(c.pitch), Math.abs(c.roll));
+    this.formOverride = stick > 0.6 ? this.formOverride + STEP : Math.max(0, this.formOverride - STEP * 2);
+    if (this.formOverride > 0.35) { this.breakFormation("STICK OVERRIDE"); return false; }
+    this.formation.step(STEP, ac, this.formLeader, this.formPos);
+    ac.agl = ac.pos.y - hf.heightAt(ac.pos.x, ac.pos.z);
+    if (ac.agl < 60) { this.breakFormation("TERRAIN — FORMATION BREAK"); return false; }
+    ac.gForce = this.formation.g;
+    ac.mach = ac.speed / speedOfSound(ac.pos.y);
+    ac.throttle += (this.formLeaderThrottle - ac.throttle) * 0.02;
+    ac.afterburner = ac.throttle > 0.95;
+    ac.onGround = false;
+    ac.stalling = false;
+    ac.gearDown = false;
+    ac.gearT = Math.max(0, ac.gearT - STEP);
+    ac.rates.set(0, 0, 0);
+    return true;
+  }
+
   /** Connects multiplayer: remote jets render, and our state streams to the room. */
   attachNet(net: NetClient): void {
     if (this.net === net) return;
     this.detachNet();
     this.net = net;
     const sync = () => {
-      if (net.room) this.remotes.setPlayers(net.room.players, net.slot);
+      if (net.room) this.remotes.setPlayers(net.room.players, net.jetSlot);
       else this.remotes.clear();
+      this.syncSeat();
     };
     sync();
-    this.netOffs.push(net.events.on("room", sync));
+    this.netOffs.push(
+      net.events.on("room", sync),
+      net.events.on("crew", ({ flyer, gunner, hs }) => {
+        const flying = flyer === net.slot, was = this.seat.flying;
+        this.seat.flying = flying;
+        this.seat.weapons = gunner === net.slot;
+        this.crewTm.flying = flying;
+        this.crewTm.weapons = this.seat.weapons;
+        this.crewRequest = null;
+        this.crewTm.request = false;
+        if (flying && (!was || hs)) this.takeControls(hs);
+        else if (!flying && was) {
+          this.mirrorHas = false;
+          this.formation.reset();
+          this.formSlot = null;
+          if (this.state === "playing") this.events.emit("popup", { text: this.seat.weapons ? "WEAPONS SEAT" : "BACK SEAT", points: 0, kind: "warn" });
+        }
+      }),
+      net.events.on("crewreq", (r) => {
+        this.crewRequest = r;
+        this.crewTm.request = true;
+        this.audio.click();
+      }),
+    );
   }
 
   detachNet(): void {
     for (const off of this.netOffs) off();
     this.netOffs = [];
+    this.endCombat();
     this.net = null;
     this.remotes.clear();
+    this.syncSeat();
   }
 
   get remoteTags(): RemoteTag[] {
@@ -638,6 +1101,8 @@ export class Engine {
   /** Back to the menu flyover. */
   toMenu(): void {
     this.race = null;
+    this.endCombat();
+    this.formation.reset();
     this.gates.setCourse(null);
     this.onlineHold = false;
     this.input.flightEnabled = false;
@@ -673,7 +1138,15 @@ export class Engine {
   }
 
   private handleAction(a: Action): void {
-    if (a === "gear") { if (this.state === "playing") this.toggleGear(); return; }
+    if (a === "gear") { if (this.state === "playing" && this.seat.flying) this.toggleGear(); return; }
+    const live = this.state === "playing" || this.state === "crashed";
+    switch (a) {
+      case "missile": if (live && this.combat?.active && !this.battleHold) this.combat.fireMissile(); return;
+      case "target": if (live && this.combat?.active) this.combat.cycleTarget(); return;
+      case "flares": if (this.state === "playing" && this.combat?.active && !this.battleHold) this.combat.dropFlares(); return;
+      case "formation": if (this.state === "playing") this.formationAction(); return;
+      case "controls": if (live) this.controlsAction(); return;
+    }
     this.events.emit("action", a);
   }
 
@@ -814,6 +1287,7 @@ export class Engine {
     const r = this.race;
     // free flight never crashes; neither does a racer who has already finished or is only spectating
     const invulnerable = this.mode === "free" || (!!r && (r.finishMs !== null || !!r.spectating));
+    if (this.formSlot !== null && this.formValid && !this.ac.onGround && this.formationStep()) return;
     const res = this.ac.step(STEP, this.input.controls, hf, invulnerable);
     if (res === "crash") this.crash();
     else if (res === "bump") {
@@ -843,6 +1317,8 @@ export class Engine {
     this.events.emit("crash", undefined);
     if (this.rig.mode !== "cinematic") this.rig.setMode("chase-far", this.ac.pos);
     if (this.race) this.race.respawnIn = RESPAWN_SECONDS;
+    if (this.battle) this.battle.respawnIn = RESPAWN_MS / 1000;
+    if (this.formSlot !== null) this.breakFormation("FORMATION LOST");
   }
 
   /** Back in the air just past the last gate cleared. */
@@ -920,7 +1396,7 @@ export class Engine {
   /** Streams our jet to the room at STATE_HZ. */
   private sendNetState(dt: number): void {
     const net = this.net;
-    if (!net || net.slot < 0 || !net.connected) return;
+    if (!net || net.slot < 0 || !net.connected || !this.seat.flying) return;
     if (this.state !== "playing" && this.state !== "crashed" && this.state !== "paused" && this.state !== "ended") return;
     this.stateAcc += dt;
     if (this.stateAcc < 1 / STATE_HZ) return;
@@ -969,7 +1445,7 @@ export class Engine {
         this.valley = side(1) > ac.pos.y + 90 && side(-1) > ac.pos.y + 90;
       }
     }
-    if (this.mode !== "race") this.score.update(dt, { agl: ac.agl, speedKmh, valley: this.valley, airborne });
+    if (this.mode !== "race" && !this.battle) this.score.update(dt, { agl: ac.agl, speedKmh, valley: this.valley, airborne });
 
     // checkpoints
     for (let i = 0; i < this.places.length && this.mode !== "race"; i++) {
@@ -999,7 +1475,7 @@ export class Engine {
     if (this.mode === "score" && this.runTime >= SCORE_ATTACK_SECONDS) this.finish("timeup");
 
     // landing: rolled to a stop after having flown
-    if (this.mode !== "race" && ac.onGround && ac.everAirborne && this.touchedDown && ac.speed < 8) {
+    if (this.mode !== "race" && !this.battle && ac.onGround && ac.everAirborne && this.touchedDown && ac.speed < 8) {
       this.landedTimer += dt;
       if (this.landedTimer > 1.2) {
         this.score.addBonus(1500, "SAFE LANDING");
@@ -1083,7 +1559,35 @@ export class Engine {
     this.input.update(dt);
     if (this.state !== "paused") this.soloMs += dt * 1000;
     const ac = this.ac;
-    if (this.state === "playing" && this.raceHold) {
+    this.formValid = this.updateLeader();
+    const mirror = !this.seat.flying && (this.state === "playing" || this.state === "crashed");
+    if (mirror) {
+      // back seat: ride along as the pilot flies
+      this.updateMirror(dt);
+      this.acc = 0;
+      if (this.state === "playing") {
+        this.runTime += dt;
+        this.recordReplay(dt);
+      }
+      if (this.state === "crashed") {
+        this.crashTimer += dt;
+        if (this.battle && this.crashTimer > 1.5 && this.ownerAlive()) {
+          this.state = "playing";
+          this.jet.group.visible = true;
+          this.combat?.rearm();
+          this.battle.respawnIn = 0;
+          this.rig.setMode(this.settings.view, this.ac.pos, true);
+        } else if (this.battle) this.battle.respawnIn = Math.max(0, RESPAWN_MS / 1000 - this.crashTimer);
+      }
+    } else if (this.state === "playing" && this.battleHold && this.battleSpawn) {
+      // airborne in the arena, held at the spawn until the fight starts
+      const s = this.battleSpawn;
+      this.ac.reset(s.x, s.y, s.z, s.heading, 215, false);
+      this.ac.throttle = this.input.controls.throttle;
+      this.renderPos.copy(ac.pos);
+      this.renderQuat.copy(ac.quat);
+      this.acc = 0;
+    } else if (this.state === "playing" && this.raceHold) {
       // on the grid: engines spooled, jet held in place until the lights go out
       const g = gridSlot(this.race!.course, this.race!.slot);
       this.ac.reset(g.x, g.y, g.z, g.heading, RACE_SPEED, false);
@@ -1107,15 +1611,20 @@ export class Engine {
       this.updateAttract(dt);
     } else if (this.state === "crashed") {
       this.crashTimer += dt;
+      const wait = RESPAWN_MS / 1000 + 0.25;
       if (this.race && !this.runEnded) {
         this.race.respawnIn = Math.max(0, RESPAWN_SECONDS - this.crashTimer);
         if (this.crashTimer > RESPAWN_SECONDS) this.respawn();
+      } else if (this.battle) {
+        this.battle.respawnIn = Math.max(0, wait - this.crashTimer);
+        if (this.crashTimer > wait) this.battleRespawn();
       } else if (this.crashTimer > 2.6 && !this.runEnded) this.finish("crashed");
     } else if (this.state === "replay") {
       this.updateReplay(dt);
     }
 
     this.updateRace();
+    this.updateBattle();
     this.sendNetState(dt);
     this.updateWorld(dt);
     this.updateTelemetry();
@@ -1168,6 +1677,10 @@ export class Engine {
     this.remoteExplosion?.update(dt);
     if (this.race) this.gates.update(this.race.tracker.k, cam.position, this.time);
     if (this.net) this.remotes.update(this.net, dt, this.time, p.night, cam, this.viewport.w, this.viewport.h);
+    if (this.combat?.active && this.net) {
+      const trigger = this.state === "playing" && !this.battleHold && this.input.isHeld("fire");
+      this.combat.update(dt, trigger, this.seat.weapons, cam, this.viewport.w, this.viewport.h, p.night);
+    }
     if (this.post) this.post.bloom = this.settings.bloom ? p.bloom : 0;
 
     // terrain uniforms: jet shadow
@@ -1268,6 +1781,16 @@ export class Engine {
     t.fps = this.quality.fps;
     t.timeLeft = this.mode === "score" && this.isRunning ? Math.max(0, SCORE_ATTACK_SECONDS - this.runTime) : -1;
     t.race = this.race ? this.raceTelemetry() : null;
+    t.combat = this.combat?.active ? this.combat.tm : null;
+    t.crew = this.seat.aboard ? this.crewTm : null;
+    if (this.formSlot !== null) {
+      const f = this.formTm;
+      f.leader = this.nameOf(this.formSlot);
+      f.pos = this.formPos;
+      f.dist = Number.isFinite(this.formation.dist) ? this.formation.dist : 0;
+      f.locked = this.formation.locked;
+      t.formation = f;
+    } else t.formation = null;
     t.x = ac.pos.x;
     t.z = ac.pos.z;
     if (this.state !== "playing") { t.pullUp = false; }

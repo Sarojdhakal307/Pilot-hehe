@@ -24,6 +24,9 @@ services:
       TRUST_PROXY: "true" # requests arrive through nginx, which sets X-Forwarded-For
       COOKIE_SECURE: "true" # the site is HTTPS only
       PG_POOL_MAX: ${PG_POOL_MAX:-10}
+      # voice chat relay: the app hands out short-lived credentials for the coturn service below
+      TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET in .env}
+      TURN_URLS: turn:${TURN_HOST:-pilot.sarojdhakal.com}:3478?transport=udp,turn:${TURN_HOST:-pilot.sarojdhakal.com}:3478?transport=tcp
     # published on localhost only: nginx on the host reaches it, the internet does not
     ports:
       - "127.0.0.1:${APP_PORT:-3100}:3000"
@@ -59,4 +62,43 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    logging: *logging
+
+  # TURN/STUN relay for voice chat, for players whose networks block direct WebRTC (strict NAT,
+  # mobile carriers, corporate Wi-Fi). Host networking: it needs UDP 3478 plus a UDP port range,
+  # which must be open in the cloud firewall (see README).
+  turn:
+    image: coturn/coturn:4.6-alpine
+    restart: unless-stopped
+    network_mode: host
+    command:
+      - -n
+      - --log-file=stdout
+      - --listening-port=3478
+      - --min-port=${TURN_MIN_PORT:-49160}
+      - --max-port=${TURN_MAX_PORT:-49359}
+      - --fingerprint
+      - --use-auth-secret
+      - --static-auth-secret=${TURN_SECRET:?set TURN_SECRET in .env}
+      - --realm=${TURN_HOST:-pilot.sarojdhakal.com}
+      # public IP, or "public/private" on a cloud VM behind 1:1 NAT (AWS: 13.206.18.126/172.31.x.x)
+      - --external-ip=${TURN_EXTERNAL_IP:?set TURN_EXTERNAL_IP in .env}
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+      - --no-multicast-peers
+      - --stale-nonce=600
+      - --user-quota=12
+      - --total-quota=1200
+      # never relay into the VM's own or private networks
+      - --denied-peer-ip=0.0.0.0-0.255.255.255
+      - --denied-peer-ip=10.0.0.0-10.255.255.255
+      - --denied-peer-ip=100.64.0.0-100.127.255.255
+      - --denied-peer-ip=127.0.0.0-127.255.255.255
+      - --denied-peer-ip=169.254.0.0-169.254.255.255
+      - --denied-peer-ip=172.16.0.0-172.31.255.255
+      - --denied-peer-ip=192.168.0.0-192.168.255.255
+      - --denied-peer-ip=::1
+      - --denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      - --denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
     logging: *logging

@@ -1,19 +1,24 @@
-// Game rooms: lobby, countdown, authoritative race progress, results. Transport-agnostic: the
-// WebSocket layer (ws.ts) feeds parsed messages in and supplies a `send` per connection, which keeps
-// all of this unit-testable with fake connections and a fake clock.
+// Game rooms: lobby, countdown, authoritative race progress and battles, crews (two players in one
+// jet), formation links, voice signalling relay, results. Transport-agnostic: the WebSocket layer
+// (ws.ts) feeds parsed messages in and supplies a `send` per connection, which keeps all of this
+// unit-testable with fake connections and a fake clock.
 import {
-  MAX_PLAYERS, PLAYER_COLORS, ROOM_CODE_ALPHABET, SNAPSHOT_HZ, FLAG_RESPAWN, FLAG_CRASHED, packState,
-  type ClientMsg, type PlayerInfo, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomPhase,
-  type ServerMsg, type SnapEntry, type StateTuple,
+  MAX_PLAYERS, PLAYER_COLORS, ROOM_CODE_ALPHABET, SNAPSHOT_HZ, FLAG_RESPAWN, FLAG_CRASHED, PROTOCOL_VERSION, packState, crewAllowed, isBattleMode,
+  type ClientMsg, type Handoff, type PlayerInfo, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomPhase,
+  type RtcData, type ServerMsg, type SnapEntry, type StateTuple, type BattleRow,
 } from "../../game/net/protocol";
 import { COURSES, RaceTracker, clampLaps, gateIndexFor, respawnPoint, type BuiltCourse, type CourseId } from "../../game/race/courses";
 import type { StartLocation } from "../../game/types";
+import type { Ground } from "../../game/combat/arena";
+import { Battle } from "./battle";
 
 export const COUNTDOWN_MS = 5000;
 /** After the first finisher, the others get this long to finish. */
 export const FINISH_GRACE_MS = 45_000;
 const MAX_SPEED = 900; // m/s, well above anything the flight model can reach
 const RESULTS_IDLE_MS = 10 * 60_000;
+/** Formation positions: wing slots behind a leader (1 right, 2 left, 3 far right, 4 far left). */
+const MAX_WINGMEN = 4;
 
 export interface ConnUser {
   userId: string;
@@ -24,6 +29,8 @@ export interface ConnUser {
   persistent: boolean;
 }
 
+export interface Budget { state: number; other: number; chat: number; weapon: number; rtc: number; at: number }
+
 export interface Conn {
   readonly id: number;
   readonly user: ConnUser;
@@ -32,12 +39,18 @@ export interface Conn {
   ping: number;
   room: Room | null;
   /** Token buckets for message rate limits. */
-  budget: { state: number; other: number; chat: number; at: number };
+  budget: Budget;
+}
+
+export function freshBudget(now: number): Budget {
+  return { state: 40, other: 20, chat: 4, weapon: 30, rtc: 60, at: now };
 }
 
 export interface RoomDeps {
   now(): number;
   course(id: CourseId, laps: number): BuiltCourse;
+  /** Terrain for battles (AI flight, missiles). */
+  ground?(): Ground;
   /** Persist finished online races (optional: no database means no persistence). */
   saveRace?(course: CourseId, laps: number, code: string, startedAt: number, rows: Array<{ userId: string; timeMs: number | null; place: number | null; gates: number }>): Promise<void>;
   bests?(userIds: string[], course: CourseId, laps: number): Promise<Map<string, number>>;
@@ -58,6 +71,28 @@ interface Player {
   place: number | null;
   rank: number;
   racing: boolean;
+  // crew: a player is either a jet owner (crewOf null) or aboard someone else's jet
+  crewOf: number | null;
+  seat2: number | null;
+  flyer: number;
+  gunner: number;
+  /** A role change waiting for the other crew member's agreement. */
+  pendingRoles: { from: number; flyer: number; gunner: number } | null;
+  formWith: number | null;
+  formPos: number;
+  formSince: number;
+  voice: boolean;
+}
+
+/** Handoff built from a stored state (when the pilot can't send one: left, disconnected). */
+function handoffFrom(d: StateTuple | null, sideStep = 0): Handoff | null {
+  if (!d) return null;
+  const x = d[3], y = d[4], z = d[5], w = d[6];
+  // forward (-Z) and right (+X) of the jet
+  const fx = -2 * (x * z + w * y), fy = -2 * (y * z - w * x), fz = -(1 - 2 * (x * x + y * y));
+  const rx = 1 - 2 * (y * y + z * z), rz = 2 * (x * z - w * y);
+  const sp = d[7];
+  return [d[0] + rx * sideStep, d[1] + (sideStep ? 15 : 0), d[2] + rz * sideStep, x, y, z, w, fx * sp, fy * sp, fz * sp, d[8], d[9] & 2 ? 1 : 0];
 }
 
 export class Room {
@@ -70,7 +105,10 @@ export class Room {
   finishCount = 0;
   lastActivity: number;
   results: RaceResult[] | null = null;
+  battle: Battle | null = null;
+  battleResults: { results: BattleRow[]; victory: boolean; waves: number } | null = null;
   private finishing = false;
+  private lastStat = 0;
 
   constructor(
     readonly code: string,
@@ -96,6 +134,7 @@ export class Room {
       players: [...this.players.values()].sort((a, b) => a.slot - b.slot).map((p): PlayerInfo => ({
         slot: p.slot, userId: p.conn.user.userId, name: p.conn.user.name, color: p.color, guest: p.conn.user.guest,
         ready: p.ready, host: p.slot === this.hostSlot, spectating: p.spectating, ping: Math.round(p.conn.ping),
+        crewOf: p.crewOf, seat2: p.seat2, flyer: p.flyer, gunner: p.gunner, formWith: p.formWith, formPos: p.formPos, voice: p.voice,
       })),
     };
   }
@@ -121,25 +160,43 @@ export class Room {
     // keep the player's own colour unless someone in the room already flies it
     const used = new Set([...this.players.values()].map((p) => p.color));
     const color = used.has(conn.user.color) ? PLAYER_COLORS.find((c) => !used.has(c)) ?? conn.user.color : conn.user.color;
-    const spectating = this.phase === "countdown" || this.phase === "racing";
+    const spectating = this.mode === "race" && (this.phase === "countdown" || this.phase === "racing");
     const p: Player = {
       slot, conn, ready: false, spectating, color, state: null, stateTs: 0, prev: null, tracker: null,
       finishMs: null, place: null, rank: 0, racing: false,
+      crewOf: null, seat2: null, flyer: slot, gunner: slot, pendingRoles: null, formWith: null, formPos: 0, formSince: 0, voice: false,
     };
     this.players.set(slot, p);
     if (this.size === 1) this.hostSlot = slot;
     conn.room = this;
     this.lastActivity = this.deps.now();
+    this.syncBattle();
     this.sendInfo();
     // a late joiner still sees who has finished so far
     if (spectating) for (const q of this.players.values()) if (q.finishMs !== null) conn.send({ t: "fin", slot: q.slot, place: q.place!, timeMs: q.finishMs });
     if (this.phase === "results" && this.results) conn.send({ t: "results", results: this.results, course: this.course, laps: this.laps });
+    if (this.phase === "results" && this.battleResults) conn.send({ t: "battle", mode: this.mode, ...this.battleResults });
     return p;
   }
 
   remove(conn: Conn): void {
-    const p = [...this.players.values()].find((x) => x.conn === conn);
+    const p = this.player(conn);
     if (!p) return;
+    // crews: whoever stays keeps flying from where the jet is
+    if (p.crewOf !== null) this.leaveSeat(p, false);
+    if (p.seat2 !== null) {
+      const mate = this.players.get(p.seat2);
+      if (mate) {
+        mate.crewOf = null;
+        mate.flyer = mate.slot;
+        mate.gunner = mate.slot;
+        mate.state = p.state;
+        mate.stateTs = p.stateTs;
+        mate.conn.send({ t: "crew", owner: mate.slot, flyer: mate.slot, gunner: mate.slot, hs: handoffFrom(p.state) });
+      }
+      p.seat2 = null;
+    }
+    this.clearFollowers(p.slot);
     this.players.delete(p.slot);
     conn.room = null;
     if (!this.size) return;
@@ -147,14 +204,31 @@ export class Room {
       // hand the room to whoever joined earliest
       this.hostSlot = Math.min(...this.players.keys());
     }
+    this.syncBattle();
     this.sendInfo();
     if (this.phase === "racing") this.checkRaceOver();
-    if (this.phase === "countdown" && ![...this.players.values()].some((x) => x.racing)) this.toLobby();
+    if (this.phase === "countdown" && this.mode === "race" && ![...this.players.values()].some((x) => x.racing)) this.toLobby();
   }
 
   player(conn: Conn): Player | undefined {
     for (const p of this.players.values()) if (p.conn === conn) return p;
     return undefined;
+  }
+
+  /** The owner record of the jet this player is in. */
+  private jetOf(p: Player): Player | undefined {
+    return p.crewOf === null ? p : this.players.get(p.crewOf);
+  }
+
+  /** Jets (owners) with everyone aboard, for the battle. */
+  private jetList(): Array<{ owner: number; crew: number[] }> {
+    const out: Array<{ owner: number; crew: number[] }> = [];
+    for (const p of this.players.values()) if (p.crewOf === null) out.push({ owner: p.slot, crew: p.seat2 !== null ? [p.slot, p.seat2] : [p.slot] });
+    return out;
+  }
+
+  private syncBattle(): void {
+    this.battle?.setJets(this.jetList());
   }
 
   // ------------------------------------------------------------ lobby
@@ -169,7 +243,7 @@ export class Room {
   configure(conn: Conn, course: CourseId, laps: number, start: StartLocation, isPublic: boolean): string | null {
     const p = this.player(conn);
     if (!p || p.slot !== this.hostSlot) return "Only the host can change the room.";
-    if (this.mode === "race" && this.phase !== "lobby" && this.phase !== "results") return "Wait until the race is over.";
+    if (this.mode !== "free" && this.phase !== "lobby" && this.phase !== "results") return "Wait until this round is over.";
     this.course = course;
     this.laps = clampLaps(COURSES[course], laps);
     this.start = start;
@@ -182,20 +256,38 @@ export class Room {
 
   startRace(conn: Conn): string | null {
     const p = this.player(conn);
-    if (this.mode !== "race") return "This room is for free flight.";
-    if (!p || p.slot !== this.hostSlot) return "Only the host can start the race.";
-    if (this.phase !== "lobby") return "The race has already started.";
+    if (this.mode === "free") return "This room is for free flight.";
+    if (!p || p.slot !== this.hostSlot) return "Only the host can start.";
+    if (this.phase !== "lobby") return "It has already started.";
     const others = [...this.players.values()].filter((x) => x.slot !== this.hostSlot);
     if (others.some((x) => !x.ready)) return "Waiting for everyone to be ready.";
     const now = this.deps.now();
-    this.built = this.deps.course(this.course, this.laps);
-    this.phase = "countdown";
+    if (isBattleMode(this.mode)) {
+      const ground = this.deps.ground?.();
+      if (!ground) return "Battles aren't available on this server.";
+      this.startAt = now + COUNTDOWN_MS;
+      this.phase = "countdown";
+      this.results = null;
+      this.battleResults = null;
+      this.battle = new Battle({
+        now: this.deps.now, ground, start: this.start, mode: this.mode as "combat" | "dogfight",
+        send: (m) => this.broadcast(m), log: this.deps.log && ((s) => this.deps.log!(`room ${this.code}: ${s}`)),
+      }, this.startAt);
+      this.endsAt = this.battle.endsAt;
+      this.syncBattle();
+      for (const q of this.players.values()) { q.spectating = false; q.formWith = null; q.formPos = 0; }
+      this.sendInfo();
+      this.deps.log?.(`room ${this.code}: ${this.mode} at ${this.start} with ${this.size}`);
+      return null;
+    }
     this.startAt = now + COUNTDOWN_MS;
-    // generous cap: 40% of the speed of sound on the racing line, plus a minute
-    this.endsAt = this.startAt + Math.round((this.built.length / 130 + 60) * 1000);
+    this.phase = "countdown";
     this.finishCount = 0;
     this.results = null;
     this.finishing = false;
+    this.built = this.deps.course(this.course, this.laps);
+    // generous cap: 40% of the speed of sound on the racing line, plus a minute
+    this.endsAt = this.startAt + Math.round((this.built.length / 130 + 60) * 1000);
     for (const q of this.players.values()) {
       q.spectating = false;
       q.racing = true;
@@ -223,6 +315,8 @@ export class Room {
     this.startAt = null;
     this.endsAt = null;
     this.results = null;
+    this.battle = null;
+    this.battleResults = null;
     for (const q of this.players.values()) {
       q.ready = false;
       q.spectating = false;
@@ -234,11 +328,189 @@ export class Room {
     this.sendInfo();
   }
 
+  // ------------------------------------------------------------ crews
+
+  /** Take the second seat of `ownerSlot`'s jet. */
+  board(conn: Conn, ownerSlot: number): string | null {
+    const p = this.player(conn);
+    if (!p) return null;
+    if (!crewAllowed(this.mode)) return "Races are flown solo.";
+    if (isBattleMode(this.mode) && this.phase !== "lobby" && this.phase !== "results") return "Pick crews in the lobby, between battles.";
+    const owner = this.players.get(ownerSlot);
+    if (!owner || owner === p) return "That jet isn't available.";
+    if (owner.crewOf !== null) return `${owner.conn.user.name} is already aboard another jet.`;
+    if (owner.seat2 !== null && owner.seat2 !== p.slot) return `${owner.conn.user.name}'s back seat is taken.`;
+    if (p.seat2 !== null) return "Someone is in your back seat. They need to leave it first.";
+    if (p.crewOf === ownerSlot) return null;
+    if (p.crewOf !== null) this.leaveSeat(p, false);
+    this.clearFollowers(p.slot);
+    p.formWith = null;
+    p.formPos = 0;
+    p.crewOf = ownerSlot;
+    p.state = null;
+    owner.seat2 = p.slot;
+    owner.pendingRoles = null;
+    // the owner keeps the stick; the newcomer works the weapons and radio
+    owner.flyer = owner.slot;
+    owner.gunner = p.slot;
+    this.syncBattle();
+    this.sendInfo();
+    for (const s of [owner.slot, p.slot]) this.players.get(s)?.conn.send({ t: "crew", owner: owner.slot, flyer: owner.flyer, gunner: owner.gunner, hs: null });
+    return null;
+  }
+
+  /** Leave a back seat (or be removed from it). In free flight the leaver gets their own jet alongside. */
+  leaveSeat(p: Player, sendInfo = true): void {
+    const owner = p.crewOf !== null ? this.players.get(p.crewOf) : undefined;
+    p.crewOf = null;
+    p.flyer = p.slot;
+    p.gunner = p.slot;
+    p.pendingRoles = null;
+    if (!owner) return;
+    const wasFlying = owner.flyer === p.slot;
+    owner.seat2 = null;
+    owner.pendingRoles = null;
+    owner.flyer = owner.slot;
+    owner.gunner = owner.slot;
+    // the owner takes the controls back from where the jet is now
+    owner.conn.send({ t: "crew", owner: owner.slot, flyer: owner.slot, gunner: owner.slot, hs: wasFlying ? handoffFrom(owner.state) : null });
+    // the leaver gets a jet of their own 60 m off the right wing (free flight), or respawns (battles)
+    p.state = null;
+    if (this.players.has(p.slot)) p.conn.send({ t: "crew", owner: p.slot, flyer: p.slot, gunner: p.slot, hs: this.mode === "free" ? handoffFrom(owner.state, 60) : null });
+    if (sendInfo) {
+      this.syncBattle();
+      this.sendInfo();
+    }
+  }
+
+  unboard(conn: Conn): void {
+    const p = this.player(conn);
+    if (!p || p.crewOf === null) return;
+    if (isBattleMode(this.mode) && this.phase !== "lobby" && this.phase !== "results") {
+      conn.send({ t: "error", message: "You can change seats between battles." });
+      return;
+    }
+    this.leaveSeat(p);
+  }
+
+  kickCrew(conn: Conn): void {
+    const p = this.player(conn);
+    if (!p || p.seat2 === null) return;
+    const mate = this.players.get(p.seat2);
+    if (!mate) return;
+    if (isBattleMode(this.mode) && this.phase !== "lobby" && this.phase !== "results") return;
+    this.leaveSeat(mate);
+    mate.conn.send({ t: "error", message: `${p.conn.user.name} asked you to leave the back seat.` });
+  }
+
+  /**
+   * Role changes inside a crew. Giving a role away takes effect at once; taking one from the other
+   * crew member is a request they must accept (by sending the same roles back).
+   */
+  roles(conn: Conn, flyer: number, gunner: number, hs: Handoff | null): void {
+    const p = this.player(conn);
+    const jet = p && this.jetOf(p);
+    if (!p || !jet || jet.seat2 === null) return;
+    const crew = [jet.slot, jet.seat2];
+    if (!crew.includes(flyer) || !crew.includes(gunner)) return;
+    if (flyer === jet.flyer && gunner === jet.gunner) { jet.pendingRoles = null; return; }
+    const takes = (flyer !== jet.flyer && jet.flyer !== p.slot) || (gunner !== jet.gunner && jet.gunner !== p.slot);
+    const other = crew.find((s) => s !== p.slot)!;
+    const pending = jet.pendingRoles;
+    const accepting = !!pending && pending.from === other && pending.flyer === flyer && pending.gunner === gunner;
+    if (takes && !accepting) {
+      jet.pendingRoles = { from: p.slot, flyer, gunner };
+      this.players.get(other)?.conn.send({ t: "crewreq", from: p.slot, flyer, gunner });
+      return;
+    }
+    const newFlyer = flyer !== jet.flyer;
+    // the handoff comes from the jet's current pilot; otherwise use the last known state
+    const handoff = newFlyer ? (jet.flyer === p.slot && hs ? hs : handoffFrom(jet.state)) : null;
+    jet.flyer = flyer;
+    jet.gunner = gunner;
+    jet.pendingRoles = null;
+    // the new pilot's first states must not be mistaken for a teleport
+    jet.prev = null;
+    for (const s of crew) this.players.get(s)?.conn.send({ t: "crew", owner: jet.slot, flyer, gunner, hs: handoff });
+    this.sendInfo();
+  }
+
+  // ------------------------------------------------------------ formation
+
+  /** The jet's pilot links up with (or leaves) another jet's formation. */
+  form(conn: Conn, leader: number | null): string | null {
+    const p = this.player(conn);
+    const jet = p && this.jetOf(p);
+    if (!p || !jet || jet.flyer !== p.slot) return null;
+    if (leader === null) {
+      if (jet.formWith === null) return null;
+      const was = jet.formWith;
+      jet.formWith = null;
+      jet.formPos = 0;
+      this.renumber(was);
+      this.sendInfo();
+      return null;
+    }
+    const lead = this.players.get(leader);
+    if (!lead || lead.crewOf !== null || lead === jet) return "Pick another jet to formate on.";
+    // no loops: walk up the leader chain
+    for (let q: Player | undefined = lead, n = 0; q && n < MAX_PLAYERS; q = q.formWith !== null ? this.players.get(q.formWith) : undefined, n++) {
+      if (q === jet) return "That jet is already flying on your wing.";
+    }
+    if (jet.formWith === leader) return null;
+    const wingmen = [...this.players.values()].filter((q) => q.formWith === leader && q !== jet).length;
+    if (wingmen >= MAX_WINGMEN) return `${lead.conn.user.name}'s formation is full.`;
+    const was = jet.formWith;
+    jet.formWith = leader;
+    jet.formSince = this.deps.now();
+    if (was !== null) this.renumber(was);
+    this.renumber(leader);
+    this.sendInfo();
+    return null;
+  }
+
+  /** Wing positions in join order: 1 right, 2 left, 3 far right, 4 far left. */
+  private renumber(leader: number): void {
+    [...this.players.values()]
+      .filter((q) => q.formWith === leader)
+      .sort((a, b) => a.formSince - b.formSince)
+      .forEach((q, i) => (q.formPos = i + 1));
+  }
+
+  private clearFollowers(leader: number): void {
+    for (const q of this.players.values()) if (q.formWith === leader) { q.formWith = null; q.formPos = 0; }
+  }
+
+  // ------------------------------------------------------------ voice
+
+  setVoice(conn: Conn, on: boolean): void {
+    const p = this.player(conn);
+    if (!p || p.voice === on) return;
+    p.voice = on;
+    this.sendInfo();
+  }
+
+  ptt(conn: Conn, on: boolean): void {
+    const p = this.player(conn);
+    if (!p || !p.voice) return;
+    for (const q of this.players.values()) if (q !== p && q.voice) q.conn.send({ t: "ptt", slot: p.slot, on });
+  }
+
+  /** WebRTC signalling: only between two voice-enabled players in this room. */
+  rtc(conn: Conn, to: number, d: RtcData): void {
+    const p = this.player(conn);
+    const q = this.players.get(to);
+    if (!p || !q || q === p || !p.voice || !q.voice) return;
+    q.conn.send({ t: "rtc", from: p.slot, d });
+  }
+
   // ------------------------------------------------------------ flight state
 
   state(conn: Conn, ts: number, d: StateTuple): void {
-    const p = this.player(conn);
-    if (!p) return;
+    const me = this.player(conn);
+    const p = me && this.jetOf(me);
+    // only the jet's current pilot reports its state
+    if (!me || !p || p.flyer !== me.slot) return;
     const now = this.deps.now();
     // the client stamps states with its estimate of server time; trust it only within a small window
     let t = Math.min(now + 50, Math.max(now - 1000, ts));
@@ -246,6 +518,7 @@ export class Room {
     p.state = packState(d);
     p.stateTs = t;
     this.lastActivity = now;
+    if (this.battle && (this.phase === "battle" || this.phase === "countdown")) this.battle.jetState(p.slot, t, p.state);
     if (this.phase !== "racing" || !p.racing || !p.tracker || p.finishMs !== null || !this.startAt) {
       p.prev = { x: d[0], y: d[1], z: d[2], t };
       return;
@@ -278,17 +551,58 @@ export class Room {
     }
   }
 
+  /** Weapons are worked by the jet's weapons officer (the pilot, when flying solo). */
+  weapon(conn: Conn, m: Extract<ClientMsg, { t: "gun" | "lock" | "fire" | "flare" }>): void {
+    const me = this.player(conn);
+    const jet = me && this.jetOf(me);
+    const b = this.battle;
+    if (!me || !jet || !b || this.phase !== "battle") return;
+    // either seat can dispense flares
+    if (m.t === "flare") { b.flare(jet.slot); return; }
+    if (jet.gunner !== me.slot) return;
+    if (m.t === "gun") b.gun(jet.slot, m.ts);
+    else if (m.t === "lock") b.lock(jet.slot, m.target);
+    else b.fire(jet.slot, m.target);
+  }
+
   // ------------------------------------------------------------ ticking
 
   tick(): void {
     const now = this.deps.now();
     if (this.phase === "countdown" && this.startAt && now >= this.startAt) {
-      this.phase = "racing";
+      this.phase = this.battle ? "battle" : "racing";
       this.sendInfo();
     }
     if (this.phase === "racing" && this.endsAt && now >= this.endsAt) void this.finishRace();
     if (this.phase === "racing") this.rank();
+    if (this.phase === "battle" && this.battle) {
+      this.battle.tick();
+      if (now - this.lastStat >= 1000) {
+        this.lastStat = now;
+        this.broadcast({ t: "bstat", wave: this.battle.wave, waves: this.battle.waves, bandits: this.battle.banditsAlive, next: this.battle.nextWaveAt, board: this.battleRows() });
+      }
+      if (this.battle.finished) this.finishBattle();
+    }
     this.snapshot(now);
+  }
+
+  private battleRows(): BattleRow[] {
+    const ps = [...this.players.values()].map((p) => ({ slot: p.slot, name: p.conn.user.name, color: p.color, jet: p.crewOf ?? p.slot }));
+    return this.battle ? this.battle.rows(ps) : [];
+  }
+
+  private finishBattle(): void {
+    const b = this.battle;
+    if (!b || this.phase !== "battle") return;
+    const results = this.battleRows();
+    this.battleResults = { results, victory: b.victory, waves: b.wave };
+    this.phase = "results";
+    this.startAt = null;
+    this.endsAt = null;
+    for (const q of this.players.values()) { q.formWith = null; q.formPos = 0; }
+    this.broadcast({ t: "battle", results, mode: this.mode, victory: b.victory, waves: b.wave });
+    this.sendInfo();
+    this.deps.log?.(`room ${this.code}: ${this.mode} over (${b.victory ? "won" : "ended"}, wave ${b.wave})`);
   }
 
   private rank(): void {
@@ -309,10 +623,11 @@ export class Room {
     if (!this.size) return;
     const p: SnapEntry[] = [];
     for (const q of this.players.values()) {
-      if (!q.state) continue;
-      p.push([q.slot, Math.max(0, Math.round(now - q.stateTs)), ...q.state, q.tracker?.k ?? 0, q.racing ? q.rank : 0]);
+      if (!q.state || q.crewOf !== null) continue;
+      p.push([q.slot, Math.max(0, Math.round(now - q.stateTs)), ...q.state, q.tracker?.k ?? 0, q.racing ? q.rank : 0, this.battle ? this.battle.hpOf(q.slot) : 100]);
     }
-    if (p.length) this.broadcast({ t: "snap", ts: now, p });
+    const e = this.battle && (this.phase === "battle" || this.phase === "countdown") ? this.battle.entities(now) : [];
+    if (p.length || e.length) this.broadcast({ t: "snap", ts: now, p, e });
   }
 
   private checkRaceOver(): void {
@@ -361,6 +676,15 @@ export class Room {
   }
 }
 
+type BudgetKind = "state" | "other" | "chat" | "weapon" | "rtc";
+const BUCKETS: Record<BudgetKind, { cap: number; rate: number }> = {
+  state: { cap: 40, rate: 30 },
+  other: { cap: 20, rate: 10 },
+  chat: { cap: 4, rate: 1 },
+  weapon: { cap: 30, rate: 20 },
+  rtc: { cap: 60, rate: 30 },
+};
+
 export class RoomManager {
   readonly rooms = new Map<string, Room>();
   private byUser = new Map<string, Conn>();
@@ -397,7 +721,7 @@ export class RoomManager {
       old.close("replaced");
     }
     this.byUser.set(conn.user.userId, conn);
-    conn.send({ t: "welcome", v: 1, you: { userId: conn.user.userId, name: conn.user.name, color: conn.user.color, guest: conn.user.guest }, now: this.deps.now() });
+    conn.send({ t: "welcome", v: PROTOCOL_VERSION, you: { userId: conn.user.userId, name: conn.user.name, color: conn.user.color, guest: conn.user.guest }, now: this.deps.now() });
   }
 
   disconnect(conn: Conn): void {
@@ -431,21 +755,29 @@ export class RoomManager {
     if (typeof r === "string") conn.send({ t: "error", message: r });
   }
 
-  /** Per-connection token buckets: states up to 30/s, other messages 10/s, chat 1/s (burst 4). */
-  private allow(conn: Conn, kind: "state" | "other" | "chat"): boolean {
+  /** Per-connection token buckets (see BUCKETS). */
+  private allow(conn: Conn, kind: BudgetKind): boolean {
     const b = conn.budget, now = this.deps.now();
     const dt = Math.max(0, now - b.at) / 1000;
     b.at = now;
-    b.state = Math.min(40, b.state + dt * 30);
-    b.other = Math.min(20, b.other + dt * 10);
-    b.chat = Math.min(4, b.chat + dt * 1);
+    for (const k of Object.keys(BUCKETS) as BudgetKind[]) b[k] = Math.min(BUCKETS[k].cap, b[k] + dt * BUCKETS[k].rate);
     if (b[kind] < 1) return false;
     b[kind] -= 1;
     return true;
   }
 
+  private kindOf(m: ClientMsg): BudgetKind {
+    switch (m.t) {
+      case "st": return "state";
+      case "chat": return "chat";
+      case "gun": case "lock": case "fire": case "flare": return "weapon";
+      case "rtc": case "ptt": return "rtc";
+      default: return "other";
+    }
+  }
+
   handle(conn: Conn, m: ClientMsg): void {
-    if (!this.allow(conn, m.t === "st" ? "state" : m.t === "chat" ? "chat" : "other")) {
+    if (!this.allow(conn, this.kindOf(m))) {
       if (m.t === "chat") conn.send({ t: "error", message: "You're sending messages too fast." });
       return;
     }
@@ -508,6 +840,33 @@ export class RoomManager {
         if (room && p) room.broadcast({ t: "chat", slot: p.slot, name: conn.user.name, text: m.text, at: this.deps.now() });
         break;
       }
+      case "board":
+        if (room) err(room.board(conn, m.owner));
+        break;
+      case "unboard":
+        room?.unboard(conn);
+        break;
+      case "kickcrew":
+        room?.kickCrew(conn);
+        break;
+      case "roles":
+        room?.roles(conn, m.flyer, m.gunner, m.hs);
+        break;
+      case "form":
+        if (room) err(room.form(conn, m.leader));
+        break;
+      case "gun": case "lock": case "fire": case "flare":
+        room?.weapon(conn, m);
+        break;
+      case "voice":
+        room?.setVoice(conn, m.on);
+        break;
+      case "ptt":
+        room?.ptt(conn, m.on);
+        break;
+      case "rtc":
+        room?.rtc(conn, m.to, m.d);
+        break;
     }
   }
 }

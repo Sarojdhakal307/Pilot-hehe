@@ -19,6 +19,14 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   theme: ["KeyT"],
   gear: ["KeyG"],
   mute: ["KeyN"],
+  fire: ["KeyJ", "Enter"],
+  missile: ["KeyK"],
+  target: ["KeyR"],
+  flares: ["KeyX"],
+  formation: ["KeyL"],
+  controls: ["KeyY"],
+  radio: ["KeyV"],
+  intercom: ["KeyB"],
 };
 
 export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
@@ -59,6 +67,7 @@ export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
     language: "en",
     orientation: "landscape",
     copilotVoice: false,
+    voice: { enabled: false, intercom: "open", formationOpen: true, radioFx: true, volume: 1 },
     hints: true,
     startLocation: "kathmandu",
     tutorialDone: false,
@@ -108,5 +117,6 @@ export function sanitizeSettings(defaults: Settings, stored: unknown): Settings 
   if (!["joystick", "drag", "tilt"].includes(s.touch.steer)) s.touch.steer = defaults.touch.steer;
   if (!["kmh", "mph"].includes(s.units.speed)) s.units.speed = "kmh";
   if (!["m", "ft"].includes(s.units.alt)) s.units.alt = "m";
+  if (!["open", "ptt"].includes(s.voice.intercom)) s.voice.intercom = "open";
   return s;
 }

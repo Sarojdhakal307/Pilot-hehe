@@ -6,6 +6,7 @@ import type { Settings, Telemetry } from "@/game/types";
 import { PLACES, HIMALS } from "@/game/himals/himals";
 import { t } from "../i18n";
 import { drawMinimap, type MapImage } from "./mapDraw";
+import { CombatOverlay, CrewOverlay, bindCombatHud } from "./CombatHud";
 
 interface Props {
   engine: Engine;
@@ -56,6 +57,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
     let hudColor = css.getPropertyValue("--hud").trim() || "#5dff9b";
     let goodColor = css.getPropertyValue("--good").trim() || "#3ddc84";
     let textAcc = 1, mapAcc = 1, labelAcc = 1, colorAcc = 0;
+    const combatHud = bindCombatHud(el, engine);
 
     const sink: HudSink = {
       update(tm: Telemetry, L: Float32Array, fx: ScreenFx, dt: number) {
@@ -69,6 +71,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
           goodColor = c.getPropertyValue("--good").trim() || goodColor;
         }
 
+        combatHud(tm, dt, s);
         // every frame: transforms
         const hdg = tm.heading;
         n.tape.style.transform = `translateX(${-(hdg + 180) * TAPE_PX + TAPE_W / 2}px)`;
@@ -185,8 +188,8 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
 
         // ~12 Hz: numbers
         if (textAcc >= 0.08) {
-          n.scorebox.style.display = race ? "none" : "";
-          n.himals.style.display = race ? "none" : "";
+          n.scorebox.style.display = race || tm.combat ? "none" : "";
+          n.himals.style.display = race || tm.combat ? "none" : "";
           n.race.style.display = race ? "" : "none";
           if (race) {
             n.rpos.textContent = race.phase === "spectating" ? t("spectating", s.language)
@@ -229,7 +232,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
           n.gear.textContent = tm.gearDown ? `${t("gear", s.language)} ▼` : `${t("gear", s.language)} ▲`;
           n.gear.style.opacity = tm.gearDown ? "1" : "0.45";
           n.himals.textContent = `${t("himals", s.language)} ${tm.visited}/${HIMALS.length}`;
-          if (tm.nearest && !race) {
+          if (tm.nearest && !race && !tm.combat) {
             const rel = ((tm.nearest.bearing - hdg + 540) % 360) - 180;
             const arrow = Math.abs(rel) < 15 ? "▲" : rel > 0 ? (rel > 120 ? "▼" : "▶") : (rel < -120 ? "▼" : "◀");
             const d = ft ? `${(tm.nearest.dist / 1609).toFixed(0)} mi` : `${(tm.nearest.dist / 1000).toFixed(0)} km`;
@@ -274,7 +277,8 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
   const lang = settings.language;
 
   return (
-    <div ref={root} data-touch={showButtons ? "0" : "1"} className="hud pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-300" style={{ opacity: dimmed ? 0.35 : 1 }}>
+    <div ref={root} data-touch={showButtons ? "0" : "1"} className="hud hud-boot pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-300" style={{ opacity: dimmed ? 0.35 : 1 }}>
+      <div className="curtain absolute inset-0 z-10 bg-black" />
       {/* screen effects */}
       <div data-k="vignette" className="absolute inset-0" style={{ background: "radial-gradient(ellipse at center, transparent 58%, rgba(0,0,0,0.42) 100%)" }} />
       <div data-k="gtunnel" className="absolute inset-0" style={{ opacity: 0, background: "radial-gradient(ellipse at center, transparent 22%, rgba(0,0,0,0.92) 70%)" }} />
@@ -317,6 +321,9 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
           </div>
         ))}
       </div>
+
+      <CombatOverlay />
+      <CrewOverlay />
 
       {/* next race gate */}
       <div data-k="gatemk" className="absolute left-0 top-0 text-center" style={{ display: "none" }}>

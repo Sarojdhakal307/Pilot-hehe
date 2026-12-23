@@ -37,9 +37,13 @@ export class RemotePlayers {
 
   constructor(private onCrash: (at: THREE.Vector3) => void) {}
 
-  /** Sync the set of jets with the room's players (call when the room changes). */
-  setPlayers(players: PlayerInfo[], selfSlot: number): void {
-    const want = new Map(players.filter((p) => p.slot !== selfSlot).map((p) => [p.slot, p]));
+  /**
+   * Sync the set of jets with the room's players (call when the room changes). Only jet owners have
+   * jets (back-seaters ride in someone else's); `ownJet` is the jet we're in, drawn by the engine.
+   */
+  setPlayers(players: PlayerInfo[], ownJet: number): void {
+    const names = new Map(players.map((p) => [p.slot, p.name]));
+    const want = new Map(players.filter((p) => p.slot !== ownJet && p.crewOf === null).map((p) => [p.slot, p]));
     for (const [slot, r] of this.jets) {
       const p = want.get(slot);
       if (!p || p.color !== r.color) {
@@ -61,7 +65,10 @@ export class RemotePlayers {
     }
     // name tags follow the player list order
     this.tags.length = 0;
-    for (const p of want.values()) this.tags.push({ slot: p.slot, name: p.name, color: p.color, x: 0, y: 0, visible: false, dist: 0, rank: 0 });
+    for (const p of want.values()) {
+      const crew = p.seat2 !== null ? names.get(p.seat2) : undefined;
+      this.tags.push({ slot: p.slot, name: crew ? `${p.name} & ${crew}` : p.name, color: p.color, x: 0, y: 0, visible: false, dist: 0, rank: 0 });
+    }
   }
 
   clear(): void {
@@ -133,6 +140,12 @@ export class RemotePlayers {
   positionOf(slot: number): THREE.Vector3 | null {
     const r = this.jets.get(slot);
     return r?.hasPose ? r.pos : null;
+  }
+
+  /** Rendered pose of a live jet (targeting, effects, formation picking). */
+  poseOf(slot: number): { pos: THREE.Vector3; quat: THREE.Quaternion } | null {
+    const r = this.jets.get(slot);
+    return r?.hasPose && r.live ? { pos: r.pos, quat: r.quat } : null;
   }
 
   dispose(): void {

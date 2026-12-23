@@ -11,6 +11,12 @@ interface Props {
   editing?: boolean;
   onLayout?: (group: TouchGroup, layout: TouchGroupLayout) => void;
   onAction: (a: Action) => void;
+  /** Battle room: weapons cluster. */
+  combat?: boolean;
+  /** Online room: formation, seat swap and radio buttons. */
+  online?: boolean;
+  /** Voice chat on: push-to-talk button. */
+  voice?: boolean;
 }
 
 const buzz = (on: boolean, ms = 12) => { if (on && "vibrate" in navigator) { try { navigator.vibrate(ms); } catch { /* ignore */ } } };
@@ -57,7 +63,7 @@ function Group({ group, layout, editing, onLayout, className, style, children }:
   );
 }
 
-export function TouchControls({ engine, settings, editing = false, onLayout, onAction }: Props) {
+export function TouchControls({ engine, settings, editing = false, onLayout, onAction, combat = false, online = false, voice = false }: Props) {
   const input = engine.input;
   const ts = settings.touch;
   const scale = ts.size;
@@ -189,6 +195,33 @@ export function TouchControls({ engine, settings, editing = false, onLayout, onA
         <button type="button" aria-label="Yaw left" className={btn} style={{ width: 52 * scale, height: 52 * scale }} {...hold(() => input.setTouchYaw(-1), () => input.setTouchYaw(0))}>◀</button>
         <button type="button" aria-label="Yaw right" className={btn} style={{ width: 52 * scale, height: 52 * scale }} {...hold(() => input.setTouchYaw(1), () => input.setTouchYaw(0))}>▶</button>
       </Group>
+
+      {/* combat and crew: above the stick, within reach of the right thumb */}
+      {!editing && (combat || online) && (
+        <div className="pointer-events-auto absolute flex flex-col items-end gap-2" style={{ right: "max(24px, env(safe-area-inset-right))", bottom: `calc(max(26px, env(safe-area-inset-bottom)) + ${stickR * 2.3 + 18}px)` }}>
+          {combat && (
+            <div className="flex items-end gap-2">
+              <div className="grid grid-cols-2 gap-1.5">
+                <button type="button" aria-label="Next target" className={`${btn} text-[11px]`} style={{ width: 46 * scale, height: 46 * scale }} onPointerDown={(e) => { e.stopPropagation(); buzz(ts.haptics, 8); input.trigger("target"); }}>TGT</button>
+                <button type="button" aria-label="Flares" className={`${btn} text-[11px]`} style={{ width: 46 * scale, height: 46 * scale, borderColor: "rgba(255,200,90,0.7)" }} onPointerDown={(e) => { e.stopPropagation(); buzz(ts.haptics, 8); input.trigger("flares"); }}>FLR</button>
+                <button type="button" aria-label="Fire missile" className={`${btn} col-span-2 text-xs`} style={{ height: 46 * scale, borderRadius: 999, background: "rgba(255,90,40,0.3)", borderColor: "rgba(255,120,80,0.8)" }} onPointerDown={(e) => { e.stopPropagation(); buzz(ts.haptics, 25); input.trigger("missile"); }}>MSL</button>
+              </div>
+              <button type="button" aria-label="Gun" className={`${btn} text-sm`} style={{ width: 84 * scale, height: 84 * scale, background: "rgba(220,40,30,0.35)", borderColor: "rgba(255,110,90,0.85)" }}
+                {...hold(() => { input.setTouchFire(true); buzz(ts.haptics, 10); }, () => input.setTouchFire(false))}>GUN</button>
+            </div>
+          )}
+          {online && (
+            <div className="flex gap-1.5">
+              {voice && (
+                <button type="button" aria-label="Radio push to talk" className={`${btn} text-[11px]`} style={{ width: 52 * scale, height: 46 * scale, borderRadius: 14, borderColor: "rgba(255,204,51,0.8)" }}
+                  {...hold(() => { input.setTouchRadio(true); buzz(ts.haptics, 10); }, () => input.setTouchRadio(false))}>📻 TX</button>
+              )}
+              <button type="button" aria-label="Formation" className={`${btn} text-[11px]`} style={{ width: 52 * scale, height: 46 * scale, borderRadius: 14 }} onPointerDown={(e) => { e.stopPropagation(); buzz(ts.haptics, 8); input.trigger("formation"); }}>FORM</button>
+              <button type="button" aria-label="Swap seats" className={`${btn} text-[11px]`} style={{ width: 52 * scale, height: 46 * scale, borderRadius: 14 }} onPointerDown={(e) => { e.stopPropagation(); buzz(ts.haptics, 8); input.trigger("controls"); }}>SEAT</button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* quick buttons */}
       <Group group="buttons" layout={L.buttons} editing={editing} onLayout={onLayout} className="pointer-events-auto flex gap-2" style={{ left: "50%", top: "max(62px, calc(env(safe-area-inset-top) + 52px))", marginLeft: -140 }}>

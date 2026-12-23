@@ -1,6 +1,6 @@
 // Shared types between the engine (src/game) and the React shell. No React or Three imports here.
 
-export type GameMode = "mission" | "score" | "free" | "race";
+export type GameMode = "mission" | "score" | "free" | "race" | "combat" | "dogfight";
 export type StartLocation = "kathmandu" | "lukla" | "pokhara-air" | "everest-air";
 export type ViewMode = "chase-near" | "chase-far" | "cockpit" | "wingtip" | "topdown" | "cinematic" | "freelook";
 export const VIEW_MODES: ViewMode[] = ["chase-near", "chase-far", "cockpit", "wingtip", "topdown", "cinematic", "freelook"];
@@ -16,7 +16,9 @@ export type TouchSteer = "joystick" | "drag" | "tilt";
 export type Action =
   | "pitchUp" | "pitchDown" | "rollLeft" | "rollRight" | "yawLeft" | "yawRight"
   | "throttleUp" | "throttleDown" | "afterburner" | "view" | "map" | "pause" | "guide"
-  | "fullscreen" | "theme" | "gear" | "mute";
+  | "fullscreen" | "theme" | "gear" | "mute"
+  // combat, crew, formation and radio
+  | "fire" | "missile" | "target" | "flares" | "formation" | "controls" | "radio" | "intercom";
 
 export interface TouchGroupLayout { x: number; y: number; hidden: boolean }
 export type TouchGroup = "stick" | "throttle" | "yaw" | "buttons";
@@ -53,6 +55,17 @@ export interface Settings {
   language: Language;
   orientation: "landscape" | "any";
   copilotVoice: boolean;
+  voice: {
+    /** Voice chat in multiplayer rooms. */
+    enabled: boolean;
+    /** Crew intercom: always open (hot mic) or push-to-talk. */
+    intercom: "open" | "ptt";
+    /** In formation, the flight's channel is open (no button needed). */
+    formationOpen: boolean;
+    /** Radio effect (band-limited, static with distance) on other jets' voices. */
+    radioFx: boolean;
+    volume: number;
+  };
   hints: boolean;
   startLocation: StartLocation;
   tutorialDone: boolean;
@@ -109,6 +122,70 @@ export interface Telemetry {
   totalHimals: number;
   /** Race progress (null outside a race). */
   race: RaceTelemetry | null;
+  /** Battle HUD data (null outside a battle). */
+  combat: CombatTelemetry | null;
+  /** Shared-jet seat (null when flying alone). */
+  crew: CrewTelemetry | null;
+  /** Formation autopilot (null when not in formation). */
+  formation: FormationTelemetry | null;
+}
+
+export interface CrewTelemetry {
+  /** This seat flies the jet / works the weapons. */
+  flying: boolean;
+  weapons: boolean;
+  pilot: string;
+  wso: string;
+  /** The other crew member asked for the controls. */
+  request: boolean;
+}
+
+export interface FormationTelemetry {
+  leader: string;
+  /** Wing position: 1 right, 2 left, 3 far right, 4 far left. */
+  pos: number;
+  dist: number;
+  locked: boolean;
+}
+
+export interface CombatMarker {
+  id: number;
+  kind: "bandit" | "enemy" | "friend";
+  name: string;
+  x: number;
+  y: number;
+  /** On screen (else: pinned to the screen edge toward it). */
+  visible: boolean;
+  dist: number;
+  /** Health 0..1. */
+  hp: number;
+  target: boolean;
+  locked: boolean;
+}
+
+export interface CombatTelemetry {
+  active: boolean;
+  mode: "combat" | "dogfight";
+  hp: number;
+  alive: boolean;
+  respawnIn: number;
+  ammo: number;
+  missiles: number;
+  flares: number;
+  /** This seat works the weapons. */
+  weapons: boolean;
+  lock: "none" | "seek" | "locked";
+  lockProgress: number;
+  targetName: string;
+  targetDist: number;
+  /** Closest incoming missile: 0 none … 1 about to hit; bearing relative to the nose (deg, + right). */
+  warning: number;
+  warnBearing: number;
+  /** Gun boresight and lead pipper (screen px). */
+  bore: { x: number; y: number; visible: boolean };
+  pipper: { x: number; y: number; visible: boolean };
+  hitMarker: number;
+  damage: number;
 }
 
 export interface RaceTelemetry {

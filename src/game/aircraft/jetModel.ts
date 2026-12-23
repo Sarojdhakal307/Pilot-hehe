@@ -99,6 +99,7 @@ export class JetModel {
   private nozzleGlow: THREE.MeshBasicMaterial;
   private navMats: THREE.MeshBasicMaterial[] = [];
   private disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
+  private liveryMat: THREE.MeshStandardMaterial | null = null;
 
   constructor(livery = 0xc8102e) {
     const g = this.group;
@@ -106,6 +107,7 @@ export class JetModel {
     const metal = new THREE.MeshStandardMaterial({ color: 0x7d868f, metalness: 0.45, roughness: 0.5 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x2b2f34, metalness: 0.6, roughness: 0.45 });
     const crimson = new THREE.MeshStandardMaterial({ color: livery, metalness: 0.2, roughness: 0.5 });
+    this.liveryMat = crimson;
     const blue = new THREE.MeshStandardMaterial({ color: 0x003893, metalness: 0.2, roughness: 0.5 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x1a2a35, metalness: 0.9, roughness: 0.08, transparent: true, opacity: 0.85 });
     const tyre = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.9 });
@@ -313,6 +315,11 @@ export class JetModel {
     this.navMats[0].color.setRGB(k, 0.1, 0.1);
     this.navMats[1].color.setRGB(0.1, k, 0.2);
     this.navMats[2].color.setScalar(blink * (0.6 + night));
+  }
+
+  /** Repaints the livery (the shared jet takes its owner's colour). */
+  setLivery(color: number): void {
+    this.liveryMat?.color.setHex(color);
   }
 
   dispose(): void {

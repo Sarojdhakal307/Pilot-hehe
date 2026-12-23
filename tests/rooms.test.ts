@@ -1,5 +1,5 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { RoomManager, COUNTDOWN_MS, type Conn } from "../src/server/game/rooms";
+import { RoomManager, COUNTDOWN_MS, freshBudget, type Conn } from "../src/server/game/rooms";
 import { serverCourse } from "../src/server/game/terrain";
 import { gateIndexFor, type BuiltCourse } from "../src/game/race/courses";
 import type { ServerMsg, StateTuple, RoomInfo } from "../src/game/net/protocol";
@@ -25,7 +25,7 @@ function fakeConn(name: string, persistent = true) {
     user: { userId: `u-${name}`, name, color: 0xdc143c, guest: true, persistent },
     ping: 0,
     room: null,
-    budget: { state: 40, other: 20, chat: 4, at: now },
+    budget: freshBudget(now),
     inbox,
     closed: null,
     send(m) { inbox.push(m); },

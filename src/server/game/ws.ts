@@ -4,8 +4,8 @@ import type { Duplex } from "node:stream";
 import { randomBytes } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import { MAX_MESSAGE_BYTES, cleanName, parseClientMsg, PLAYER_COLORS, type ServerMsg } from "../../game/net/protocol";
-import { RoomManager, type Conn, type ConnUser } from "./rooms";
-import { serverCourse } from "./terrain";
+import { RoomManager, freshBudget, type Conn, type ConnUser } from "./rooms";
+import { loadServerTerrain, serverCourse } from "./terrain";
 import { SESSION_COOKIE, readCookie, userForToken } from "../auth";
 import { dbConfigured, dbReady } from "../db";
 import { personalBests, saveOnlineRace } from "../results";
@@ -37,6 +37,7 @@ export function createGameServer(): GameServer {
   const manager = new RoomManager({
     now: () => Date.now(),
     course: serverCourse,
+    ground: () => loadServerTerrain(),
     saveRace: async (...args) => { if (await dbReady()) await saveOnlineRace(...args); },
     bests: async (...args) => ((await dbReady()) ? personalBests(...args) : new Map()),
     log,
@@ -79,7 +80,7 @@ export function createGameServer(): GameServer {
       user,
       ping: 0,
       room: null,
-      budget: { state: 40, other: 20, chat: 4, at: Date.now() },
+      budget: freshBudget(Date.now()),
       send(m: ServerMsg) {
         // drop frames for clients that can't keep up rather than buffering without bound
         if (ws.readyState === ws.OPEN && ws.bufferedAmount < 512 * 1024) ws.send(JSON.stringify(m));

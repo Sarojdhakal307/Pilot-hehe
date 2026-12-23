@@ -3,18 +3,24 @@
 import { COURSE_IDS, type CourseId } from "../race/courses";
 import type { StartLocation } from "../types";
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const SNAPSHOT_HZ = 20;
 export const STATE_HZ = 20;
 export const MAX_PLAYERS = 8;
-export const MAX_MESSAGE_BYTES = 4096;
+/** WebRTC session descriptions are the largest frames (a few KB). */
+export const MAX_MESSAGE_BYTES = 16384;
 
-export type RoomMode = "race" | "free";
-export type RoomPhase = "lobby" | "countdown" | "racing" | "results" | "free";
+/** race: gates. free: sightseeing. combat: co-op against AI waves. dogfight: everyone against everyone. */
+export type RoomMode = "race" | "free" | "combat" | "dogfight";
+export const ROOM_MODES: RoomMode[] = ["race", "free", "combat", "dogfight"];
+export type RoomPhase = "lobby" | "countdown" | "racing" | "battle" | "results" | "free";
 
 /** Own-jet state sent at STATE_HZ: x y z qx qy qz qw speed throttle flags */
 export type StateTuple = [number, number, number, number, number, number, number, number, number, number];
-export const FLAG_AB = 1, FLAG_GEAR = 2, FLAG_CRASHED = 4, FLAG_GROUND = 8, FLAG_RESPAWN = 16;
+export const FLAG_AB = 1, FLAG_GEAR = 2, FLAG_CRASHED = 4, FLAG_GROUND = 8, FLAG_RESPAWN = 16, FLAG_SMOKE = 32;
+
+/** Full flight state handed to the crew member who takes the controls: x y z qx qy qz qw vx vy vz throttle gear */
+export type Handoff = [number, number, number, number, number, number, number, number, number, number, number, number];
 
 export interface PlayerInfo {
   slot: number;
@@ -27,6 +33,17 @@ export interface PlayerInfo {
   /** Joined while a race was running: flies along but is not ranked until the next race. */
   spectating: boolean;
   ping: number;
+  /** Aboard another player's jet as second crew member (that player's slot), else null. */
+  crewOf: number | null;
+  /** Jet owners: the crew member in the second seat (slot) and who holds each role. */
+  seat2: number | null;
+  flyer: number;
+  gunner: number;
+  /** Jet owners: flying in formation on this jet (owner slot), and the wing position (1, 2, …). */
+  formWith: number | null;
+  formPos: number;
+  /** Voice chat switched on. */
+  voice: boolean;
 }
 
 export interface RoomInfo {
@@ -39,9 +56,9 @@ export interface RoomInfo {
   phase: RoomPhase;
   hostSlot: number;
   players: PlayerInfo[];
-  /** Server time the race starts (countdown/racing). */
+  /** Server time the race/battle starts (countdown/racing/battle). */
   startAt: number | null;
-  /** Server time the race will be force-finished. */
+  /** Server time the race/battle will be force-finished. */
   endsAt: number | null;
 }
 
@@ -56,6 +73,17 @@ export interface RaceResult {
   best: boolean;
 }
 
+export interface BattleRow {
+  slot: number;
+  name: string;
+  color: number;
+  /** Owner slot of the jet this player flew in. */
+  jet: number;
+  kills: number;
+  deaths: number;
+  score: number;
+}
+
 export interface RoomListing {
   code: string;
   mode: RoomMode;
@@ -65,8 +93,17 @@ export interface RoomListing {
   host: string;
 }
 
-/** Snapshot entry: slot, ageMs (how old the state is vs the snapshot time), the state tuple, race step, rank. */
-export type SnapEntry = [number, number, ...StateTuple, number, number];
+/** Snapshot entry: slot, ageMs (how old the state is vs the snapshot time), the state tuple, race step, rank, hp. */
+export type SnapEntry = [number, number, ...StateTuple, number, number, number];
+/** Server-simulated entity (bandit or missile): id, kind, state tuple (flags: FLAG_CRASHED when destroyed), hp. */
+export type EntEntry = [number, number, ...StateTuple, number];
+
+export type WeaponKind = "gun" | "missile" | "terrain";
+
+/** WebRTC signalling payloads, relayed between two players in a room. */
+export type RtcData =
+  | { type: "offer" | "answer"; sdp: string }
+  | { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null; usernameFragment: string | null };
 
 export type ClientMsg =
   | { t: "ping"; c: number }
@@ -80,7 +117,23 @@ export type ClientMsg =
   | { t: "start" }
   | { t: "rematch" }
   | { t: "st"; ts: number; d: StateTuple }
-  | { t: "chat"; text: string };
+  | { t: "chat"; text: string }
+  // crew
+  | { t: "board"; owner: number }
+  | { t: "unboard" }
+  | { t: "kickcrew" }
+  | { t: "roles"; flyer: number; gunner: number; hs: Handoff | null }
+  // formation
+  | { t: "form"; leader: number | null }
+  // weapons
+  | { t: "gun"; ts: number }
+  | { t: "lock"; target: number | null }
+  | { t: "fire"; target: number }
+  | { t: "flare" }
+  // voice
+  | { t: "voice"; on: boolean }
+  | { t: "ptt"; on: boolean }
+  | { t: "rtc"; to: number; d: RtcData };
 
 export type ServerMsg =
   | { t: "welcome"; v: number; you: { userId: string; name: string; color: number; guest: boolean }; now: number }
@@ -88,24 +141,70 @@ export type ServerMsg =
   | { t: "list"; rooms: RoomListing[] }
   | { t: "room"; room: RoomInfo; you: number }
   | { t: "left"; reason: string }
-  | { t: "snap"; ts: number; p: SnapEntry[] }
+  | { t: "snap"; ts: number; p: SnapEntry[]; e: EntEntry[] }
   | { t: "gate"; slot: number; k: number; timeMs: number }
   | { t: "fin"; slot: number; place: number; timeMs: number }
   | { t: "results"; results: RaceResult[]; course: CourseId; laps: number }
   | { t: "chat"; slot: number; name: string; text: string; at: number }
-  | { t: "error"; message: string };
+  | { t: "error"; message: string }
+  // crew: a role change that needs the receiver's agreement, and a role change that happened
+  | { t: "crewreq"; from: number; flyer: number; gunner: number }
+  | { t: "crew"; owner: number; flyer: number; gunner: number; hs: Handoff | null }
+  // combat
+  | { t: "shots"; jet: number; ts: number }
+  | { t: "hit"; target: number; by: number; dmg: number; hp: number; kind: WeaponKind }
+  | { t: "kill"; victim: number; by: number | null; kind: WeaponKind }
+  | { t: "launch"; id: number; by: number; target: number }
+  | { t: "mdone"; id: number; x: number; y: number; z: number; hit: boolean }
+  | { t: "flare"; jet: number }
+  | { t: "wave"; wave: number; waves: number; count: number }
+  | { t: "bstat"; wave: number; waves: number; bandits: number; next: number | null; board: BattleRow[] }
+  | { t: "battle"; results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number }
+  // voice
+  | { t: "ptt"; slot: number; on: boolean }
+  | { t: "rtc"; from: number; d: RtcData };
 
 const START_LOCATIONS: StartLocation[] = ["kathmandu", "lukla", "pokhara-air", "everest-air"];
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
 const isCourse = (v: unknown): v is CourseId => typeof v === "string" && (COURSE_IDS as string[]).includes(v);
-const isMode = (v: unknown): v is RoomMode => v === "race" || v === "free";
+const isMode = (v: unknown): v is RoomMode => typeof v === "string" && (ROOM_MODES as string[]).includes(v);
 const isStart = (v: unknown): v is StartLocation => typeof v === "string" && (START_LOCATIONS as string[]).includes(v);
+const isSlot = (v: unknown): v is number => isInt(v, 0, MAX_PLAYERS - 1);
+const shortStr = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
 
 export const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 export function normalizeRoomCode(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const c = v.trim().toUpperCase();
   return /^[A-HJ-NP-Z]{4}$/.test(c) ? c : null;
+}
+
+function inWorld(x: number, y: number, z: number): boolean {
+  // world is ~300 x 200 km, flight ceiling well under 20 km
+  return Math.abs(x) <= 400000 && Math.abs(z) <= 400000 && y >= -1000 && y <= 30000;
+}
+
+function parseHandoff(v: unknown): Handoff | null | undefined {
+  if (v === null || v === undefined) return null;
+  if (!Array.isArray(v) || v.length !== 12 || !v.every(isNum)) return undefined;
+  const h = v as Handoff;
+  if (!inWorld(h[0], h[1], h[2]) || Math.hypot(h[7], h[8], h[9]) > 1200 || h[10] < 0 || h[10] > 1) return undefined;
+  return h;
+}
+
+function parseRtc(v: unknown): RtcData | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const d = v as Record<string, unknown>;
+  if (d.type === "offer" || d.type === "answer") {
+    return shortStr(d.sdp, 12000) ? { type: d.type, sdp: d.sdp } : null;
+  }
+  if (!shortStr(d.candidate, 1000)) return null;
+  const mid = d.sdpMid ?? null, idx = d.sdpMLineIndex ?? null, frag = d.usernameFragment ?? null;
+  if (mid !== null && !shortStr(mid, 64)) return null;
+  if (idx !== null && !isInt(idx, 0, 16)) return null;
+  if (frag !== null && !shortStr(frag, 256)) return null;
+  return { candidate: d.candidate, sdpMid: mid, sdpMLineIndex: idx, usernameFragment: frag };
 }
 
 /** Strict parsing of untrusted client messages; returns null for anything malformed. */
@@ -119,14 +218,21 @@ export function parseClientMsg(raw: string): ClientMsg | null {
   } catch {
     return null;
   }
+  // everything except signalling is small
+  if (raw.length > 2048 && m.t !== "rtc") return null;
   switch (m.t) {
     case "ping": return isNum(m.c) ? { t: "ping", c: m.c } : null;
     case "list": return { t: "list" };
     case "leave": return { t: "leave" };
     case "start": return { t: "start" };
     case "rematch": return { t: "rematch" };
+    case "unboard": return { t: "unboard" };
+    case "kickcrew": return { t: "kickcrew" };
+    case "flare": return { t: "flare" };
     case "quick": return isMode(m.mode) ? { t: "quick", mode: m.mode } : null;
     case "ready": return typeof m.ready === "boolean" ? { t: "ready", ready: m.ready } : null;
+    case "voice": return typeof m.on === "boolean" ? { t: "voice", on: m.on } : null;
+    case "ptt": return typeof m.on === "boolean" ? { t: "ptt", on: m.on } : null;
     case "join": {
       const code = normalizeRoomCode(m.code);
       return code ? { t: "join", code } : null;
@@ -142,8 +248,7 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       const d = m.d;
       if (!isNum(m.ts) || !Array.isArray(d) || d.length !== 10 || !d.every(isNum)) return null;
       const s = d as StateTuple;
-      // world is ~300 x 200 km, flight ceiling well under 20 km
-      if (Math.abs(s[0]) > 400000 || Math.abs(s[2]) > 400000 || s[1] < -1000 || s[1] > 30000) return null;
+      if (!inWorld(s[0], s[1], s[2])) return null;
       if (s[7] < 0 || s[7] > 1200 || s[8] < 0 || s[8] > 1) return null;
       return { t: "st", ts: m.ts, d: s };
     }
@@ -151,6 +256,21 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       if (typeof m.text !== "string") return null;
       const text = m.text.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 140);
       return text ? { t: "chat", text } : null;
+    }
+    case "board": return isSlot(m.owner) ? { t: "board", owner: m.owner } : null;
+    case "roles": {
+      if (!isSlot(m.flyer) || !isSlot(m.gunner)) return null;
+      const hs = parseHandoff(m.hs);
+      return hs === undefined ? null : { t: "roles", flyer: m.flyer, gunner: m.gunner, hs };
+    }
+    case "form": return m.leader === null || isSlot(m.leader) ? { t: "form", leader: m.leader as number | null } : null;
+    case "gun": return isNum(m.ts) ? { t: "gun", ts: m.ts } : null;
+    case "lock": return m.target === null || isInt(m.target, 0, 1_000_000) ? { t: "lock", target: m.target as number | null } : null;
+    case "fire": return isInt(m.target, 0, 1_000_000) ? { t: "fire", target: m.target } : null;
+    case "rtc": {
+      if (!isSlot(m.to)) return null;
+      const d = parseRtc(m.d);
+      return d ? { t: "rtc", to: m.to, d } : null;
     }
     default:
       return null;
@@ -175,4 +295,14 @@ export function isPlayerColor(v: unknown): v is number {
 export function packState(d: StateTuple): StateTuple {
   const r1 = (v: number) => Math.round(v * 10) / 10, r4 = (v: number) => Math.round(v * 10000) / 10000;
   return [r1(d[0]), r1(d[1]), r1(d[2]), r4(d[3]), r4(d[4]), r4(d[5]), r4(d[6]), r1(d[7]), Math.round(d[8] * 100) / 100, d[9] | 0];
+}
+
+/** Modes where two players can share one jet. */
+export function crewAllowed(mode: RoomMode): boolean {
+  return mode !== "race";
+}
+
+/** Modes with weapons. */
+export function isBattleMode(mode: RoomMode): boolean {
+  return mode === "combat" || mode === "dogfight";
 }

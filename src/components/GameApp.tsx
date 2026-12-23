@@ -17,11 +17,13 @@ import { GuideScreen } from "./ui/GuideScreen";
 import { HistoryScreen } from "./ui/HistoryScreen";
 import { Tutorial, BigMap, Toasts, RotateOverlay, type ToastItem } from "./ui/overlays";
 import { RaceSelect } from "./ui/race";
-import { OnlineHub, Lobby, NetResults, type ChatLine } from "./ui/online";
+import { OnlineHub, Lobby, NetResults, BattleResults, VoicePanel, type ChatLine, type CrewActions } from "./ui/online";
 import { AccountScreen, LeaderboardScreen } from "./ui/account";
 import { api, ApiError, type Me } from "./net/api";
 import { NetClient, type NetStatus } from "@/game/net/client";
-import { normalizeRoomCode, type RaceResult, type RoomInfo, type RoomListing } from "@/game/net/protocol";
+import { isBattleMode, normalizeRoomCode, type BattleRow, type RaceResult, type RoomInfo, type RoomListing, type RoomMode } from "@/game/net/protocol";
+import { VoiceSystem } from "@/game/net/voice";
+import { HOSTILE_FORCE } from "@/game/combat/weapons";
 import { COURSES, type CourseId } from "@/game/race/courses";
 import { raceKey } from "@/game/storage/storage";
 
@@ -65,6 +67,9 @@ export default function GameApp() {
   const [rooms, setRooms] = useState<RoomListing[]>([]);
   const [chat, setChat] = useState<ChatLine[]>([]);
   const [netResults, setNetResults] = useState<{ results: RaceResult[]; course: string } | null>(null);
+  const [battleResults, setBattleResults] = useState<{ results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number } | null>(null);
+  const [crewReq, setCrewReq] = useState<{ from: number; flyer: number; gunner: number } | null>(null);
+  const [voice, setVoice] = useState<VoiceSystem | null>(null);
   const [netError, setNetError] = useState<string | null>(null);
   const [netBusy, setNetBusy] = useState(false);
   const [accountFrom, setAccountFrom] = useState<Screen>("menu");
@@ -236,7 +241,7 @@ export default function GameApp() {
       setRoom(r);
       setSlot(net.slot);
       setNetBusy(false);
-      if (!r) { setChat([]); setNetResults(null); }
+      if (!r) { setChat([]); setNetResults(null); setBattleResults(null); setCrewReq(null); }
       onRoomRef.current(r, net);
     });
     net.events.on("list", (l) => setRooms(l));
@@ -267,6 +272,37 @@ export default function GameApp() {
     net.events.on("results", (r) => {
       setNetResults({ results: r.results, course: r.course });
     });
+    // battles: results, kill feed and wave calls
+    net.events.on("battle", (b) => setBattleResults({ results: b.results, mode: b.mode, victory: b.victory, waves: b.waves }));
+    const nameOf = (id: number | null) => {
+      if (id === null) return "Terrain";
+      if (id >= 100) return `${HOSTILE_FORCE.name} ${HOSTILE_FORCE.callsigns[id % HOSTILE_FORCE.callsigns.length]}`;
+      const ps = net.room?.players ?? [];
+      const p = ps.find((x) => x.slot === id);
+      const mate = p?.seat2 != null ? ps.find((x) => x.slot === p.seat2) : undefined;
+      return p ? (mate ? `${p.name} & ${mate.name}` : p.name) : "?";
+    };
+    net.events.on("kill", (k) => {
+      if (latest.current.screen !== "game") return;
+      // bandits shot down by other jets stay out of the feed in co-op (too many); our own and players' always show
+      const mineJet = net.jetSlot;
+      if (k.victim >= 100 && k.by !== mineJet && net.room?.mode === "combat") return;
+      const how = k.kind === "missile" ? "🚀" : k.kind === "gun" ? "▸▸" : "💥";
+      toast(`${nameOf(k.by)} ${how} ${nameOf(k.victim)}`, k.victim === mineJet ? "info" : k.by === mineJet ? "himal" : "hint");
+    });
+    net.events.on("wave", (w) => {
+      if (latest.current.screen === "game") toast(`WAVE ${w.wave}/${w.waves}: ${w.count} ${HOSTILE_FORCE.name} fighters inbound`, "himal");
+      sys(`Wave ${w.wave} of ${w.waves}`);
+    });
+    net.events.on("crewreq", (r) => {
+      setCrewReq(r);
+      const name = net.room?.players.find((p) => p.slot === r.from)?.name ?? "Your crew";
+      if (latest.current.screen === "game") {
+        const key = (latest.current.settings.bindings.controls[0] ?? "KeyY").replace(/^Key/, "");
+        toast(`${name} wants to swap seats. Press ${key} to accept.`, "hint");
+      }
+    });
+    net.events.on("crew", () => setCrewReq(null));
     return net;
   }, [refreshMe, toast]);
 
@@ -274,6 +310,42 @@ export default function GameApp() {
   useEffect(() => {
     if (engine && netRef.current) engine.attachNet(netRef.current);
   }, [engine, netStatus]);
+
+  // in-flight voice (one per connection)
+  useEffect(() => {
+    const net = netRef.current;
+    if (!engine || !net || voice) return;
+    const v = new VoiceSystem(net, {
+      held: (a) => latest.current.screen === "game" && engine.input.isHeld(a),
+      squelch: (open) => engine.audio.squelch(open),
+      distanceTo: (slot) => engine.distanceTo(slot),
+    }, latest.current.settings.voice);
+    setVoice(v);
+  }, [engine, netStatus, voice]);
+  useEffect(() => () => voice?.dispose(), [voice]);
+  useEffect(() => { voice?.applySettings(settings.voice); }, [voice, settings.voice]);
+  const setVoiceOn = useCallback((on: boolean) => {
+    updateSettings((s) => ({ ...s, voice: { ...s.voice, enabled: on } }));
+    void voice?.setEnabled(on); // inside the click: lets the browser ask for the microphone
+  }, [voice, updateSettings]);
+  const crewActions: CrewActions = {
+    onBoard: (owner) => netRef.current?.board(owner),
+    onUnboard: () => netRef.current?.unboard(),
+    onKick: () => netRef.current?.kickCrew(),
+    onSwap: () => {
+      const net = netRef.current, jet = net?.jetInfo;
+      if (!net || !jet || jet.seat2 === null) return;
+      const other = jet.slot === net.slot ? jet.seat2 : jet.slot;
+      if (jet.flyer === net.slot) net.roles(other, net.slot);
+      else net.roles(net.slot, other);
+      toast("Swap requested", "info");
+    },
+    onAccept: () => {
+      if (!crewReq) return;
+      netRef.current?.roles(crewReq.flyer, crewReq.gunner);
+      setCrewReq(null);
+    },
+  };
 
   const goOnline = useCallback(async () => {
     setNetError(null);
@@ -309,6 +381,7 @@ export default function GameApp() {
     racingStart.current = null;
     engine?.toMenu();
     setNetResults(null);
+    setBattleResults(null);
     setMapOpen(false);
     setScreen("online");
     void wake.current.release();
@@ -331,6 +404,41 @@ export default function GameApp() {
         return;
       }
       const meP = r.players.find((p) => p.slot === net.slot);
+      if (isBattleMode(r.mode)) {
+        if (r.phase === "lobby") {
+          racingStart.current = null;
+          if (sc === "online" || sc === "netresults" || sc === "game" || sc === "pause") {
+            if (sc === "game" || sc === "pause") eng.toMenu();
+            setBattleResults(null);
+            setScreen("lobby");
+          }
+        } else if ((r.phase === "countdown" || r.phase === "battle") && r.startAt && racingStart.current !== r.startAt) {
+          racingStart.current = r.startAt;
+          const owners = r.players.filter((p) => p.crewOf === null);
+          const jet = meP?.crewOf ?? net.slot;
+          eng.audio.unlock();
+          if (device.touch) void enterImmersive(latest.current.settings.orientation === "landscape");
+          eng.startBattle({
+            mode: r.mode as "combat" | "dogfight", start: r.start, index: Math.max(0, owners.findIndex((p) => p.slot === jet)),
+            startAt: r.startAt, clock: () => net.serverNow(),
+          });
+          setBattleResults(null);
+          setSummary(null);
+          setMapOpen(false);
+          setTutorial(false);
+          setScreen("game");
+          void wake.current.acquire();
+        } else if (r.phase === "results") {
+          racingStart.current = null;
+          eng.endBattle();
+          if (sc === "game" || sc === "pause" || sc === "online" || sc === "lobby") {
+            setMapOpen(false);
+            setScreen("netresults");
+            void wake.current.release();
+          }
+        }
+        return;
+      }
       if (r.mode === "free") {
         if (sc === "online") setScreen("lobby");
         return;
@@ -541,7 +649,15 @@ export default function GameApp() {
         <Hud engine={engine} settings={settings} dimmed={screen === "pause"} showButtons={!isTouchScheme}
           onButton={(a) => (a === "pause" ? pauseGame() : onAction(a))} />
       )}
-      {engine && screen === "game" && isTouchScheme && <TouchControls engine={engine} settings={settings} onAction={onAction} />}
+      {inRoom && settings.voice.enabled && (screen === "game" || screen === "pause") && (
+        <div className="pointer-events-none absolute left-2 top-[118px] z-20 w-[min(240px,46vw)] fade-in safe-l">
+          <VoicePanel voice={voice} enabled compact />
+        </div>
+      )}
+      {engine && screen === "game" && isTouchScheme && (
+        <TouchControls engine={engine} settings={settings} onAction={onAction}
+          combat={!!room && isBattleMode(room.mode)} online={inRoom && room?.mode !== "race"} voice={inRoom && settings.voice.enabled} />
+      )}
       {engine && screen === "game" && tutorial && <Tutorial engine={engine} settings={settings} isTouch={isTouchScheme} onDone={finishTutorial} />}
       {engine && screen === "game" && mapOpen && <BigMap engine={engine} settings={settings} onClose={() => setMapOpen(false)} />}
 
@@ -619,6 +735,7 @@ export default function GameApp() {
       )}
       {screen === "lobby" && room && (
         <Lobby settings={settings} room={room} slot={slot} status={netStatus} chat={chat}
+          crewReq={crewReq} voice={voice} voiceOn={settings.voice.enabled} crew={crewActions} onVoice={setVoiceOn}
           onReady={(r) => netRef.current?.ready(r)}
           onConfig={(c, l, st, pub) => netRef.current?.send({ t: "config", course: c, laps: l, start: st, isPublic: pub })}
           onStart={() => netRef.current?.start()}
@@ -626,7 +743,12 @@ export default function GameApp() {
           onChat={(text) => netRef.current?.chat(text)}
           onFly={flyFreeRoom} />
       )}
-      {screen === "netresults" && room && netResults && (
+      {screen === "netresults" && room && battleResults && (
+        <BattleResults settings={settings} results={battleResults.results} victory={battleResults.victory} mode={battleResults.mode}
+          waves={battleResults.waves} slot={slot} isHost={room.hostSlot === slot}
+          onRematch={() => netRef.current?.rematch()} onLeave={leaveRoom} />
+      )}
+      {screen === "netresults" && room && netResults && !battleResults && (
         <NetResults settings={settings} results={netResults.results} slot={slot} isHost={room.hostSlot === slot}
           courseName={COURSES[netResults.course as CourseId]?.name ?? netResults.course}
           onRematch={() => netRef.current?.rematch()} onLeave={leaveRoom} />

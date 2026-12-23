@@ -2,7 +2,7 @@ import type { Action, Settings } from "../types";
 import type { FlightControls } from "../physics/flight";
 import { clamp, damp } from "../core/math";
 
-const ONE_SHOT: Action[] = ["view", "map", "pause", "guide", "fullscreen", "theme", "gear", "mute"];
+const ONE_SHOT: Action[] = ["view", "map", "pause", "guide", "fullscreen", "theme", "gear", "mute", "missile", "target", "flares", "formation", "controls"];
 
 /** Values written directly by the React touch controls (never through React state). */
 export interface TouchState {
@@ -13,6 +13,9 @@ export interface TouchState {
   throttle: number | null;
   afterburner: boolean;
   active: boolean;
+  /** Held buttons on the touch layer (gun trigger, radio). */
+  fire: boolean;
+  radio: boolean;
 }
 
 /**
@@ -21,7 +24,7 @@ export interface TouchState {
  */
 export class Input {
   readonly controls: FlightControls = { pitch: 0, roll: 0, yaw: 0, throttle: 0, afterburner: false };
-  readonly touch: TouchState = { pitch: 0, roll: 0, yaw: 0, throttle: null, afterburner: false, active: false };
+  readonly touch: TouchState = { pitch: 0, roll: 0, yaw: 0, throttle: null, afterburner: false, active: false, fire: false, radio: false };
   /** Flight inputs are read only while flying. */
   flightEnabled = false;
   /** One-shot actions are emitted only while in a run (playing or paused). */
@@ -37,6 +40,8 @@ export class Input {
   private mouse = { x: 0, y: 0, down: false, wheel: 0 };
   private tilt = { beta: 0, gamma: 0, has: false, b0: 0, g0: 0, calibrated: false };
   private padPrev: boolean[] = [];
+  /** Held actions from the gamepad. */
+  private padHeld = new Set<Action>();
   private settings: Settings | null = null;
   private target: Window | null = null;
 
@@ -87,7 +92,11 @@ export class Input {
   setTouchYaw(v: number): void { this.touch.yaw = v; }
   setTouchThrottle(v: number | null): void { this.touch.throttle = v; }
   setTouchAfterburner(on: boolean): void { this.touch.afterburner = on; }
-  resetTouch(): void { this.setStick(0, 0, false); this.touch.yaw = 0; this.touch.throttle = null; this.touch.afterburner = false; }
+  setTouchFire(on: boolean): void { this.touch.fire = on; }
+  setTouchRadio(on: boolean): void { this.touch.radio = on; }
+  resetTouch(): void { this.setStick(0, 0, false); this.touch.yaw = 0; this.touch.throttle = null; this.touch.afterburner = false; this.touch.fire = false; this.touch.radio = false; }
+  /** Fires a one-shot action as if its key was pressed (touch buttons). */
+  trigger(a: Action): void { if (this.actionsEnabled) this.onAction(a); }
   setCapturing(on: boolean): void { this.capturing = on; }
   setActionsEnabled(on: boolean): void { this.actionsEnabled = on; }
 
@@ -137,6 +146,7 @@ export class Input {
   private onBlur = () => {
     this.keys.clear();
     this.mouse.down = false;
+    this.padHeld.clear();
   };
 
   private onPointerMove = (e: PointerEvent) => {
@@ -166,6 +176,14 @@ export class Input {
     const codes = this.settings?.bindings[action];
     if (!codes) return false;
     for (const c of codes) if (this.keys.has(c)) return true;
+    return false;
+  }
+
+  /** Is a held action (gun trigger, radio, intercom) down on any device? */
+  isHeld(action: "fire" | "radio" | "intercom"): boolean {
+    if (this.held(action) || this.padHeld.has(action)) return true;
+    if (action === "fire") return this.touch.fire;
+    if (action === "radio") return this.touch.radio;
     return false;
   }
 
@@ -216,12 +234,16 @@ export class Input {
         yaw += rx;
         throttleRate += ((p.buttons[7]?.value ?? 0) - (p.buttons[6]?.value ?? 0)) * 0.6;
         if (p.buttons[0]?.pressed) ab = true;
-        const edges: Array<[number, Action]> = [[3, "view"], [9, "pause"], [1, "gear"], [2, "map"], [8, "guide"]];
+        const edges: Array<[number, Action]> = [[3, "view"], [9, "pause"], [1, "gear"], [2, "map"], [8, "guide"], [4, "missile"], [12, "target"], [13, "flares"], [14, "formation"], [10, "controls"]];
         for (const [bi, action] of edges) {
           const pressed = !!p.buttons[bi]?.pressed;
           if (pressed && !this.padPrev[bi] && this.actionsEnabled) this.onAction(action);
           this.padPrev[bi] = pressed;
         }
+        // held: right bumper fires the gun, d-pad right keys the radio
+        const hold = (bi: number, a: Action) => { if (p.buttons[bi]?.pressed) this.padHeld.add(a); else this.padHeld.delete(a); };
+        hold(5, "fire");
+        hold(15, "radio");
         break;
       }
     }

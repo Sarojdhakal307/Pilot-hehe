@@ -1,12 +1,13 @@
 # Himal Jet: server setup
 
-This folder is all the server needs. It runs three containers; the VM's own nginx handles HTTPS in front of them:
+This folder is all the server needs. It runs four containers; the VM's own nginx handles HTTPS in front of them:
 
 | Service | Image | Role |
 | --- | --- | --- |
 | `app` | `ghcr.io/sarojdhakal307/pilot-hehe:latest` | The game: pages, `/api`, `/ws` multiplayer socket. Listens on `127.0.0.1:3100` only |
 | `db` | `postgres:17-alpine` | Accounts, race times, leaderboards |
 | `redis` | `redis:7-alpine` | Rate limits, session and leaderboard caches |
+| `turn` | `coturn/coturn:4.6-alpine` | Voice chat relay (TURN/STUN) on UDP/TCP 3478 and UDP 49160–49359 |
 
 Data is stored next to this file in `DockerData/` (`postgres/`, `redis/`). The database and Redis are not
 published on any host port.
@@ -63,6 +64,48 @@ If port 3100 is taken on the VM, change `APP_PORT` in `.env` and the `upstream` 
 
 If the site's options file is missing (`/etc/letsencrypt/options-ssl-nginx.conf`, created by certbot's nginx plugin),
 remove that `include` and the `ssl_dhparam` line; nginx's defaults are fine.
+
+## Voice chat relay (TURN)
+
+Pilots talk to each other over WebRTC. Most connections are direct, browser to browser; the `turn` container
+relays the rest (mobile networks, strict home routers, office Wi-Fi). It needs a few ports open. That is the only
+extra step.
+
+1. **`.env`:** add a secret and the VM's addresses (see `.env.example`):
+
+   ```bash
+   echo "TURN_SECRET=$(openssl rand -hex 32)" >> .env
+   echo "TURN_EXTERNAL_IP=13.206.18.126/$(hostname -I | awk '{print $1}')" >> .env
+   ```
+
+   On AWS the VM only knows its private IP, so the value is `public/private`. On a VM that has the public IP on its
+   own interface, give just the public IP.
+
+2. **AWS security group** (EC2 → Instances → your instance → Security → the security group → Edit inbound rules).
+   Add these rules with source `0.0.0.0/0` (and `::/0` if you use IPv6):
+
+   | Type | Protocol | Port range | Why |
+   | --- | --- | --- | --- |
+   | Custom UDP | UDP | `3478` | STUN/TURN |
+   | Custom TCP | TCP | `3478` | TURN over TCP, for networks that block UDP |
+   | Custom UDP | UDP | `49160-49359` | Relayed audio |
+
+   Lightsail instead: Networking → IPv4 firewall → Add rule, with the same three entries.
+
+3. **ufw** (only if `sudo ufw status` says active):
+
+   ```bash
+   sudo ufw allow 3478/udp && sudo ufw allow 3478/tcp && sudo ufw allow 49160:49359/udp
+   ```
+
+4. **Start it:** `docker compose up -d`, then `docker compose logs --tail 30 turn` should show it listening on 3478.
+
+**Check it:** sign in on https://pilot.sarojdhakal.com, then open https://pilot.sarojdhakal.com/api/voice/ice in the same
+browser and copy the `username` and `credential` of the `turn:` entry. Open
+https://webrtc.github.io/samples/src/content/peerconnection/trickle-ice/, add `turn:pilot.sarojdhakal.com:3478` with
+those two values, and click *Gather candidates*. A `relay` line means the relay works.
+
+Cloudflare: keep the `pilot` record **DNS only** (grey cloud); Cloudflare's proxy does not carry TURN.
 
 ## Updating
 

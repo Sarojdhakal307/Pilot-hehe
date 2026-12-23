@@ -45,6 +45,22 @@ export class SnapshotBuffer {
     this.buf.length = 0;
   }
 
+  /** Velocity (m/s) around server time `t`, from the two samples that bracket it (or the newest two). */
+  velocity(t: number, out: { x: number; y: number; z: number }): boolean {
+    const b = this.buf;
+    if (b.length < 2) { out.x = out.y = out.z = 0; return false; }
+    let i = b.length - 1;
+    while (i > 1 && b[i - 1].t > t) i--;
+    const a = b[i - 1], c = b[i];
+    // a teleport (respawn) is not motion
+    if (c.d[9] & 16) { out.x = out.y = out.z = 0; return false; }
+    const dt = Math.max(1, c.t - a.t) / 1000;
+    out.x = (c.d[0] - a.d[0]) / dt;
+    out.y = (c.d[1] - a.d[1]) / dt;
+    out.z = (c.d[2] - a.d[2]) / dt;
+    return true;
+  }
+
   /** Pose at server time `t` (normally serverNow - INTERP_DELAY_MS). Returns false when empty. */
   sample(t: number, out: Pose): boolean {
     const b = this.buf;

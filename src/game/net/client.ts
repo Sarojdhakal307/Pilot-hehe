@@ -3,7 +3,8 @@
 import { Emitter } from "../core/events";
 import { ClockSync, SnapshotBuffer } from "./interp";
 import {
-  PROTOCOL_VERSION, packState, type ClientMsg, type RaceResult, type RoomInfo, type RoomListing, type ServerMsg, type StateTuple,
+  PROTOCOL_VERSION, packState, type BattleRow, type ClientMsg, type Handoff, type RaceResult, type RoomInfo, type RoomListing,
+  type RoomMode, type RtcData, type ServerMsg, type StateTuple, type WeaponKind,
 } from "./protocol";
 
 export type NetStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
@@ -22,6 +23,22 @@ export interface NetEvents {
   left: string;
   /** The socket could not be opened at all (not signed in, server down). */
   refused: void;
+  // crews
+  crewreq: { from: number; flyer: number; gunner: number };
+  crew: { owner: number; flyer: number; gunner: number; hs: Handoff | null };
+  // combat
+  shots: { jet: number; ts: number };
+  hit: { target: number; by: number; dmg: number; hp: number; kind: WeaponKind };
+  kill: { victim: number; by: number | null; kind: WeaponKind };
+  launch: { id: number; by: number; target: number };
+  mdone: { id: number; x: number; y: number; z: number; hit: boolean };
+  flare: { jet: number };
+  wave: { wave: number; waves: number; count: number };
+  bstat: { wave: number; waves: number; bandits: number; next: number | null; board: BattleRow[] };
+  battle: { results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number };
+  // voice
+  ptt: { slot: number; on: boolean };
+  rtc: { from: number; d: RtcData };
 }
 
 export interface RemoteState {
@@ -30,6 +47,17 @@ export interface RemoteState {
   /** Server's race step and rank for this player. */
   k: number;
   rank: number;
+  /** Jet health (battles). */
+  hp: number;
+  lastSeen: number;
+}
+
+/** A server-simulated entity: AI bandit or missile. */
+export interface EntityState {
+  id: number;
+  kind: number;
+  buffer: SnapshotBuffer;
+  hp: number;
   lastSeen: number;
 }
 
@@ -41,8 +69,10 @@ export class NetClient {
   room: RoomInfo | null = null;
   /** Our slot in the current room (-1 when not in a room). */
   slot = -1;
-  /** Other players' states, by slot. Our own entry is kept too (for our server-side rank). */
+  /** Jets' states, by owner slot. Our own entry is kept too (server rank, and the view from the back seat). */
   readonly players = new Map<number, RemoteState>();
+  /** Bandits and missiles, by id. */
+  readonly entities = new Map<number, EntityState>();
 
   private ws: WebSocket | null = null;
   private url: string;
@@ -109,7 +139,7 @@ export class NetClient {
   }
 
   // rooms
-  quick(mode: "race" | "free"): void { this.send({ t: "quick", mode }); }
+  quick(mode: RoomMode): void { this.send({ t: "quick", mode }); }
   list(): void { this.send({ t: "list" }); }
   join(code: string): void { this.send({ t: "join", code }); }
   leave(): void {
@@ -121,6 +151,38 @@ export class NetClient {
   start(): void { this.send({ t: "start" }); }
   rematch(): void { this.send({ t: "rematch" }); }
   chat(text: string): void { this.send({ t: "chat", text }); }
+  // crews and formation
+  board(owner: number): void { this.send({ t: "board", owner }); }
+  unboard(): void { this.send({ t: "unboard" }); }
+  kickCrew(): void { this.send({ t: "kickcrew" }); }
+  roles(flyer: number, gunner: number, hs: Handoff | null = null): void { this.send({ t: "roles", flyer, gunner, hs }); }
+  form(leader: number | null): void { this.send({ t: "form", leader }); }
+  // weapons
+  gun(): void { this.send({ t: "gun", ts: Math.round(this.serverNow()) }); }
+  lock(target: number | null): void { this.send({ t: "lock", target }); }
+  fire(target: number): void { this.send({ t: "fire", target }); }
+  flare(): void { this.send({ t: "flare" }); }
+  // voice
+  voice(on: boolean): void { this.send({ t: "voice", on }); }
+  ptt(on: boolean): void { this.send({ t: "ptt", on }); }
+  rtc(to: number, d: RtcData): void { this.send({ t: "rtc", to, d }); }
+
+  /** This player's record in the room. */
+  get meInfo() {
+    return this.room?.players.find((p) => p.slot === this.slot) ?? null;
+  }
+
+  /** Owner slot of the jet we're in (ours, or the one whose back seat we're in). */
+  get jetSlot(): number {
+    const me = this.meInfo;
+    return me ? me.crewOf ?? me.slot : -1;
+  }
+
+  /** The owner record of the jet we're in. */
+  get jetInfo() {
+    const s = this.jetSlot;
+    return this.room?.players.find((p) => p.slot === s) ?? null;
+  }
 
   get isHost(): boolean {
     return !!this.room && this.room.hostSlot === this.slot;
@@ -138,7 +200,7 @@ export class NetClient {
     const changedRoom = room?.code !== this.room?.code;
     this.room = room;
     this.slot = room ? you : -1;
-    if (changedRoom) this.players.clear();
+    if (changedRoom) { this.players.clear(); this.entities.clear(); }
     if (room) {
       // drop buffers of players who left
       const live = new Set(room.players.map((p) => p.slot));
@@ -247,14 +309,28 @@ export class NetClient {
           const slot = e[0];
           let r = this.players.get(slot);
           if (!r) {
-            r = { slot, buffer: new SnapshotBuffer(), k: 0, rank: 0, lastSeen: now };
+            r = { slot, buffer: new SnapshotBuffer(), k: 0, rank: 0, hp: 100, lastSeen: now };
             this.players.set(slot, r);
           }
           r.k = e[12];
           r.rank = e[13];
+          r.hp = e[14] ?? 100;
           r.lastSeen = now;
-          if (slot !== this.slot) r.buffer.push(m.ts - e[1], e.slice(2, 12) as StateTuple);
+          // our own jet too: the back seat renders it from here
+          r.buffer.push(m.ts - e[1], e.slice(2, 12) as StateTuple);
         }
+        for (const e of m.e ?? []) {
+          let r = this.entities.get(e[0]);
+          if (!r) {
+            r = { id: e[0], kind: e[1], buffer: new SnapshotBuffer(), hp: 0, lastSeen: now };
+            this.entities.set(e[0], r);
+          }
+          r.hp = e[12];
+          r.lastSeen = now;
+          r.buffer.push(m.ts, e.slice(2, 12) as StateTuple);
+        }
+        // forget entities the server stopped sending
+        for (const [id, r] of this.entities) if (now - r.lastSeen > 1500) this.entities.delete(id);
         break;
       }
       case "gate":
@@ -272,6 +348,12 @@ export class NetClient {
       case "error":
         this.events.emit("error", m.message);
         break;
+      case "crewreq": case "crew": case "shots": case "hit": case "kill": case "launch": case "mdone": case "flare":
+      case "wave": case "bstat": case "battle": case "ptt": case "rtc": {
+        const { t, ...rest } = m;
+        (this.events.emit as (k: string, v: unknown) => void)(t, rest);
+        break;
+      }
     }
   }
 }

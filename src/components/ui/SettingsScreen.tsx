@@ -13,6 +13,8 @@ const ACTION_LABELS: Record<Action, string> = {
   pitchUp: "Pitch up (nose up)", pitchDown: "Pitch down (nose down)", rollLeft: "Roll left", rollRight: "Roll right",
   yawLeft: "Yaw left", yawRight: "Yaw right", throttleUp: "Throttle up", throttleDown: "Throttle down", afterburner: "Afterburner",
   view: "Change view", map: "Map", pause: "Pause", guide: "Guide", fullscreen: "Fullscreen", theme: "Change theme", gear: "Landing gear", mute: "Mute",
+  fire: "Gun (hold)", missile: "Fire missile", target: "Next target", flares: "Flares", formation: "Formation: join / break",
+  controls: "Crew: swap seats / accept", radio: "Radio: push to talk (all jets)", intercom: "Intercom: push to talk (crew)",
 };
 
 export const keyName = (code: string) =>
@@ -78,6 +80,14 @@ export function SettingsScreen({ settings, isTouch, onChange, onBack, onEditLayo
             </Row>
           ))}
           <Row label="Ambient music" hint="A gentle procedural drone in a Himalayan pentatonic scale."><Toggle label="Music" checked={settings.music} onChange={(v) => set("music", v)} /></Row>
+          <h3 className="mb-1 mt-5 font-bold">Voice chat (online rooms)</h3>
+          <Row label="Voice chat" hint="Talk to other pilots. The browser asks for the microphone the first time."><Toggle label="Voice chat" checked={settings.voice.enabled} onChange={(v) => set("voice", { ...settings.voice, enabled: v })} /></Row>
+          <Row label="Crew intercom" hint="Open: your crew hears you all the time. Push to talk: hold the intercom key (B).">
+            <Select label="Crew intercom" value={settings.voice.intercom} onChange={(v) => set("voice", { ...settings.voice, intercom: v })} options={[["open", "Open mic"], ["ptt", "Push to talk"]]} />
+          </Row>
+          <Row label="Open mic in formation" hint="Jets flying in formation hear each other without keying the radio."><Toggle label="Formation open mic" checked={settings.voice.formationOpen} onChange={(v) => set("voice", { ...settings.voice, formationOpen: v })} /></Row>
+          <Row label="Radio effect" hint="Other jets sound like a cockpit radio, with static that grows with distance."><Toggle label="Radio effect" checked={settings.voice.radioFx} onChange={(v) => set("voice", { ...settings.voice, radioFx: v })} /></Row>
+          <Row label="Voice volume"><Slider label="Voice volume" min={0} max={1.5} value={settings.voice.volume} onChange={(v) => set("voice", { ...settings.voice, volume: v })} /></Row>
         </div>
       )}
 
@@ -93,7 +103,7 @@ export function SettingsScreen({ settings, isTouch, onChange, onBack, onEditLayo
             </Row>
           ))}
           <Row label="Mouse flight" hint="Mouse position steers, wheel = throttle, hold left button = afterburner."><Toggle label="Mouse flight" checked={settings.mouseFlight} onChange={(v) => set("mouseFlight", v)} /></Row>
-          <Row label="Gamepad" hint="Left stick fly, right stick yaw, RT/LT throttle, A afterburner, Y view, B gear, Start pause."><Toggle label="Gamepad" checked={settings.gamepad} onChange={(v) => set("gamepad", v)} /></Row>
+          <Row label="Gamepad" hint="Left stick fly, right stick yaw, RT/LT throttle, A afterburner, Y view, B gear, Start pause. Combat: RB gun, LB missile, d-pad ↑ target, ↓ flares, ← formation, → radio."><Toggle label="Gamepad" checked={settings.gamepad} onChange={(v) => set("gamepad", v)} /></Row>
           <h3 className="mb-1 mt-5 font-bold">Keyboard bindings</h3>
           <p className="field-label mb-2">Click a key, then press the new key. Esc cancels. Tip: Ctrl+W closes the tab in some browsers, so the − key also lowers throttle.</p>
           <div className="grid gap-1">

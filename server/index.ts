@@ -1,5 +1,7 @@
 // Himal Jet server: Next.js (pages + /api) and the multiplayer game socket (/ws) on one port.
 import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import * as nextEnvNs from "@next/env";
 import * as nextNs from "next";
 
@@ -19,6 +21,13 @@ if (!dev) (process.env as Record<string, string>).NODE_ENV = "production";
 const dir = process.cwd();
 // load .env* like `next dev` does, before anything reads DATABASE_URL
 nextEnv.loadEnvConfig(dir, dev);
+
+// Docker image (Next "standalone" output): next.config.ts isn't shipped; use the config serialized at
+// build time, as Next's own standalone server.js does
+if (!dev && process.env.HJ_STANDALONE === "1" && !process.env.__NEXT_PRIVATE_STANDALONE_CONFIG) {
+  const files = JSON.parse(readFileSync(path.join(dir, ".next", "required-server-files.json"), "utf8")) as { config: unknown };
+  process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(files.config);
+}
 
 const port = Number(process.env.PORT ?? 3000);
 const hostname = process.env.HOSTNAME ?? "0.0.0.0";

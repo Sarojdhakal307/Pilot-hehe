@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // the Docker build sets NEXT_OUTPUT=standalone: only the traced node_modules files are shipped
+  output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
+  // no next/image in this app: keeps sharp out of the standalone trace
+  images: { unoptimized: true },
   reactStrictMode: true,
   poweredByHeader: false,
   compress: true,

@@ -1,0 +1,14 @@
+# https://{$DOMAIN}: certificates are issued and renewed automatically (ports 80 and 443 must be open).
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# the app serves pages, /api and the /ws game socket (Caddy passes WebSocket upgrades through)
+	reverse_proxy app:3000
+}

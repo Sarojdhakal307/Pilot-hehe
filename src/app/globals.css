@@ -117,6 +117,23 @@ body {
   transition: transform 0.12s ease, background-color 0.2s ease, border-color 0.2s ease;
 }
 .btn:hover { border-color: var(--accent); }
+.btn:disabled { cursor: not-allowed; }
+.input {
+  min-height: 44px;
+  padding: 0.55rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 16px; /* avoids iOS zoom-on-focus */
+}
+.input::placeholder { color: var(--muted); opacity: 0.7; }
+.race-count { animation: race-pop 1s ease-out infinite; }
+@keyframes race-pop {
+  0% { scale: 1.35; opacity: 0.2; }
+  20% { scale: 1; opacity: 1; }
+  100% { scale: 0.92; opacity: 0.85; }
+}
 .btn:active { transform: scale(0.97); }
 .btn:focus-visible, .tab:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent-2); outline-offset: 2px; }
 .btn-primary {
@@ -195,4 +212,6 @@ select option { background: #111a33; color: #fff; }
   .main-menu nav, .main-menu nav > div { gap: 0.45rem; }
   .main-menu .btn { min-height: 38px; padding: 0.35rem 0.9rem; }
   .main-menu .btn-primary { height: 2.75rem; font-size: 1rem; }
+  .main-menu nav { max-width: 34rem; }
+  .main-menu .menu-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }

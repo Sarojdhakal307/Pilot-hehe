@@ -1,6 +1,6 @@
 // Shared types between the engine (src/game) and the React shell. No React or Three imports here.
 
-export type GameMode = "mission" | "score" | "free";
+export type GameMode = "mission" | "score" | "free" | "race";
 export type StartLocation = "kathmandu" | "lukla" | "pokhara-air" | "everest-air";
 export type ViewMode = "chase-near" | "chase-far" | "cockpit" | "wingtip" | "topdown" | "cinematic" | "freelook";
 export const VIEW_MODES: ViewMode[] = ["chase-near", "chase-far", "cockpit", "wingtip", "topdown", "cinematic", "freelook"];
@@ -69,6 +69,8 @@ export interface FlightRecord {
   maxAgl: number; // m
   himals: string[];
   outcome: "crashed" | "landed" | "completed" | "ended" | "timeup";
+  /** Race runs: course, laps and finish time (ms, null when not finished). */
+  race?: { course: string; laps: number; timeMs: number | null; gates: number; total: number; online: boolean };
 }
 
 export interface Stats {
@@ -105,6 +107,45 @@ export interface Telemetry {
   nearest: { id: string; name: string; dist: number; bearing: number; height: number } | null;
   visited: number;
   totalHimals: number;
+  /** Race progress (null outside a race). */
+  race: RaceTelemetry | null;
+}
+
+export interface RaceTelemetry {
+  phase: "countdown" | "racing" | "finished" | "spectating";
+  courseName: string;
+  /** Seconds until the start (countdown phase). */
+  countdown: number;
+  /** Race clock in ms (0 before the start; frozen at the finish). */
+  timeMs: number;
+  /** Gates passed and gates needed to finish. */
+  k: number;
+  total: number;
+  lap: number;
+  laps: number;
+  loop: boolean;
+  /** Next gate: straight-line distance (m), bearing (deg, 0 = north) and height difference (m). */
+  gateDist: number;
+  gateBearing: number;
+  gateDy: number;
+  /** Current position among racers (0 when unknown, e.g. solo). */
+  position: number;
+  racers: number;
+  /** Respawn countdown in seconds after a crash (0 when flying). */
+  respawnIn: number;
+  online: boolean;
+}
+
+/** Screen-space name tag for another player's jet. */
+export interface RemoteTag {
+  slot: number;
+  name: string;
+  color: number;
+  x: number;
+  y: number;
+  visible: boolean;
+  dist: number;
+  rank: number;
 }
 
 export interface RunSummary extends FlightRecord {
@@ -117,6 +158,7 @@ export interface EngineEvents {
   error: { message: string };
   popup: { text: string; points: number; kind: "bonus" | "himal" | "combo" | "warn" };
   himal: { id: string; name: string; height: number };
+  gate: { k: number; total: number; splitMs: number; finish: boolean };
   runEnd: RunSummary;
   crash: void;
   hint: { text: string };

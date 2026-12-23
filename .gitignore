@@ -10,3 +10,6 @@ next-env.d.ts
 .vercel
 scripts/.cache/
 test-results/
+dist/
+DockerData/
+serverconf/DockerData/

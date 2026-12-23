@@ -1,0 +1,200 @@
+import { describe, expect, it, beforeEach } from "vitest";
+import { RoomManager, COUNTDOWN_MS, type Conn } from "../src/server/game/rooms";
+import { serverCourse } from "../src/server/game/terrain";
+import { gateIndexFor, type BuiltCourse } from "../src/game/race/courses";
+import type { ServerMsg, StateTuple, RoomInfo } from "../src/game/net/protocol";
+
+let now = 1_000_000;
+let saved: Array<{ course: string; rows: unknown[] }> = [];
+
+function makeManager() {
+  saved = [];
+  return new RoomManager({
+    now: () => now,
+    course: serverCourse,
+    saveRace: async (course, _laps, _code, _at, rows) => { saved.push({ course, rows }); },
+    bests: async () => new Map(),
+  });
+}
+
+let nextId = 1;
+function fakeConn(name: string, persistent = true) {
+  const inbox: ServerMsg[] = [];
+  const conn: Conn & { inbox: ServerMsg[]; closed: string | null } = {
+    id: nextId++,
+    user: { userId: `u-${name}`, name, color: 0xdc143c, guest: true, persistent },
+    ping: 0,
+    room: null,
+    budget: { state: 40, other: 20, chat: 4, at: now },
+    inbox,
+    closed: null,
+    send(m) { inbox.push(m); },
+    close(reason) { this.closed = reason; },
+  };
+  return conn;
+}
+
+const last = <T extends ServerMsg["t"]>(c: { inbox: ServerMsg[] }, t: T) =>
+  [...c.inbox].reverse().find((m) => m.t === t) as Extract<ServerMsg, { t: T }> | undefined;
+const roomOf = (c: { inbox: ServerMsg[] }): RoomInfo => last(c, "room")!.room;
+
+/** Points along the racing line, 12.5 m apart (250 m/s at 20 Hz). */
+function flightPath(c: BuiltCourse, slotOffset = 0): Array<[number, number, number]> {
+  const way: Array<[number, number, number]> = [[c.start.x + slotOffset, c.start.y, c.start.z]];
+  for (let k = 0; k < c.total; k++) {
+    const g = c.gates[gateIndexFor(c, k)];
+    way.push([g.x - g.nx * 120, g.y, g.z - g.nz * 120], [g.x + g.nx * 120, g.y, g.z + g.nz * 120]);
+  }
+  const out: Array<[number, number, number]> = [];
+  for (let i = 1; i < way.length; i++) {
+    const [ax, ay, az] = way[i - 1], [bx, by, bz] = way[i];
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay, bz - az) / 12.5));
+    for (let j = 0; j < n; j++) out.push([ax + (bx - ax) * (j / n), ay + (by - ay) * (j / n), az + (bz - az) * (j / n)]);
+  }
+  out.push(way[way.length - 1]);
+  return out;
+}
+const tuple = (p: [number, number, number], flags = 0): StateTuple => [p[0], p[1], p[2], 0, 0, 0, 1, 250, 0.9, flags];
+
+describe("room lifecycle", () => {
+  let mgr: RoomManager;
+  beforeEach(() => { now = 1_000_000; mgr = makeManager(); });
+
+  it("creates, joins, readies, races and finishes", async () => {
+    const a = fakeConn("Ama"), b = fakeConn("Bikash");
+    mgr.connect(a); mgr.connect(b);
+    expect(last(a, "welcome")!.you.name).toBe("Ama");
+    mgr.handle(a, { t: "create", mode: "race", course: "phewa", laps: 1, start: "pokhara-air", isPublic: true });
+    const code = roomOf(a).code;
+    expect(code).toMatch(/^[A-HJ-NP-Z]{4}$/);
+    mgr.handle(b, { t: "join", code });
+    const info = roomOf(b);
+    expect(info.players.map((p) => p.name)).toEqual(["Ama", "Bikash"]);
+    expect(new Set(info.players.map((p) => p.color)).size).toBe(2); // distinct liveries
+    expect(info.players[0].host).toBe(true);
+
+    // host can't start until everyone is ready; guests can't start at all
+    mgr.handle(a, { t: "start" });
+    expect(last(a, "error")!.message).toMatch(/ready/i);
+    mgr.handle(b, { t: "start" });
+    expect(last(b, "error")!.message).toMatch(/host/i);
+    mgr.handle(b, { t: "ready", ready: true });
+    mgr.handle(a, { t: "start" });
+    let r = roomOf(a);
+    expect(r.phase).toBe("countdown");
+    expect(r.startAt).toBe(now + COUNTDOWN_MS);
+
+    now += COUNTDOWN_MS;
+    mgr.tick();
+    expect(roomOf(a).phase).toBe("racing");
+
+    const course = serverCourse("phewa", 1);
+    const pa = flightPath(course), pb = flightPath(course, 30);
+    // A flies the whole course; B flies a little slower (every other tick) and stops halfway
+    let gatesSeen = 0;
+    for (let i = 0; i < pa.length; i++) {
+      now += 50;
+      mgr.handle(a, { t: "st", ts: now, d: tuple(pa[i]) });
+      if (i < pb.length / 2) mgr.handle(b, { t: "st", ts: now, d: tuple(pb[i]) });
+      if (i % 20 === 0) mgr.tick();
+    }
+    gatesSeen = b.inbox.filter((m) => m.t === "gate" && m.slot === 0).length;
+    expect(gatesSeen).toBe(course.total);
+    const fin = last(b, "fin")!;
+    expect(fin.place).toBe(1);
+    expect(fin.timeMs).toBeGreaterThan(0);
+    // the race ends after the grace period with B unfinished
+    now += 46_000;
+    mgr.tick();
+    await new Promise((res) => setTimeout(res, 0));
+    const results = last(a, "results")!;
+    expect(results.results.map((x) => x.name)).toEqual(["Ama", "Bikash"]);
+    expect(results.results[0].timeMs).toBe(fin.timeMs);
+    expect(results.results[1].timeMs).toBeNull();
+    expect(results.results[1].gates).toBeGreaterThan(0);
+    expect(roomOf(a).phase).toBe("results");
+    expect(saved).toHaveLength(1);
+
+    mgr.handle(a, { t: "rematch" });
+    r = roomOf(b);
+    expect(r.phase).toBe("lobby");
+    expect(r.players.every((p) => !p.ready)).toBe(true);
+  });
+
+  it("gives no gate credit for teleports", () => {
+    const a = fakeConn("Solo");
+    mgr.connect(a);
+    mgr.handle(a, { t: "create", mode: "race", course: "valley", laps: 1, start: "kathmandu", isPublic: false });
+    mgr.handle(a, { t: "start" });
+    now += COUNTDOWN_MS;
+    mgr.tick();
+    const c = serverCourse("valley", 1);
+    const g = c.gates[0];
+    mgr.handle(a, { t: "st", ts: now, d: tuple([c.start.x, c.start.y, c.start.z]) });
+    now += 50;
+    // 1.6 km in 50 ms: impossible
+    mgr.handle(a, { t: "st", ts: now, d: tuple([g.x + g.nx * 20, g.y, g.z + g.nz * 20]) });
+    expect(a.inbox.some((m) => m.t === "gate")).toBe(false);
+  });
+
+  it("migrates the host and late joiners spectate", () => {
+    const a = fakeConn("A1"), b = fakeConn("B2"), c = fakeConn("C3");
+    for (const x of [a, b, c]) mgr.connect(x);
+    mgr.handle(a, { t: "create", mode: "race", course: "phewa", laps: 1, start: "pokhara-air", isPublic: true });
+    const code = roomOf(a).code;
+    mgr.handle(b, { t: "join", code });
+    mgr.handle(b, { t: "ready", ready: true });
+    mgr.handle(a, { t: "start" });
+    mgr.handle(c, { t: "join", code });
+    expect(roomOf(c).players.find((p) => p.name === "C3")!.spectating).toBe(true);
+    mgr.disconnect(a);
+    const info = roomOf(b);
+    expect(info.players.find((p) => p.host)!.name).toBe("B2");
+  });
+
+  it("one connection per user: a second tab takes over", () => {
+    const a = fakeConn("Twin"), a2 = { ...fakeConn("Twin"), user: { ...fakeConn("Twin").user } };
+    mgr.connect(a);
+    mgr.connect(a2);
+    expect(a.closed).toBe("replaced");
+    expect(last(a, "left")).toBeDefined();
+  });
+
+  it("rate-limits states and chat", () => {
+    const a = fakeConn("Spam");
+    mgr.connect(a);
+    mgr.handle(a, { t: "create", mode: "free", course: "phewa", laps: 1, start: "pokhara-air", isPublic: false });
+    for (let i = 0; i < 10; i++) mgr.handle(a, { t: "chat", text: `hi ${i}` });
+    expect(a.inbox.filter((m) => m.t === "chat")).toHaveLength(4);
+    expect(last(a, "error")!.message).toMatch(/too fast/);
+  });
+
+  it("quick match fills existing public rooms first", () => {
+    const a = fakeConn("Q1"), b = fakeConn("Q2");
+    mgr.connect(a); mgr.connect(b);
+    mgr.handle(a, { t: "quick", mode: "race" });
+    mgr.handle(b, { t: "quick", mode: "race" });
+    expect(roomOf(a).code).toBe(roomOf(b).code);
+    expect(mgr.rooms.size).toBe(1);
+    mgr.handle(a, { t: "join", code: "ZZZZ" });
+    expect(last(a, "error")!.message).toMatch(/No room/);
+  });
+
+  it("broadcasts snapshots and closes empty rooms", () => {
+    const a = fakeConn("S1"), b = fakeConn("S2");
+    mgr.connect(a); mgr.connect(b);
+    mgr.handle(a, { t: "create", mode: "free", course: "phewa", laps: 1, start: "pokhara-air", isPublic: true });
+    mgr.handle(b, { t: "join", code: roomOf(a).code });
+    mgr.handle(a, { t: "st", ts: now, d: tuple([100, 2000, 100]) });
+    now += 50;
+    mgr.tick();
+    const snap = last(b, "snap")!;
+    expect(snap.p).toHaveLength(1);
+    expect(snap.p[0][0]).toBe(0);
+    expect(snap.p[0][2]).toBe(100);
+    mgr.handle(a, { t: "leave" });
+    mgr.handle(b, { t: "leave" });
+    mgr.tick();
+    expect(mgr.rooms.size).toBe(0);
+  });
+});

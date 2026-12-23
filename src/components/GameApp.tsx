@@ -16,8 +16,19 @@ import { SettingsScreen } from "./ui/SettingsScreen";
 import { GuideScreen } from "./ui/GuideScreen";
 import { HistoryScreen } from "./ui/HistoryScreen";
 import { Tutorial, BigMap, Toasts, RotateOverlay, type ToastItem } from "./ui/overlays";
+import { RaceSelect } from "./ui/race";
+import { OnlineHub, Lobby, NetResults, type ChatLine } from "./ui/online";
+import { AccountScreen, LeaderboardScreen } from "./ui/account";
+import { api, ApiError, type Me } from "./net/api";
+import { NetClient, type NetStatus } from "@/game/net/client";
+import { normalizeRoomCode, type RaceResult, type RoomInfo, type RoomListing } from "@/game/net/protocol";
+import { COURSES, type CourseId } from "@/game/race/courses";
+import { raceKey } from "@/game/storage/storage";
 
-type Screen = "loading" | "menu" | "modes" | "settings" | "guide" | "history" | "game" | "pause" | "gameover" | "replay" | "layout" | "error";
+type Screen = "loading" | "menu" | "modes" | "settings" | "guide" | "history" | "game" | "pause" | "gameover" | "replay" | "layout" | "error"
+  | "race" | "online" | "lobby" | "netresults" | "account" | "boards";
+
+type LastRun = { kind: "run"; mode: GameMode; start: StartLocation } | { kind: "race"; course: CourseId; laps: number };
 
 const TERRAIN_URL = "/terrain/nepal-v1.bin";
 
@@ -44,14 +55,31 @@ export default function GameApp() {
   const [tipIndex] = useState(() => Math.floor(Math.random() * 6));
   const containerRef = useRef<HTMLDivElement>(null);
   const wake = useRef(new WakeLock());
-  const lastRun = useRef<{ mode: GameMode; start: StartLocation }>({ mode: "score", start: "kathmandu" });
+  const lastRun = useRef<LastRun>({ kind: "run", mode: "score", start: "kathmandu" });
+  // multiplayer
+  const netRef = useRef<NetClient | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
+  const [netStatus, setNetStatus] = useState<NetStatus>("idle");
+  const [room, setRoom] = useState<RoomInfo | null>(null);
+  const [slot, setSlot] = useState(-1);
+  const [rooms, setRooms] = useState<RoomListing[]>([]);
+  const [chat, setChat] = useState<ChatLine[]>([]);
+  const [netResults, setNetResults] = useState<{ results: RaceResult[]; course: string } | null>(null);
+  const [netError, setNetError] = useState<string | null>(null);
+  const [netBusy, setNetBusy] = useState(false);
+  const [accountFrom, setAccountFrom] = useState<Screen>("menu");
+  const pendingJoin = useRef<string | null>(null);
+  const racingStart = useRef<number | null>(null);
+  const onRoomRef = useRef<(r: RoomInfo | null, net: NetClient) => void>(() => {});
+  const goOnlineRef = useRef<() => void>(() => {});
+  const refreshRooms = useCallback(() => netRef.current?.list(), []);
   const portrait = useMediaQuery("(orientation: portrait)");
 
   const isTouchScheme = settings.controlScheme === "touch" || (settings.controlScheme === "auto" && device.touch);
 
   // Latest values for event handlers registered once.
-  const latest = useRef({ save, screen, settings, tutorial });
-  useEffect(() => { latest.current = { save, screen, settings, tutorial }; });
+  const latest = useRef({ save, screen, settings, tutorial, me, room });
+  useEffect(() => { latest.current = { save, screen, settings, tutorial, me, room }; });
 
   const updateSettings = useCallback((fn: (s: Settings) => Settings) => {
     setSave((prev) => ({ ...prev, settings: fn(prev.settings) }));
@@ -71,7 +99,17 @@ export default function GameApp() {
     if (process.env.NODE_ENV !== "production") (window as unknown as { __himalJet?: Engine }).__himalJet = eng;
     const offs = [
       eng.events.on("progress", (p) => setProgress(p)),
-      eng.events.on("ready", () => { setEngine(eng); setScreen("menu"); }),
+      eng.events.on("ready", () => {
+        setEngine(eng);
+        setScreen("menu");
+        // invite links: /?room=ABCD opens the multiplayer hub and joins once connected
+        const code = normalizeRoomCode(new URLSearchParams(window.location.search).get("room"));
+        if (code) {
+          pendingJoin.current = code;
+          window.history.replaceState(null, "", window.location.pathname);
+          window.setTimeout(() => goOnlineRef.current(), 0);
+        }
+      }),
       eng.events.on("contextLost", (lost) => setContextLost(lost)),
     ];
     eng.init().catch((e: unknown) => {
@@ -122,7 +160,7 @@ export default function GameApp() {
     engine.audio.unlock();
     engine.audio.click();
     if (device.touch) void enterImmersive(latest.current.settings.orientation === "landscape");
-    lastRun.current = { mode, start };
+    lastRun.current = { kind: "run", mode, start };
     engine.startRun(mode, start);
     setTutorial(withTutorial);
     setSummary(null);
@@ -130,6 +168,28 @@ export default function GameApp() {
     setScreen("game");
     void wake.current.acquire();
   }, [engine, device.touch]);
+
+  const startSoloRace = useCallback((course: CourseId, laps: number) => {
+    if (!engine) return;
+    const built = engine.course(course, laps);
+    if (!built) return;
+    engine.audio.unlock();
+    engine.audio.click();
+    if (device.touch) void enterImmersive(latest.current.settings.orientation === "landscape");
+    lastRun.current = { kind: "race", course, laps };
+    engine.startRace({ course: built, slot: 0, startAt: performance.now() + 3600, clock: () => performance.now(), online: false });
+    setTutorial(false);
+    setSummary(null);
+    setMapOpen(false);
+    setScreen("game");
+    void wake.current.acquire();
+  }, [engine, device.touch]);
+
+  const runAgain = useCallback(() => {
+    const r = lastRun.current;
+    if (r.kind === "race") startSoloRace(r.course, r.laps);
+    else startRun(r.mode, r.start, false);
+  }, [startRun, startSoloRace]);
 
   const toMenu = useCallback(() => {
     engine?.stopReplay();
@@ -145,6 +205,181 @@ export default function GameApp() {
     setReturnTo(from === "game" ? "pause" : from);
     setScreen(s);
   }, [engine]);
+
+  // ---------------------------------------------------------------- multiplayer
+  const refreshMe = useCallback(async (): Promise<Me | null> => {
+    try {
+      const m = await api.me();
+      setMe(m);
+      return m;
+    } catch (e) {
+      setNetError(e instanceof ApiError ? e.message : "Can't reach the server.");
+      return null;
+    }
+  }, []);
+
+  const getNet = useCallback((): NetClient => {
+    if (netRef.current) return netRef.current;
+    const net = new NetClient();
+    netRef.current = net;
+    let chatId = 0;
+    const sys = (text: string) => setChat((c) => [...c.slice(-80), { id: ++chatId, slot: -1, name: "", text, color: 0, system: true }]);
+    net.events.on("status", (st) => setNetStatus(st));
+    net.events.on("welcome", () => {
+      setNetError(null);
+      setNetBusy(false);
+      const code = pendingJoin.current;
+      pendingJoin.current = null;
+      if (code) net.join(code);
+    });
+    net.events.on("room", (r) => {
+      setRoom(r);
+      setSlot(net.slot);
+      setNetBusy(false);
+      if (!r) { setChat([]); setNetResults(null); }
+      onRoomRef.current(r, net);
+    });
+    net.events.on("list", (l) => setRooms(l));
+    net.events.on("chat", (m) => {
+      const color = net.room?.players.find((p) => p.slot === m.slot)?.color ?? 0xffffff;
+      setChat((c) => [...c.slice(-80), { id: ++chatId, slot: m.slot, name: m.name, text: m.text, color }]);
+      if (latest.current.screen === "game" && m.slot !== net.slot) toast(`${m.name}: ${m.text}`, "hint");
+    });
+    net.events.on("error", (msg) => {
+      setNetBusy(false);
+      setNetError(msg);
+      if (latest.current.screen === "game") toast(msg, "info");
+    });
+    net.events.on("left", (reason) => { toast(reason, "info"); sys(reason); });
+    net.events.on("refused", () => {
+      setNetBusy(false);
+      // usually a missing/expired session: re-check who we are so the hub can ask for a name
+      void refreshMe().then((m) => {
+        if (m && !m.user) setNetError(null);
+        else setNetError("Couldn't connect to the game server. Retrying…");
+      });
+    });
+    net.events.on("fin", (f) => {
+      const p = net.room?.players.find((x) => x.slot === f.slot);
+      if (p && f.slot !== net.slot) toast(`${p.name} finished P${f.place}`, "himal");
+      if (p) sys(`${p.name} finished P${f.place}`);
+    });
+    net.events.on("results", (r) => {
+      setNetResults({ results: r.results, course: r.course });
+    });
+    return net;
+  }, [refreshMe, toast]);
+
+  // the engine renders remote jets once a connection exists
+  useEffect(() => {
+    if (engine && netRef.current) engine.attachNet(netRef.current);
+  }, [engine, netStatus]);
+
+  const goOnline = useCallback(async () => {
+    setNetError(null);
+    setScreen("online");
+    const net = getNet();
+    if (net.connected) { net.list(); return; }
+    const m = await refreshMe();
+    if (m?.user) { setNetBusy(true); net.connect(); }
+  }, [getNet, refreshMe]);
+
+  /** Nickname entered in the hub: guest account (with a database) or a temporary name (without). */
+  const identify = useCallback(async (name: string) => {
+    const net = getNet();
+    setNetBusy(true);
+    setNetError(null);
+    try {
+      const m = latest.current.me ?? (await refreshMe());
+      if (m?.online) {
+        await api.guest(name);
+        await refreshMe();
+        net.connect();
+      } else {
+        net.connect(name);
+      }
+    } catch (e) {
+      setNetBusy(false);
+      setNetError(e instanceof ApiError ? e.message : "Couldn't sign you in.");
+    }
+  }, [getNet, refreshMe]);
+
+  const leaveRoom = useCallback(() => {
+    netRef.current?.leave();
+    racingStart.current = null;
+    engine?.toMenu();
+    setNetResults(null);
+    setMapOpen(false);
+    setScreen("online");
+    void wake.current.release();
+  }, [engine]);
+
+  // room phase drives the screens: lobby → countdown/race → results → lobby (rematch)
+  useEffect(() => {
+    onRoomRef.current = (r, net) => {
+      const eng = engine;
+      if (!eng) return;
+      const sc = latest.current.screen;
+      if (!r) {
+        racingStart.current = null;
+        if (sc === "lobby" || sc === "netresults") setScreen("online");
+        else if (sc === "game" || sc === "pause") {
+          eng.toMenu();
+          setScreen("online");
+          void wake.current.release();
+        }
+        return;
+      }
+      const meP = r.players.find((p) => p.slot === net.slot);
+      if (r.mode === "free") {
+        if (sc === "online") setScreen("lobby");
+        return;
+      }
+      if (r.phase === "lobby") {
+        racingStart.current = null;
+        if (sc === "online" || sc === "netresults" || sc === "game" || sc === "pause") {
+          if (sc === "game" || sc === "pause") eng.toMenu();
+          setNetResults(null);
+          setScreen("lobby");
+        }
+      } else if ((r.phase === "countdown" || r.phase === "racing") && r.startAt && racingStart.current !== r.startAt) {
+        const built = eng.course(r.course, r.laps);
+        if (!built) return;
+        racingStart.current = r.startAt;
+        const grid = Math.max(0, r.players.findIndex((p) => p.slot === net.slot));
+        eng.audio.unlock();
+        if (device.touch) void enterImmersive(latest.current.settings.orientation === "landscape");
+        eng.startRace({ course: built, slot: grid, startAt: r.startAt, clock: () => net.serverNow(), online: true, spectating: !!meP?.spectating });
+        setNetResults(null);
+        setSummary(null);
+        setMapOpen(false);
+        setTutorial(false);
+        setScreen("game");
+        void wake.current.acquire();
+      } else if (r.phase === "results") {
+        racingStart.current = null;
+        if (eng.isRunning || eng.state === "crashed") eng.endRace();
+        if (sc !== "account" && sc !== "settings" && sc !== "guide") setScreen("netresults");
+      }
+    };
+  }, [engine, device.touch]);
+
+  const flyFreeRoom = useCallback(() => {
+    if (!engine || !room) return;
+    engine.audio.unlock();
+    if (device.touch) void enterImmersive(latest.current.settings.orientation === "landscape");
+    lastRun.current = { kind: "run", mode: "free", start: room.start };
+    engine.startRun("free", room.start);
+    setSummary(null);
+    setScreen("game");
+    void wake.current.acquire();
+  }, [engine, room, device.touch]);
+
+  useEffect(() => {
+    goOnlineRef.current = () => void goOnline();
+  }, [goOnline]);
+
+  const inRoom = !!room;
 
   const onAction = useCallback((a: Action) => {
     const { screen: sc } = latest.current;
@@ -185,16 +420,34 @@ export default function GameApp() {
     const offs = [
       engine.events.on("action", (a) => onAction(a)),
       engine.events.on("runEnd", (sum) => {
-        const { save: cur } = latest.current;
+        const { save: cur, me: who } = latest.current;
         const ranked = sum.mode !== "free";
         const { data, newBest } = recordFlight(cur, sum, ranked);
         setSave(data);
         setSummary({ ...sum, newBest });
+        // global leaderboards (signed-in or guest accounts); online races are saved by the game server
+        if (who?.online && who.user) {
+          if (sum.race && !sum.race.online && sum.race.timeMs !== null) void api.postTime(sum.race.course, sum.race.laps, sum.race.timeMs).catch(() => {});
+          else if ((sum.mode === "score" || sum.mode === "mission") && sum.score > 0) {
+            void api.postScore({ mode: sum.mode, score: sum.score, duration: sum.duration, maxSpeed: sum.maxSpeed, himals: sum.himals.length }).catch(() => {});
+          }
+        }
+        if (sum.race?.online) {
+          setTutorial(false);
+          setMapOpen(false);
+          void wake.current.release();
+          return; // the room's results screen takes over
+        }
         setCanReplay(true);
         setTutorial(false);
         setMapOpen(false);
         setScreen("gameover");
         void wake.current.release();
+      }),
+      engine.events.on("gate", ({ k, total, splitMs, finish }) => {
+        if (finish) return;
+        const m = Math.floor(splitMs / 60000), sec = ((splitMs % 60000) / 1000).toFixed(1).padStart(4, "0");
+        engine.events.emit("popup", { text: `${t("gate", latest.current.settings.language)} ${k}/${total} · ${m}:${sec}`, points: 0, kind: "bonus" });
       }),
       engine.events.on("hint", ({ text }) => {
         const s = latest.current.settings;
@@ -247,13 +500,14 @@ export default function GameApp() {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "Escape" || engine.input.capturing) return;
       if (screen === "settings" || screen === "guide") setScreen(returnTo);
-      else if (screen === "history" || screen === "modes") setScreen("menu");
+      else if (screen === "history" || screen === "modes" || screen === "race" || screen === "boards" || screen === "online") setScreen("menu");
+      else if (screen === "account") setScreen(accountFrom);
       else if (screen === "layout") setScreen("settings");
       else if (screen === "replay") { engine.stopReplay(); setScreen("gameover"); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [engine, screen, returnTo]);
+  }, [engine, screen, returnTo, accountFrom]);
 
   const finishTutorial = useCallback(() => {
     setTutorial(false);
@@ -298,7 +552,12 @@ export default function GameApp() {
           onMissions={() => { setInitialMode("mission"); setScreen("modes"); }}
           onGuide={() => openOverlay("guide", "menu")}
           onHistory={() => setScreen("history")}
-          onSettings={() => openOverlay("settings", "menu")} />
+          onSettings={() => openOverlay("settings", "menu")}
+          onRace={() => setScreen("race")}
+          onOnline={() => void goOnline()}
+          onBoards={() => { void refreshMe(); setScreen("boards"); }}
+          onAccount={() => { void refreshMe(); setAccountFrom("menu"); setScreen("account"); }}
+          account={me?.user ? { name: me.user.name, color: me.user.color, guest: me.user.guest } : null} />
       )}
       {screen === "modes" && (
         <ModeSelect settings={settings} stats={save.stats} initialMode={initialMode} onBack={() => setScreen("menu")}
@@ -324,22 +583,67 @@ export default function GameApp() {
           onClear={() => setSave((prev) => ({ ...prev, history: [], stats: { ...EMPTY_STATS, himalsDiscovered: [] } }))} />
       )}
       {screen === "pause" && engine && (
-        <PauseMenu settings={settings} onResume={resumeGame}
-          onRestart={() => startRun(lastRun.current.mode, lastRun.current.start, false)}
-          onEnd={() => engine.endRun()}
+        <PauseMenu settings={settings} onResume={resumeGame} online={inRoom}
+          onRestart={runAgain}
+          onEnd={() => (inRoom ? leaveRoom() : engine.endRun())}
           onSettings={() => openOverlay("settings", "pause")} onGuide={() => openOverlay("guide", "pause")}
           onTheme={(id) => updateSettings((s) => ({ ...s, worldTheme: id }))}
           onView={(v) => updateSettings((s) => ({ ...s, view: v }))} />
       )}
       {screen === "gameover" && summary && engine && (
         <GameOver summary={summary} settings={settings} best={save.stats.highScore} canReplay={canReplay}
-          onAgain={() => startRun(lastRun.current.mode, lastRun.current.start, false)}
+          raceBest={summary.race ? save.raceBests[raceKey(summary.race.course, summary.race.laps)] : undefined}
+          medals={summary.race ? engine.course(summary.race.course as CourseId, summary.race.laps)?.medals : undefined}
+          onAgain={inRoom ? leaveRoom : runAgain}
           onReplay={() => { if (engine.startReplay()) setScreen("replay"); else setCanReplay(false); }}
           onMenu={toMenu} />
       )}
       {screen === "replay" && engine && (
         <div className="absolute bottom-6 left-1/2 z-30 -translate-x-1/2 safe-b">
           <button type="button" className="btn btn-primary" onClick={() => { engine.stopReplay(); setScreen("gameover"); }}>■ {t("stopReplay", L)}</button>
+        </div>
+      )}
+
+      {screen === "race" && engine && (
+        <RaceSelect settings={settings} engine={engine} bests={save.raceBests} onBack={() => setScreen("menu")} onStart={startSoloRace} />
+      )}
+      {screen === "online" && (
+        <OnlineHub settings={settings} me={me} status={netStatus} rooms={rooms} error={netError} busy={netBusy}
+          onIdentify={(n) => void identify(n)}
+          onAccount={() => { setAccountFrom("online"); setScreen("account"); }}
+          onQuick={(m) => { setNetBusy(true); setNetError(null); netRef.current?.quick(m); }}
+          onCreate={(o) => { setNetBusy(true); setNetError(null); netRef.current?.send({ t: "create", ...o }); }}
+          onJoin={(c) => { setNetBusy(true); setNetError(null); netRef.current?.join(c); }}
+          onRefresh={refreshRooms}
+          onBack={() => { setScreen("menu"); }} />
+      )}
+      {screen === "lobby" && room && (
+        <Lobby settings={settings} room={room} slot={slot} status={netStatus} chat={chat}
+          onReady={(r) => netRef.current?.ready(r)}
+          onConfig={(c, l, st, pub) => netRef.current?.send({ t: "config", course: c, laps: l, start: st, isPublic: pub })}
+          onStart={() => netRef.current?.start()}
+          onLeave={leaveRoom}
+          onChat={(text) => netRef.current?.chat(text)}
+          onFly={flyFreeRoom} />
+      )}
+      {screen === "netresults" && room && netResults && (
+        <NetResults settings={settings} results={netResults.results} slot={slot} isHost={room.hostSlot === slot}
+          courseName={COURSES[netResults.course as CourseId]?.name ?? netResults.course}
+          onRematch={() => netRef.current?.rematch()} onLeave={leaveRoom} />
+      )}
+      {screen === "account" && (
+        <AccountScreen settings={settings} me={me} onBack={() => setScreen(accountFrom)}
+          onChanged={() => {
+            void refreshMe();
+            // a new identity needs a new socket so the server sees the new session
+            const net = netRef.current;
+            if (net && net.status !== "idle") { net.disconnect(); net.connect(); }
+          }} />
+      )}
+      {screen === "boards" && <LeaderboardScreen settings={settings} me={me} onBack={() => setScreen("menu")} />}
+      {inRoom && (screen === "game" || screen === "pause") && netStatus !== "open" && (
+        <div className="absolute left-1/2 top-16 z-40 -translate-x-1/2 rounded-full px-4 py-1.5 text-sm font-bold" style={{ background: "rgba(0,0,0,0.6)", color: "var(--gold)" }}>
+          {t("reconnecting", L)}
         </div>
       )}
 
@@ -351,3 +655,4 @@ export default function GameApp() {
     </div>
   );
 }
+

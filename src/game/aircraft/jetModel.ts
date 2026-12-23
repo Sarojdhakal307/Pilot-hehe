@@ -100,12 +100,12 @@ export class JetModel {
   private navMats: THREE.MeshBasicMaterial[] = [];
   private disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
 
-  constructor() {
+  constructor(livery = 0xc8102e) {
     const g = this.group;
     g.name = "jet";
     const metal = new THREE.MeshStandardMaterial({ color: 0x7d868f, metalness: 0.45, roughness: 0.5 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x2b2f34, metalness: 0.6, roughness: 0.45 });
-    const crimson = new THREE.MeshStandardMaterial({ color: 0xc8102e, metalness: 0.2, roughness: 0.5 });
+    const crimson = new THREE.MeshStandardMaterial({ color: livery, metalness: 0.2, roughness: 0.5 });
     const blue = new THREE.MeshStandardMaterial({ color: 0x003893, metalness: 0.2, roughness: 0.5 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x1a2a35, metalness: 0.9, roughness: 0.08, transparent: true, opacity: 0.85 });
     const tyre = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.9 });

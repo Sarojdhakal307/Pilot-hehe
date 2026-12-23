@@ -2,49 +2,106 @@
 
 A fighter-jet flight game over a real-elevation map of Nepal, playable in the browser on desktop and mobile. Fly low through
 river valleys, visit the ten great himals (Sagarmatha/Everest, Kanchenjunga, Lhotse, Makalu, Cho Oyu, Dhaulagiri, Manaslu,
-Annapurna, Langtang, Gauri Shankar) and the landmarks (Kathmandu, Pokhara, Phewa Lake, Lukla).
+Annapurna, Langtang, Gauri Shankar) and the landmarks (Kathmandu, Pokhara, Phewa Lake, Lukla). Race through gates solo or
+against up to 7 other players online.
 
-Built with Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4 and plain Three.js. Sound is generated with the
-Web Audio API, and saves live in `localStorage`. There are no image or audio assets apart from the terrain file.
+Built with Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4 and plain Three.js. A custom Node server runs Next.js and
+the multiplayer WebSocket server on one port; PostgreSQL stores accounts, race times and leaderboards, and Redis holds
+shared rate limits plus session and leaderboard caches. Sound is generated with
+the Web Audio API. There are no image or audio assets apart from the terrain file.
 
-## Quick start
+**Modes:** Score Attack, Mission (visit all ten himals), Free Flight, Time Trial (five race courses with medals), and online
+rooms for racing or flying together.
 
-Requirements: Node.js 20+ and pnpm 10.
+## Quick start (Docker)
+
+Requirements: Docker with Compose v2.
+
+```bash
+cp .env.example .env      # then set POSTGRES_PASSWORD to something long
+docker compose up -d --build
+```
+
+Open http://localhost:3000 (the checked-in `.env` sets `PORT=3100` on this machine). Compose starts three containers:
+
+| Service | What it is |
+| --- | --- |
+| `db` | PostgreSQL 17, data in `./DockerData/postgres`. Published on `127.0.0.1:5432` only, for `pnpm dev`. |
+| `redis` | Redis 7 (128 MB, LRU eviction), data in `./DockerData/redis`. Published on `127.0.0.1:6379` only. |
+| `app` | The game: Next.js pages and `/api`, plus the `/ws` game socket. Waits for the database and Redis, runs migrations at boot, and has a health check on `/api/health`. |
+
+`DockerData/` is git-ignored. Delete it (with the stack stopped) to start from an empty database.
+
+To play with friends on your network, open `http://<this-computer's-LAN-IP>:3000` on their devices.
+
+## Local development
+
+Requirements: Node.js 22+ and pnpm 10.
 
 ```bash
 pnpm install
-pnpm dev          # http://localhost:3000
+pnpm db:up        # only the Postgres and Redis containers
+pnpm dev          # http://localhost:3000 (tsx server/index.ts: Next dev + game socket)
 ```
+
+`pnpm dev` reads `DATABASE_URL` and `REDIS_URL` from `.env` (see `.env.example`). Both are optional:
+
+- Without `DATABASE_URL`, everything except accounts and leaderboards works; multiplayer players get a temporary nickname.
+- Without `REDIS_URL` (or while Redis is down), rate limits fall back to memory and caches are skipped.
 
 | Command | What it does |
 | --- | --- |
-| `pnpm dev` | Development server (Turbopack) |
-| `pnpm build` | Production build |
-| `pnpm start` | Serve the production build |
-| `pnpm test` | Unit tests (Vitest): scoring, aerodynamics, flight model, storage, terrain data |
-| `pnpm lint` | ESLint |
-| `pnpm terrain` | Rebuild `public/terrain/nepal-v1.bin` from source elevation tiles (see below) |
+| `pnpm dev` | Development server: Next.js (Turbopack, hot reload) and the game socket on one port |
+| `pnpm build` | `next build`, then bundles `server/index.ts` into `dist/server.mjs` with esbuild |
+| `pnpm start` | Serves the production build (`node dist/server.mjs`) |
+| `pnpm test` | Unit tests (Vitest) |
+| `pnpm lint` / `pnpm typecheck` | ESLint / TypeScript |
+| `pnpm db:up` | Starts only the database and Redis containers |
+| `pnpm terrain` | Rebuilds `public/terrain/nepal-v1.bin` from source elevation tiles (see below) |
 
-To test on a phone, run `pnpm dev`, open `http://<your-computer's-LAN-IP>:3000` on the phone, and play in landscape.
-Fullscreen, orientation lock, tilt steering and Wake Lock need HTTPS on most phones, so for those use a deployed preview.
+## Deploying to a server
 
-## Deploying to Vercel
+Production runs a prebuilt image, so the server needs only the [`serverconf/`](serverconf/) folder: copy it over and run
+`docker compose up -d`. It adds Caddy for HTTPS on `pilot.sarojdhakal.com` (automatic Let's Encrypt certificates) and
+keeps all data in `serverconf/DockerData/`. Step-by-step instructions, updates and backups are in
+[serverconf/README.md](serverconf/README.md).
 
-1. Push the `pilot/` folder to a Git repository (as the repository root, or set **Root Directory** to `pilot` in Vercel).
-2. Import the repository in Vercel. `vercel.json` already sets the framework, `pnpm install --frozen-lockfile` and `pnpm build`.
-3. Deploy. There are no environment variables.
+**Image publishing.** [`.github/workflows/docker.yml`](.github/workflows/docker.yml) runs type-check, lint and tests on
+every push and pull request. On `main` it then builds the image and pushes it to GitHub Container Registry as
+`ghcr.io/sarojdhakal307/pilot-hehe:latest` and `:sha-<commit>`; a `v*` git tag also publishes that tag. It uses the
+repository's own `GITHUB_TOKEN`, so no secrets need to be set up.
 
-Alternatively, run `npx vercel` and then `npx vercel --prod` from this folder.
+To publish from your own machine instead (needs a token with `write:packages`):
+
+```bash
+echo <token> | docker login ghcr.io -u Sarojdhakal307 --password-stdin
+docker build -t ghcr.io/sarojdhakal307/pilot-hehe:latest .
+docker push ghcr.io/sarojdhakal307/pilot-hehe:latest
+```
+
+Environment variables of the app container:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | unset | Postgres connection string (accounts and leaderboards are off without it) |
+| `REDIS_URL` | unset | Redis for shared rate limits and caches (optional) |
+| `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` for per-IP limits (only behind your own proxy) |
+| `COOKIE_SECURE` | auto | Session cookies are `Secure` on HTTPS requests; `true`/`false` forces it |
+| `PG_POOL_MAX` | `10` | Database connections per app instance |
+| `PORT` | `3000` | Listening port |
+
+The game server keeps rooms in memory, so run one `app` instance (rooms don't survive a restart). Each room sends 20
+small JSON snapshots a second to its players.
 
 Caching (set in `next.config.ts`):
 
 - `/terrain/*` is served `immutable` for a year. When the terrain changes, bump the file name (`nepal-v2.bin`) and
   `TERRAIN_URL` in `src/components/GameApp.tsx`.
-- `/sw.js` is `no-cache`, so new deployments are picked up. Bump `VERSION` in `public/sw.js` when you change what it precaches.
-- Vercel compresses JS, CSS and HTML with Brotli or gzip. The terrain file is already gzipped inside, so it is sent as is.
+- `/sw.js` is `no-cache`, so new deployments are picked up. Bump `VERSION` in `public/sw.js` when you change what it
+  precaches. The service worker never touches `/api` or `/ws`.
 
 The app is installable as a PWA: the manifest is at `src/app/manifest.ts` and the icons are generated at build time. The
-service worker caches the shell and the terrain, so a second visit loads offline.
+service worker caches the shell and the terrain, so single-player loads offline after the first visit.
 
 ## Controls
 
@@ -75,17 +132,22 @@ are sliders on the same tab.
 ## How it works
 
 ```
+server/index.ts   Custom server: one HTTP server for Next.js and the /ws game socket, graceful shutdown
 src/
-  app/            Next.js routes: page, layout, manifest, icons
-  components/     React shell: screens, HUD, touch controls, settings, history (no per-frame React state)
-  game/           Engine, framework-free (no React imports)
-    engine.ts       Lifecycle, fixed-step loop, gameplay rules, events to the UI
+  app/            Next.js routes: page, layout, manifest, icons, and /api (auth, me, leaderboard, times, scores, health)
+  components/     React shell: screens, HUD, touch controls, multiplayer lobby, account (no per-frame React state)
+  server/         Server only: db.ts (pool + migrations), auth.ts, results.ts, http.ts, game/ (rooms, socket, terrain)
+  game/           Engine, framework-free (no React imports), shared by browser and server where it is pure
+    engine.ts       Lifecycle, fixed-step loop, gameplay rules, race mode, events to the UI
+    race/           courses.ts (gates, tracker; also run by the server), gates.ts (3D rings)
+    net/            protocol.ts (messages + validation), client.ts (socket), interp.ts, remotes.ts (other jets)
     terrain/        Binary format, HeightField, chunked LOD, worker baking, terrain shader
     physics/        aero.ts (pure, unit-tested helpers), flight.ts (6-DoF arcade-realistic model)
     effects/        Sky, fog, clouds, particles, trails, post-processing, ground details
     aircraft/ camera/ input/ audio/ scoring/ quality/ storage/ world/ himals/
 scripts/build-terrain.mjs   Elevation pipeline
 tests/                      Vitest suites
+Dockerfile, docker-compose.yml
 ```
 
 Key decisions:
@@ -120,6 +182,30 @@ Key decisions:
 - **Saves.** Saves are versioned (`himaljet:data`, schema v1) and sanitised field by field on load. A corrupt save is
   copied to `himaljet:data:corrupt`, and the game starts clean instead of crashing.
 
+### Multiplayer and races
+
+- **Rooms.** A player creates a room (race or free flight) and shares its 4-letter code or invite link (`/?room=ABCD`).
+  Quick match fills the busiest open room first. Rooms hold up to 8 players; the host picks the course and laps, the
+  others mark themselves ready, and the host starts a 5-second countdown. Late joiners fly along unranked until the next
+  race. If the host leaves, the next player becomes host.
+- **Netcode.** Each client sends its jet state 20 times a second, stamped with its estimate of server time (from ping/pong
+  clock sync that keeps the lowest-latency samples). The server broadcasts a snapshot of every player 20 times a second.
+  Clients render other jets 110 ms in the past and blend between snapshots, so motion stays smooth through jitter; if
+  packets stop, they extrapolate for at most 250 ms. Remote jets beyond 5 km are not drawn, but their name tags stay.
+- **The server is the referee.** Both sides build the course from the same terrain file. The client's own gate tracking
+  only gives instant feedback; the server runs the same tracker on received states and decides gate times, finishing
+  order and results. It ignores time stamps outside a small window and gives no credit for moves faster than 900 m/s.
+  After the first finisher the others get 45 seconds.
+- **Abuse limits.** Strict message validation (sizes, ranges, names), per-connection rate limits (states, messages,
+  chat), per-IP limits on new sockets and sign-ups, same-origin checks on the socket and on API writes, and one live
+  connection per account.
+- **Accounts.** Anyone can play instantly as a guest (a nickname is enough). Creating an account with email and password
+  keeps the guest's results; signing in on a device where you played as a guest moves those results to the account.
+  Passwords are hashed with scrypt; sessions are random tokens stored hashed, in an httpOnly cookie.
+- **Leaderboards.** Online race results are saved by the game server. Solo time-trial times and Score Attack/Mission
+  scores are submitted by the client and checked against plausibility limits (a course can't be flown faster than its
+  straight-line length at 700 m/s).
+
 ### Rebuilding the terrain
 
 ```bash
@@ -132,21 +218,23 @@ spacing, compression and lake list.
 
 ## Testing
 
-`pnpm test` runs 28 unit tests:
+`pnpm test` runs 56 unit tests:
 
-- **Scoring:** altitude multiplier curve, combos, valley and speed bonuses.
-- **Aerodynamics:** air density, lift and drag curves, thrust, stall and top speed.
-- **Flight model:**
-  - A runway take-off reaches the air and retracts the gear.
-  - Hands-off cruise holds roughly level, and banked turns respect the G limit.
-  - Hitting terrain crashes, or bounces in Free Flight.
-- **Storage:** settings sanitising and record keeping.
-- **Terrain:** decodes the shipped file, puts Everest above 8,300 m and the Terai below 400 m, and flattens runways
-  exactly.
+- **Race courses (real terrain):** every course's gates and starting grid clear the ground, the tracker counts gates in
+  order and rejects skipped, backwards or wide passes, respawn points face the next gate, and the anti-cheat time floor
+  stays below what a real jet can fly.
+- **Game server rooms (fake clock and connections):** create, join, ready, start, server-timed gates, finish, grace
+  period, results, rematch, teleport rejection, host migration, late-join spectators, one tab per user, rate limits,
+  quick match and snapshots.
+- **Protocol and netcode:** message validation against malformed and hostile input, names and room codes, snapshot
+  interpolation (no blending across a respawn, bounded extrapolation) and clock sync.
+- **Passwords:** scrypt hashing and input validation.
+- **Scoring, aerodynamics, flight model, storage (including race bests) and terrain data.**
 
-During development the game was also driven in headless Chrome (desktop at 1440 × 860, and a landscape phone at
-844 × 390 with touch). The runs covered menus, take-off, flight, view changes, the map, pause, crash, game over,
-touch steering and every world theme, and showed no console errors.
+The full stack was also driven in headless Chrome against both the dev server and the production Docker container:
+two players signing in as guests, joining by invite link, chatting, readying up, racing with a synced countdown,
+seeing each other's jets and name tags, results, leaderboard entries and rematch; plus the solo time trial (crash,
+respawn, finish, medal), account sign-in and leaderboards, on desktop and a landscape phone.
 
 ## Credits
 

@@ -1,0 +1,80 @@
+// Himal Jet server: Next.js (pages + /api) and the multiplayer game socket (/ws) on one port.
+import { createServer } from "node:http";
+import * as nextEnvNs from "@next/env";
+import * as nextNs from "next";
+
+// CommonJS packages: the default export lands differently under tsx (CJS) and the ESM bundle
+function unwrap<T>(m: unknown, ok: (v: unknown) => boolean): T {
+  let v = m;
+  for (let i = 0; i < 3 && !ok(v) && v && typeof v === "object" && "default" in v; i++) v = (v as { default: unknown }).default;
+  return v as T;
+}
+const nextEnv = unwrap<typeof import("@next/env")>(nextEnvNs, (v) => typeof (v as { loadEnvConfig?: unknown })?.loadEnvConfig === "function");
+const next = unwrap<typeof import("next").default>(nextNs, (v) => typeof v === "function");
+
+// the esbuild bundle (dist/server.mjs) defines HJ_BUNDLED, so `node dist/server.mjs` is production by default
+const bundled = String(process.env.HJ_BUNDLED) === "true";
+const dev = process.env.NODE_ENV ? process.env.NODE_ENV !== "production" : !bundled;
+if (!dev) (process.env as Record<string, string>).NODE_ENV = "production";
+const dir = process.cwd();
+// load .env* like `next dev` does, before anything reads DATABASE_URL
+nextEnv.loadEnvConfig(dir, dev);
+
+const port = Number(process.env.PORT ?? 3000);
+const hostname = process.env.HOSTNAME ?? "0.0.0.0";
+
+async function main() {
+  // imported after the env is loaded
+  const { createGameServer } = await import("../src/server/game/ws");
+  const { loadServerTerrain } = await import("../src/server/game/terrain");
+  const { closeDb, dbConfigured, dbReady } = await import("../src/server/db");
+  const { closeRedis, redis } = await import("../src/server/redis");
+
+  const t0 = Date.now();
+  loadServerTerrain(dir);
+  console.log(`> terrain loaded in ${Date.now() - t0} ms`);
+  redis(); // connect early when REDIS_URL is set (rate limits, session and leaderboard caches)
+  if (dbConfigured()) void dbReady().then((ok) => console.log(ok ? "> database ready" : "> database unavailable: online saves disabled"));
+  else console.log("> no DATABASE_URL: multiplayer works, accounts and leaderboards are off");
+
+  const app = next({ dev, dir, hostname, port });
+  const handle = app.getRequestHandler();
+  await app.prepare();
+  const nextUpgrade = app.getUpgradeHandler();
+
+  const server = createServer((req, res) => {
+    void handle(req, res);
+  });
+  server.keepAliveTimeout = 65_000; // longer than typical load-balancer idle timeouts
+  const game = createGameServer();
+  server.on("upgrade", (req, socket, head) => {
+    if (game.handleUpgrade(req, socket, head)) return;
+    // everything else (Next's dev hot-reload socket) goes to Next
+    void nextUpgrade(req, socket, head);
+  });
+
+  server.listen(port, hostname, () => {
+    console.log(`> Himal Jet ready on http://localhost:${port} (${dev ? "development" : "production"})`);
+  });
+
+  let closing = false;
+  const shutdown = async (signal: string) => {
+    if (closing) return;
+    closing = true;
+    console.log(`> ${signal}: shutting down`);
+    const force = setTimeout(() => process.exit(1), 10_000);
+    force.unref();
+    await game.close().catch(() => {});
+    await new Promise<void>((r) => server.close(() => r()));
+    await closeDb().catch(() => {});
+    await closeRedis().catch(() => {});
+    process.exit(0);
+  };
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

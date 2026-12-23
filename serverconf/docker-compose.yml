@@ -1,0 +1,79 @@
+# Himal Jet production stack. Copy this folder to the server, then:  docker compose up -d
+# Caddy serves https://${DOMAIN} with automatic Let's Encrypt certificates and proxies to the app.
+# All data lives in ./DockerData next to this file.
+name: himaljet
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./DockerData/caddy/data:/data # certificates: keep across restarts
+      - ./DockerData/caddy/config:/config
+    logging: *logging
+
+  app:
+    image: ${APP_IMAGE:-ghcr.io/sarojdhakal307/pilot-hehe:latest}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://himaljet:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/himaljet
+      REDIS_URL: redis://redis:6379
+      TRUST_PROXY: "true" # requests arrive through Caddy
+      COOKIE_SECURE: "true" # the site is HTTPS only
+      PG_POOL_MAX: ${PG_POOL_MAX:-10}
+    # not published: only Caddy reaches it, over the compose network
+    expose:
+      - "3000"
+    stop_grace_period: 10s
+    logging: *logging
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: himaljet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: himaljet
+    volumes:
+      - ./DockerData/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U himaljet -d himaljet"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    shm_size: 128mb
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # rate limits and caches only: bounded memory, least-recently-used eviction, occasional snapshots
+    command: ["redis-server", "--save", "300", "1", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - ./DockerData/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging

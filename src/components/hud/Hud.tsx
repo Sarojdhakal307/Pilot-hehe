@@ -38,7 +38,11 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
       nearest: q("nearest"), fps: q("fps"), popups: q("popups"), vignette: q("vignette"), gtunnel: q("gtunnel"), redout: q("redout"),
       flash: q("flash"), flare: q("flare"), cockpit: q("cockpit"), horizon: q<HTMLCanvasElement>("horizon"),
       minimap: q<HTMLCanvasElement>("minimap"),
+      scorebox: q("scorebox"), race: q("race"), rpos: q("rpos"), rlap: q("rlap"), rgate: q("rgate"), rtime: q("rtime"),
+      rcount: q("rcount"), rspawn: q("rspawn"), gatemk: q("gatemk"), gatedist: q("gatedist"), gatearrow: q("gatearrow"),
     };
+    const tagEls = Array.from(el.querySelectorAll<HTMLElement>("[data-tag]"));
+    let lastCount = -1;
     const labels = Array.from(el.querySelectorAll<HTMLElement>("[data-label]"));
     const labelText = labels.map((l) => l.querySelector<HTMLElement>("[data-lt]")!);
     const labelSize = new Float32Array(labels.length * 2);
@@ -132,8 +136,71 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
           }
         }
 
+        // race: gate marker and player tags every frame, panel at text rate
+        const race = tm.race;
+        {
+          const M = engine.gateMarker;
+          if (race && race.phase !== "finished" && (M[2] > 0.5 || M[3] > 0.5)) {
+            const W = el.clientWidth, H = el.clientHeight;
+            let x = M[0], y = M[1];
+            const off = M[2] < 0.5;
+            if (off) {
+              // clamp to an ellipse inside the screen edge, pointing the way to turn
+              const cx = W / 2, cy = H / 2, dx = x - cx, dy = y - cy;
+              const a = Math.atan2(dy, dx);
+              x = cx + Math.cos(a) * (W / 2 - 46);
+              y = cy + Math.sin(a) * (H / 2 - 46);
+              n.gatearrow.style.transform = `rotate(${a + Math.PI / 2}rad)`;
+            }
+            n.gatemk.style.display = "block";
+            n.gatemk.style.transform = `translate3d(${x | 0}px, ${y | 0}px, 0) translate(-50%, -50%)`;
+            n.gatearrow.style.display = off ? "block" : "none";
+          } else n.gatemk.style.display = "none";
+          const tags = engine.remoteTags;
+          for (let i = 0; i < tagEls.length; i++) {
+            const tg = tags[i], te = tagEls[i];
+            if (!tg || !tg.visible) { if (te.style.display !== "none") te.style.display = "none"; continue; }
+            te.style.display = "block";
+            te.style.transform = `translate3d(${tg.x | 0}px, ${tg.y | 0}px, 0) translate(-50%, -100%)`;
+            te.style.opacity = tg.dist > 15000 ? "0.6" : "1";
+          }
+          if (labelAcc === 0 || tags.length !== lastCount) {
+            lastCount = tags.length;
+            for (let i = 0; i < tagEls.length; i++) {
+              const tg = tags[i];
+              if (!tg) continue;
+              const d = ft ? `${(tg.dist / 1609).toFixed(1)} mi` : tg.dist < 1000 ? `${Math.round(tg.dist)} m` : `${(tg.dist / 1000).toFixed(1)} km`;
+              const label = tagEls[i].firstElementChild as HTMLElement;
+              label.textContent = `${tg.rank ? `P${tg.rank} ` : ""}${tg.name} · ${d}`;
+              label.style.borderColor = `#${tg.color.toString(16).padStart(6, "0")}`;
+              (tagEls[i].lastElementChild as HTMLElement).style.borderTopColor = `#${tg.color.toString(16).padStart(6, "0")}`;
+            }
+          }
+        }
+        if (race && race.phase === "countdown") {
+          const c = Math.ceil(race.countdown);
+          n.rcount.style.display = "block";
+          n.rcount.textContent = c > 3 ? t("getReady", s.language) : String(c);
+        } else n.rcount.style.display = "none";
+
         // ~12 Hz: numbers
         if (textAcc >= 0.08) {
+          n.scorebox.style.display = race ? "none" : "";
+          n.himals.style.display = race ? "none" : "";
+          n.race.style.display = race ? "" : "none";
+          if (race) {
+            n.rpos.textContent = race.phase === "spectating" ? t("spectating", s.language)
+              : race.online ? `P${race.position > 0 ? race.position : "–"}/${race.racers}` : t("timeTrial", s.language);
+            n.rlap.textContent = race.loop ? `${t("lap", s.language)} ${race.lap}/${race.laps}` : race.courseName;
+            n.rgate.textContent = `${t("gate", s.language)} ${Math.min(race.k, race.total)}/${race.total}`;
+            n.rtime.textContent = formatRaceTime(race.timeMs);
+            n.rtime.style.color = race.phase === "finished" ? "var(--gold)" : "";
+            n.gatedist.textContent = race.gateDist > 0
+              ? `${ft ? `${(race.gateDist / 1609).toFixed(1)} mi` : race.gateDist < 1000 ? `${Math.round(race.gateDist)} m` : `${(race.gateDist / 1000).toFixed(1)} km`}${race.gateDy > 60 ? " ▲" : race.gateDy < -60 ? " ▼" : ""}`
+              : "";
+            n.rspawn.style.display = race.respawnIn > 0 ? "block" : "none";
+            if (race.respawnIn > 0) n.rspawn.textContent = `${t("respawnIn", s.language)} ${race.respawnIn.toFixed(1)}`;
+          }
           textAcc = 0;
           n.score.textContent = Math.floor(tm.score).toLocaleString();
           n.mult.textContent = `×${tm.multiplier.toFixed(1)}`;
@@ -162,7 +229,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
           n.gear.textContent = tm.gearDown ? `${t("gear", s.language)} ▼` : `${t("gear", s.language)} ▲`;
           n.gear.style.opacity = tm.gearDown ? "1" : "0.45";
           n.himals.textContent = `${t("himals", s.language)} ${tm.visited}/${HIMALS.length}`;
-          if (tm.nearest) {
+          if (tm.nearest && !race) {
             const rel = ((tm.nearest.bearing - hdg + 540) % 360) - 180;
             const arrow = Math.abs(rel) < 15 ? "▲" : rel > 0 ? (rel > 120 ? "▼" : "▶") : (rel < -120 ? "▼" : "◀");
             const d = ft ? `${(tm.nearest.dist / 1609).toFixed(0)} mi` : `${(tm.nearest.dist / 1000).toFixed(0)} km`;
@@ -241,8 +308,39 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
       </svg>
       <canvas data-k="horizon" width={360} height={360} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ display: "none", width: 300, height: 300 }} />
 
+      {/* other players' name tags */}
+      <div>
+        {Array.from({ length: 8 }, (_, i) => (
+          <div key={i} data-tag={i} className="absolute left-0 top-0 whitespace-nowrap text-center text-xs font-bold" style={{ display: "none", textShadow: "0 1px 3px #000" }}>
+            <span className="rounded border-b-2 px-1.5 py-0.5 text-white" style={{ background: "rgba(0,0,0,0.45)" }} />
+            <div className="mx-auto mt-0.5" style={{ width: 0, height: 0, borderLeft: "5px solid transparent", borderRight: "5px solid transparent", borderTop: "7px solid #fff" }} />
+          </div>
+        ))}
+      </div>
+
+      {/* next race gate */}
+      <div data-k="gatemk" className="absolute left-0 top-0 text-center" style={{ display: "none" }}>
+        <div className="mx-auto h-7 w-7 rotate-45 rounded-sm border-[3px]" style={{ borderColor: "#ffcc33", boxShadow: "0 0 10px rgba(255,204,51,0.7)" }} />
+        <div data-k="gatearrow" className="absolute left-1/2 top-1/2 -ml-[9px] -mt-[30px] h-0 w-0" style={{ display: "none", borderLeft: "9px solid transparent", borderRight: "9px solid transparent", borderBottom: "14px solid #ffcc33", transformOrigin: "9px 30px" }} />
+        <div data-k="gatedist" className="mt-1 whitespace-nowrap text-xs font-black" style={{ color: "#ffcc33", textShadow: "0 1px 3px #000" }} />
+      </div>
+
+      {/* race countdown and respawn */}
+      <div data-k="rcount" className="race-count absolute left-1/2 top-[30%] -translate-x-1/2 text-7xl font-black sm:text-8xl" style={{ display: "none", color: "var(--gold)", textShadow: "0 4px 18px rgba(0,0,0,0.6)" }} />
+      <div data-k="rspawn" className="absolute left-1/2 top-[42%] -translate-x-1/2 text-xl font-black" style={{ display: "none", color: "var(--warn)", textShadow: "0 2px 6px #000" }} />
+
+      {/* top-left: race panel */}
+      <div data-k="race" className="hud-compact safe-t safe-l absolute left-0 top-0" style={{ display: "none" }}>
+        <div className="hud-box min-w-[160px] px-3 py-1.5">
+          <div data-k="rpos" className="text-3xl font-black leading-8" />
+          <div data-k="rlap" className="text-sm font-bold" />
+          <div data-k="rgate" className="text-sm font-bold opacity-80" />
+          <div data-k="rtime" className="font-mono text-xl font-black" />
+        </div>
+      </div>
+
       {/* top-left: score */}
-      <div className="hud-compact safe-t safe-l absolute left-0 top-0">
+      <div data-k="scorebox" className="hud-compact safe-t safe-l absolute left-0 top-0">
         <div className="hud-box min-w-[150px] px-3 py-1.5">
           <div className="hud-label">{t("score", lang).toUpperCase()}</div>
           <div data-k="score" className="text-3xl font-black leading-8">0</div>
@@ -357,4 +455,9 @@ function drawHorizon(ctx: CanvasRenderingContext2D, pitch: number, roll: number,
     }
   }
   ctx.restore();
+}
+
+export function formatRaceTime(ms: number): string {
+  const m = Math.floor(ms / 60000), sec = Math.floor((ms % 60000) / 1000), cs = Math.floor((ms % 1000) / 10);
+  return `${m}:${sec.toString().padStart(2, "0")}.${cs.toString().padStart(2, "0")}`;
 }

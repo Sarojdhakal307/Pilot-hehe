@@ -1,0 +1,16 @@
+node_modules
+.next
+dist
+coverage
+test-results
+scripts/.cache
+.git
+.env*
+!.env.example
+*.tsbuildinfo
+Dockerfile
+docker-compose.yml
+.dockerignore
+DockerData
+serverconf
+.github

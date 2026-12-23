@@ -26,7 +26,7 @@ describe("settings sanitising", () => {
 });
 
 describe("recordFlight", () => {
-  const base: SaveData = { v: 1, settings: defaultSettings(false, false), stats: { ...EMPTY_STATS, himalsDiscovered: ["everest"] }, history: [] };
+  const base: SaveData = { v: 1, settings: defaultSettings(false, false), stats: { ...EMPTY_STATS, himalsDiscovered: ["everest"] }, history: [], raceBests: {} };
   const rec = (score: number, mode: FlightRecord["mode"] = "score"): FlightRecord => ({
     id: String(score), date: 1, mode, score, duration: 60, maxSpeed: 900, minAgl: 40, maxAgl: 900, himals: ["everest", "lhotse"], outcome: "crashed",
   });
@@ -43,5 +43,27 @@ describe("recordFlight", () => {
     const { data, newBest } = recordFlight(base, rec(99999, "free"), false);
     expect(newBest).toBe(false);
     expect(data.stats.highScore).toBe(0);
+  });
+});
+
+describe("race bests", () => {
+  const base: SaveData = { v: 1, settings: defaultSettings(false, false), stats: { ...EMPTY_STATS, himalsDiscovered: [] }, history: [], raceBests: { "phewa:3": 90000 } };
+  const race = (timeMs: number | null): FlightRecord => ({
+    id: "r", date: 1, mode: "race", score: 0, duration: 90, maxSpeed: 1000, minAgl: 50, maxAgl: 400, himals: [], outcome: "completed",
+    race: { course: "phewa", laps: 3, timeMs, gates: 19, total: 19, online: false },
+  });
+  it("keeps the fastest time per course and laps", () => {
+    const a = recordFlight(base, race(85000), false);
+    expect(a.newBest).toBe(true);
+    expect(a.data.raceBests["phewa:3"]).toBe(85000);
+    const b = recordFlight(a.data, race(95000), false);
+    expect(b.newBest).toBe(false);
+    expect(b.data.raceBests["phewa:3"]).toBe(85000);
+    expect(b.data.stats.highScore).toBe(0);
+  });
+  it("ignores unfinished races", () => {
+    const r = recordFlight(base, race(null), false);
+    expect(r.newBest).toBe(false);
+    expect(r.data.raceBests).toEqual({ "phewa:3": 90000 });
   });
 });

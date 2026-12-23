@@ -1,5 +1,5 @@
 // Himal Jet service worker: installable, fast repeat visits, playable offline after the first load.
-const VERSION = "himaljet-v1";
+const VERSION = "himaljet-v2";
 const PRECACHE = ["/", "/terrain/nepal-v1.bin", "/manifest.webmanifest", "/icons/192", "/icons/512"];
 
 self.addEventListener("install", (event) => {
@@ -41,6 +41,8 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // live data (accounts, leaderboards, the game socket) always goes to the network
+  if (url.pathname.startsWith("/api/") || url.pathname === "/ws") return;
   if (req.mode === "navigate") {
     event.respondWith(networkFirst(req));
     return;

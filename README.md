@@ -62,8 +62,9 @@ pnpm dev          # http://localhost:3000 (tsx server/index.ts: Next dev + game 
 ## Deploying to a server
 
 Production runs a prebuilt image, so the server needs only the [`serverconf/`](serverconf/) folder: copy it over and run
-`docker compose up -d`. It adds Caddy for HTTPS on `pilot.sarojdhakal.com` (automatic Let's Encrypt certificates) and
-keeps all data in `serverconf/DockerData/`. Step-by-step instructions, updates and backups are in
+`docker compose up -d`. The app listens on `127.0.0.1:3100`, and the VM's nginx serves `pilot.sarojdhakal.com` over
+HTTPS in front of it ([`serverconf/nginx/`](serverconf/nginx/) has the site config, WebSocket included). All data stays in
+`serverconf/DockerData/`. Step-by-step instructions, updates and backups are in
 [serverconf/README.md](serverconf/README.md).
 
 **Image publishing.** [`.github/workflows/docker.yml`](.github/workflows/docker.yml) runs type-check, lint and tests on

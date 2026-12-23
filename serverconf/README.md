@@ -1,46 +1,68 @@
 # Himal Jet: server setup
 
-This folder is all the server needs. It runs four containers:
+This folder is all the server needs. It runs three containers; the VM's own nginx handles HTTPS in front of them:
 
 | Service | Image | Role |
 | --- | --- | --- |
-| `caddy` | `caddy:2-alpine` | HTTPS for `pilot.sarojdhakal.com` (automatic Let's Encrypt), HTTP/3, gzip/zstd, proxies to the app |
-| `app` | `ghcr.io/sarojdhakal307/pilot-hehe:latest` | The game: pages, `/api`, `/ws` multiplayer socket |
+| `app` | `ghcr.io/sarojdhakal307/pilot-hehe:latest` | The game: pages, `/api`, `/ws` multiplayer socket. Listens on `127.0.0.1:3100` only |
 | `db` | `postgres:17-alpine` | Accounts, race times, leaderboards |
 | `redis` | `redis:7-alpine` | Rate limits, session and leaderboard caches |
 
-Data is stored next to this file in `DockerData/` (`postgres/`, `redis/`, `caddy/` with the certificates).
+Data is stored next to this file in `DockerData/` (`postgres/`, `redis/`). The database and Redis are not
+published on any host port.
 
 ## First time
 
 1. **DNS:** point an `A` record for `pilot.sarojdhakal.com` at the server's public IP (and `AAAA` for IPv6, if the
    server has one). Remove any other record for that name, such as a Vercel one. Check with `nslookup pilot.sarojdhakal.com`.
-2. **Firewall:** open TCP 80 and 443, and UDP 443 (HTTP/3).
-3. **Docker:** install Docker Engine with the Compose plugin.
-4. **Copy this folder** to the server, including `.env` (it holds the database password; it isn't in Git):
+2. **Docker:** install Docker Engine with the Compose plugin.
+3. **Copy this folder** to the server, including `.env` (it holds the database password; it isn't in Git):
 
    ```bash
    scp -r serverconf user@server:~/himaljet
    ```
 
-5. **Registry access:** if the GHCR package is private, log in once with a GitHub token that has `read:packages`:
-
-   ```bash
-   echo <token> | docker login ghcr.io -u Sarojdhakal307 --password-stdin
-   ```
-
-   (Or make the package public on GitHub: Packages → pilot-hehe → Package settings → Change visibility.)
-
-6. **Start:**
+4. **Start the containers:**
 
    ```bash
    cd ~/himaljet
    docker compose up -d
-   docker compose logs -f caddy app   # watch the certificate being issued and the app start
+   curl http://127.0.0.1:3100/api/health     # {"ok":true,"db":true,"redis":"up",...}
+   ```
+
+   The image is public on GHCR, so no `docker login` is needed. If you make the package private, log in once with
+   a GitHub token that has `read:packages`: `echo <token> | docker login ghcr.io -u Sarojdhakal307 --password-stdin`.
+
+5. **Certificate** (skip if you already have one for this name):
+
+   ```bash
+   sudo certbot certonly --nginx -d pilot.sarojdhakal.com
+   ```
+
+6. **nginx site:**
+
+   ```bash
+   sudo cp nginx/pilot.sarojdhakal.com.conf /etc/nginx/conf.d/
+   # Debian/Ubuntu layout instead: copy to /etc/nginx/sites-available/ and link it into sites-enabled/
+   sudo nginx -t && sudo systemctl reload nginx
    ```
 
    Then open https://pilot.sarojdhakal.com. `curl https://pilot.sarojdhakal.com/api/health` should show
    `"db":true,"redis":"up"`.
+
+### What the nginx config does
+
+- Redirects HTTP to HTTPS and serves the Let's Encrypt certificate from `/etc/letsencrypt/live/pilot.sarojdhakal.com/`.
+- Passes WebSocket upgrades on `/ws` (the multiplayer socket) with a 1 hour idle timeout and no buffering.
+- Sets `X-Forwarded-For` to the client address (replacing any value the client sent) and `X-Forwarded-Proto`. The app
+  uses them for per-player rate limits and secure cookies. Don't change these to `$proxy_add_x_forwarded_for`: that
+  would let a client fake its IP.
+- Gzips text responses; the app itself sends long-lived cache headers for hashed build files.
+
+If port 3100 is taken on the VM, change `APP_PORT` in `.env` and the `upstream` port in the nginx file together.
+
+If the site's options file is missing (`/etc/letsencrypt/options-ssl-nginx.conf`, created by certbot's nginx plugin),
+remove that `include` and the `ssl_dhparam` line; nginx's defaults are fine.
 
 ## Updating
 
@@ -68,6 +90,7 @@ Redis only holds caches and rate limits; it never needs a backup.
 ```bash
 docker compose ps                 # status and health
 docker compose logs --tail 100 app
+sudo tail -f /var/log/nginx/error.log   # proxy errors (502 = app not running on 127.0.0.1:3100)
 docker compose restart app
 docker compose down               # stop (data in DockerData/ stays)
 ```

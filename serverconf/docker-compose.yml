@@ -1,5 +1,5 @@
 # Himal Jet production stack. Copy this folder to the server, then:  docker compose up -d
-# Caddy serves https://${DOMAIN} with automatic Let's Encrypt certificates and proxies to the app.
+# The VM's nginx terminates HTTPS and proxies to the app on 127.0.0.1:${APP_PORT} (see nginx/).
 # All data lives in ./DockerData next to this file.
 name: himaljet
 
@@ -10,23 +10,6 @@ x-logging: &logging
     max-file: "3"
 
 services:
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
-    depends_on:
-      - app
-    environment:
-      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
-    ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp" # HTTP/3
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./DockerData/caddy/data:/data # certificates: keep across restarts
-      - ./DockerData/caddy/config:/config
-    logging: *logging
-
   app:
     image: ${APP_IMAGE:-ghcr.io/sarojdhakal307/pilot-hehe:latest}
     restart: unless-stopped
@@ -38,12 +21,12 @@ services:
     environment:
       DATABASE_URL: postgres://himaljet:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/himaljet
       REDIS_URL: redis://redis:6379
-      TRUST_PROXY: "true" # requests arrive through Caddy
+      TRUST_PROXY: "true" # requests arrive through nginx, which sets X-Forwarded-For
       COOKIE_SECURE: "true" # the site is HTTPS only
       PG_POOL_MAX: ${PG_POOL_MAX:-10}
-    # not published: only Caddy reaches it, over the compose network
-    expose:
-      - "3000"
+    # published on localhost only: nginx on the host reaches it, the internet does not
+    ports:
+      - "127.0.0.1:${APP_PORT:-3100}:3000"
     stop_grace_period: 10s
     logging: *logging
 

@@ -88,7 +88,7 @@ export const DOGFIGHT_KILLS = 10;
 export const SCORE = { kill: 100, assist: 40, wave: 150, death: -25 };
 
 /** The fictional hostile force flown by the AI. */
-export const HOSTILE_FORCE = { name: "Black Talon", livery: 0x3a3f46, callsigns: ["Viper", "Razor", "Fang", "Ghost", "Talon", "Hex", "Kestrel", "Shade", "Onyx", "Vandal"] };
+export const HOSTILE_FORCE = { name: "Black Talon", livery: 0x9a1b1b, callsigns: ["Viper", "Razor", "Fang", "Ghost", "Talon", "Hex", "Kestrel", "Shade", "Onyx", "Vandal"] };
 
 /** Bandit entity flag: this one is the wave leader. */
 export const FLAG_LEADER = 64;

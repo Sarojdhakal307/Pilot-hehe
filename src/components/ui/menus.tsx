@@ -1,5 +1,6 @@
 "use client";
 
+import { AIRCRAFT, SKINS } from "@/game/aircraft/catalog";
 import type { RunSummary, Settings, Stats, WorldThemeId, ViewMode } from "@/game/types";
 import { HIMALS } from "@/game/himals/himals";
 import { t } from "../i18n";
@@ -18,8 +19,8 @@ const MENU_MODES: Array<{ id: MenuMode; icon: string; label: string; line: strin
   { id: "dogfight", icon: "✈", label: "Dogfight", line: "Pilots vs pilots, teams or all-out", color: "#2f6fe0" },
 ];
 
-export function MainMenu({ settings, stats, onMode, onGuide, onHistory, onSettings, onOnline, onBoards, onAccount, account }: {
-  settings: Settings; stats: Stats; onMode: (m: MenuMode) => void; onGuide: () => void; onHistory: () => void; onSettings: () => void;
+export function MainMenu({ settings, stats, onMode, onGuide, onHistory, onSettings, onOnline, onBoards, onAccount, onHangar, account }: {
+  settings: Settings; stats: Stats; onMode: (m: MenuMode) => void; onGuide: () => void; onHistory: () => void; onSettings: () => void; onHangar: () => void;
   onOnline: () => void; onBoards: () => void; onAccount: () => void;
   /** Signed-in name and colour, if any. */
   account: { name: string; color: number; guest: boolean } | null;
@@ -49,6 +50,14 @@ export function MainMenu({ settings, stats, onMode, onGuide, onHistory, onSettin
               </button>
             ))}
           </div>
+          <button type="button" className="btn h-auto justify-between gap-3 px-4 py-2.5 text-left" onClick={onHangar}
+            style={{ borderColor: "color-mix(in srgb, var(--gold) 50%, transparent)" }}>
+            <span className="min-w-0 text-left">
+              <span className="block text-sm font-black">✈ Hangar</span>
+              <span className="block truncate text-xs font-normal text-white/75">{AIRCRAFT[settings.aircraft].name} · {SKINS[settings.skin].name}</span>
+            </span>
+            <span className="text-xs font-bold" style={{ color: "var(--gold)" }}>Change jet & paint →</span>
+          </button>
           <div className="menu-grid grid grid-cols-3 gap-2 whitespace-nowrap">
             <button type="button" className="btn" onClick={onOnline}>👥 Rooms</button>
             <button type="button" className="btn" onClick={onBoards}>🏆 {t("leaderboards", L)}</button>

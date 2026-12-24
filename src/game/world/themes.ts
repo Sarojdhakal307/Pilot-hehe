@@ -29,13 +29,13 @@ export interface ThemeParams {
 const T: Record<Exclude<WorldThemeId, "auto">, ThemeParams> = {
   morning: {
     sunElev: 13, sunAzim: 105, sunColor: [2.1, 1.75, 1.35], skyZenith: [0.28, 0.48, 0.82], skyHorizon: [0.8, 0.8, 0.82],
-    fogColor: [0.72, 0.74, 0.78], fogDensity: 7e-5, fogFalloff: 1 / 2200, ambSky: [0.42, 0.5, 0.66], ambGround: [0.24, 0.22, 0.2],
+    fogColor: [0.72, 0.74, 0.78], fogDensity: 5.6e-5, fogFalloff: 1 / 2200, ambSky: [0.42, 0.5, 0.66], ambGround: [0.24, 0.22, 0.2],
     exposure: 1.0, stars: 0, night: 0, clouds: 0.45, cloudColor: [1, 0.95, 0.9], cloudBase: 4200, snowLine: 5100, snowCover: 0, snowfall: 0,
     bloom: 0.55, sunDisc: 1,
   },
   noon: {
     sunElev: 64, sunAzim: 175, sunColor: [2.25, 2.17, 2.05], skyZenith: [0.16, 0.36, 0.78], skyHorizon: [0.62, 0.74, 0.9],
-    fogColor: [0.62, 0.71, 0.84], fogDensity: 3.6e-5, fogFalloff: 1 / 2800, ambSky: [0.45, 0.55, 0.72], ambGround: [0.25, 0.24, 0.2],
+    fogColor: [0.6, 0.7, 0.84], fogDensity: 2.7e-5, fogFalloff: 1 / 2800, ambSky: [0.45, 0.55, 0.72], ambGround: [0.25, 0.24, 0.2],
     exposure: 0.88, stars: 0, night: 0, clouds: 0.55, cloudColor: [1, 1, 1], cloudBase: 5200, snowLine: 5200, snowCover: 0, snowfall: 0,
     bloom: 0.35, sunDisc: 1,
   },

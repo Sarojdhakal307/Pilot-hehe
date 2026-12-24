@@ -43,7 +43,7 @@ function room(mode: "free" | "combat" | "dogfight" | "race", n: number) {
   const mgr = makeManager();
   const conns = Array.from({ length: n }, (_, i) => fakeConn(["Ama", "Bikash", "Chandra", "Dawa"][i]));
   for (const c of conns) mgr.connect(c);
-  mgr.handle(conns[0], { t: "create", mode, course: "phewa", laps: 1, start: "pokhara-air", isPublic: false, difficulty: "pilot", teams: false });
+  mgr.handle(conns[0], { t: "create", mode, course: "phewa", laps: 1, start: "pokhara-air", isPublic: false, difficulty: "pilot", teams: false, missiles: 4 });
   const code = roomOf(conns[0]).code;
   for (const c of conns.slice(1)) mgr.handle(c, { t: "join", code });
   return { mgr, conns };
@@ -252,7 +252,7 @@ describe("battle rooms", () => {
     const { mgr, conns: [a, b, c, d] } = room("dogfight", 4);
     expect(roomOf(a).teams).toBe(false);
     expect(roomOf(a).players.every((p) => p.team === -1)).toBe(true);
-    mgr.handle(a, { t: "config", course: "phewa", laps: 1, start: "lukla", isPublic: false, difficulty: "pilot", teams: true });
+    mgr.handle(a, { t: "config", course: "phewa", laps: 1, start: "lukla", isPublic: false, difficulty: "pilot", teams: true, missiles: 4 });
     const r = roomOf(a);
     expect(r.teams).toBe(true);
     expect(r.start).toBe("lukla");
@@ -280,14 +280,44 @@ describe("battle rooms", () => {
     const mgr = makeManager();
     const a = fakeConn("Ama");
     mgr.connect(a);
-    mgr.handle(a, { t: "create", mode: "combat", course: "phewa", laps: 1, start: "everest-air", isPublic: false, difficulty: "ace", teams: false });
+    mgr.handle(a, { t: "create", mode: "combat", course: "phewa", laps: 1, start: "everest-air", isPublic: false, difficulty: "ace", teams: false, missiles: 4 });
     expect(roomOf(a).difficulty).toBe("ace");
     mgr.handle(a, { t: "start" });
     expect(roomOf(a).phase).toBe("countdown");
     // older clients without the new fields still parse, with defaults
     expect(parseClientMsg(JSON.stringify({ t: "config", course: "phewa", laps: 1, start: "kathmandu", isPublic: true })))
-      .toMatchObject({ difficulty: "pilot", teams: false });
+      .toMatchObject({ difficulty: "pilot", teams: false, missiles: 4 });
     expect(parseClientMsg(JSON.stringify({ t: "create", mode: "combat", course: "phewa", laps: 1, start: "kathmandu", isPublic: true, difficulty: "godlike" }))).toBeNull();
     expect(parseClientMsg(JSON.stringify({ t: "team", team: 2 }))).toBeNull();
+  });
+});
+
+describe("hangar: aircraft and paint", () => {
+  beforeEach(() => { now = 2_000_000; });
+
+  it("shows each player's aircraft and paint to the room (the fighter in grey until chosen)", () => {
+    const { mgr, conns: [a, b] } = room("dogfight", 2);
+    expect(roomOf(b).players.find((p) => p.slot === 0)!.aircraft).toBe("fighter");
+    mgr.handle(a, { t: "plane", aircraft: "stealth", skin: "tiger" });
+    const me = roomOf(b).players.find((p) => p.slot === 0)!;
+    expect(me.aircraft).toBe("stealth");
+    expect(me.skin).toBe("tiger");
+  });
+
+  it("lets the host set the missile load in the lobby", () => {
+    const { mgr, conns: [a, b] } = room("dogfight", 2);
+    expect(roomOf(a).missiles).toBe(4);
+    mgr.handle(a, { t: "config", course: "phewa", laps: 1, start: "lukla", isPublic: false, difficulty: "pilot", teams: false, missiles: 12 });
+    expect(roomOf(b).missiles).toBe(12);
+  });
+
+  it("parses plane and missile options strictly", () => {
+    expect(parseClientMsg(JSON.stringify({ t: "plane", aircraft: "stealth", skin: "gold" }))).toEqual({ t: "plane", aircraft: "stealth", skin: "gold" });
+    expect(parseClientMsg(JSON.stringify({ t: "plane", aircraft: "f22", skin: "gold" }))).toBeNull();
+    expect(parseClientMsg(JSON.stringify({ t: "plane", aircraft: "light", skin: "rainbow" }))).toBeNull();
+    const base = { t: "create", mode: "dogfight", course: "phewa", laps: 1, start: "lukla", isPublic: true };
+    expect((parseClientMsg(JSON.stringify(base)) as { missiles: number }).missiles).toBe(4);
+    expect(parseClientMsg(JSON.stringify({ ...base, missiles: 3 }))).toBeNull();
+    expect((parseClientMsg(JSON.stringify({ ...base, missiles: 0 })) as { missiles: number }).missiles).toBe(0);
   });
 });

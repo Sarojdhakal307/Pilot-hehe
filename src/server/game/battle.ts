@@ -3,13 +3,14 @@
 // like rooms.ts, so it is unit-tested with fake time.
 import type { StartLocation } from "../../game/types";
 import {
-  FLAG_CRASHED, FLAG_RESPAWN, FLAG_SMOKE, type BattleRow, type EntEntry, type ServerMsg, type StateTuple, type WeaponKind,
+  FLAG_CRASHED, FLAG_RESPAWN, FLAG_SMOKE, type BattleRow, type EntEntry, type ServerMsg, type StateTuple, type WeaponKind, type MissileEnd,
 } from "../../game/net/protocol";
 import { INTERP_DELAY_MS, SnapshotBuffer, type Pose } from "../../game/net/interp";
 import {
   BANDIT, COMBAT_TIME_LIMIT_MS, DOGFIGHT_KILLS, DOGFIGHT_TIME_LIMIT_MS, ENT_BANDIT, ENT_ID_BASE, ENT_MISSILE,
   FLAG_LEADER, FLARES, GUN, HOSTILE_FORCE, JET_HP, KILL_CREDIT_MS, LEADER, MISSILE, RESPAWN_MS, SCORE, WAVE_BREAK_MS, waveSize,
 } from "../../game/combat/weapons";
+import { AIRCRAFT, damageFor, type AircraftId } from "../../game/aircraft/catalog";
 import { DIFFICULTY, TEAM_KILLS, chapterFor, type Difficulty, type DifficultyDef } from "../../game/combat/campaign";
 import { arenaCenter, banditSpawn, type Ground } from "../../game/combat/arena";
 import {
@@ -27,6 +28,10 @@ export interface BattleDeps {
   difficulty?: Difficulty;
   /** Team dogfight: the team (0/1) of a jet owner; absent for every-jet-for-itself. */
   teamOf?: (owner: number) => number;
+  /** Missiles per jet (default MISSILE.count). */
+  missiles?: number;
+  /** Aircraft type of a jet owner (armour, stealth); the fighter when absent. */
+  planeOf?: (owner: number) => AircraftId;
   /** Broadcast to everyone in the room. */
   send(m: ServerMsg): void;
   rng?: () => number;
@@ -94,6 +99,8 @@ interface Missile {
   decoy: V3 | null;
   /** Flare salvos already rolled against. */
   rolled: number;
+  /** Pulled off by flares at least once. */
+  decoyed: boolean;
 }
 
 interface Stats { kills: number; deaths: number; score: number }
@@ -118,6 +125,8 @@ export class Battle {
   readonly teamKills: [number, number] = [0, 0];
   private readonly diff: DifficultyDef;
   private nextId = ENT_ID_BASE;
+  /** Missiles each jet carries in this room. */
+  readonly missileLoad: number;
   private last: number;
   private rnd: () => number;
 
@@ -126,6 +135,7 @@ export class Battle {
     this.startAt = startAt;
     this.last = deps.now();
     this.diff = DIFFICULTY[deps.difficulty ?? "pilot"];
+    this.missileLoad = deps.missiles ?? MISSILE.count;
     this.waves = deps.mode === "combat" ? chapterFor(deps.start).waves : 0;
     this.endsAt = startAt + (deps.mode === "combat" ? COMBAT_TIME_LIMIT_MS : DOGFIGHT_TIME_LIMIT_MS);
     if (deps.mode === "combat") this.nextWaveAt = startAt + 4000;
@@ -141,7 +151,7 @@ export class Battle {
       let j = this.jets.get(owner);
       if (!j) {
         j = {
-          owner, crew, hp: JET_HP, alive: true, seen: false, deadAt: 0, ammo: GUN.ammo, missiles: MISSILE.count, flares: FLARES.count,
+          owner, crew, hp: JET_HP, alive: true, seen: false, deadAt: 0, ammo: GUN.ammo, missiles: this.missileLoad, flares: FLARES.count,
           lastMissile: 0, lastFlare: 0, lastGun: 0, gunBudget: 0, lock: null, damagers: new Map(), hist: new SnapshotBuffer(),
         };
         this.jets.set(owner, j);
@@ -175,7 +185,7 @@ export class Battle {
     j.alive = true;
     j.hp = JET_HP;
     j.ammo = GUN.ammo;
-    j.missiles = MISSILE.count;
+    j.missiles = this.missileLoad;
     j.flares = FLARES.count;
     j.lock = null;
     j.damagers.clear();
@@ -291,7 +301,7 @@ export class Battle {
     const j = this.jets.get(owner);
     const now = this.deps.now();
     if (!j || !j.alive || !this.live(now) || j.missiles <= 0 || now - j.lastMissile < MISSILE.cooldown * 1000) return;
-    if (!j.lock || j.lock.target !== target || now - j.lock.since < MISSILE.lockTime * 700) return;
+    if (!j.lock || j.lock.target !== target || now - j.lock.since < MISSILE.lockTime * 700 * this.lockMul(target)) return;
     if (!j.hist.sample(now, _pose)) return;
     const origin = v3(_pose.x, _pose.y, _pose.z);
     const fwd = forwardOf([_pose.qx, _pose.qy, _pose.qz, _pose.qw]);
@@ -307,6 +317,15 @@ export class Battle {
     this.launch(owner, target, origin, fwd, speed);
   }
 
+  /** Stealth aircraft take longer to lock. */
+  private lockMul(target: number): number {
+    return target < ENT_ID_BASE ? AIRCRAFT[this.planeOf(target)].lockTime : 1;
+  }
+
+  private planeOf(owner: number): AircraftId {
+    return this.deps.planeOf?.(owner) ?? "fighter";
+  }
+
   flare(owner: number): void {
     const j = this.jets.get(owner);
     const now = this.deps.now();
@@ -319,7 +338,7 @@ export class Battle {
   private launch(by: number, target: number, origin: V3, fwd: V3, speed: number): void {
     const id = this.nextId++;
     const pos = v3(origin.x + fwd.x * 12, origin.y + fwd.y * 12 - 2, origin.z + fwd.z * 12);
-    this.missiles.set(id, { id, by, target, pos, dir: v3(fwd.x, fwd.y, fwd.z), speed, born: this.deps.now(), lost: false, decoy: null, rolled: 0 });
+    this.missiles.set(id, { id, by, target, pos, dir: v3(fwd.x, fwd.y, fwd.z), speed, born: this.deps.now(), lost: false, decoy: null, rolled: 0, decoyed: false });
     this.deps.send({ t: "launch", id, by, target });
   }
 
@@ -331,6 +350,7 @@ export class Battle {
       const j = this.jets.get(target);
       if (!j || !j.alive) return;
       if (by >= ENT_ID_BASE) dmg = Math.max(1, Math.round(dmg * this.diff.damageTaken));
+      dmg = damageFor(this.planeOf(target), dmg);
       j.hp = Math.max(0, j.hp - dmg);
       if (by < ENT_ID_BASE) j.damagers.set(by, now);
       this.deps.send({ t: "hit", target, by, dmg, hp: j.hp, kind });
@@ -564,7 +584,7 @@ export class Battle {
       const j = this.jets.get(m.target);
       if (j && j.lastFlare > m.rolled && now - j.lastFlare < FLARES.window * 1000) {
         m.rolled = j.lastFlare;
-        if (this.rnd() < FLARES.decoyChance && j.hist.sample(now, _pose)) m.decoy = v3(_pose.x, _pose.y - 40, _pose.z);
+        if (this.rnd() < FLARES.decoyChance && j.hist.sample(now, _pose)) { m.decoy = v3(_pose.x, _pose.y - 40, _pose.z); m.decoyed = true; }
       }
     }
     let tx = 0, ty = 0, tz = 0, tracking = false;
@@ -593,18 +613,20 @@ export class Battle {
       const dmin = segmentMinDist(ox - _pose.x, oy - _pose.y, oz - _pose.z, m.pos.x - _pose.x, m.pos.y - _pose.y, m.pos.z - _pose.z);
       if (dmin < MISSILE.fuse) {
         const dmg = Math.round(MISSILE.damage * (1 - 0.5 * (dmin / MISSILE.fuse)));
-        this.detonate(m, true);
+        this.detonate(m, "hit");
         this.damage(m.target, m.by, dmg, "missile");
         return;
       }
     }
-    if (m.decoy && dist(m.pos, m.decoy) < 30) { this.detonate(m, false); return; }
-    if (m.pos.y < g.heightAt(m.pos.x, m.pos.z) || age > MISSILE.life || (age > MISSILE.boost && m.speed < 260)) this.detonate(m, false);
+    if (m.decoy && dist(m.pos, m.decoy) < 30) { this.detonate(m, "decoy"); return; }
+    const why = m.decoyed ? "decoy" : m.lost ? "evaded" : null;
+    if (m.pos.y < g.heightAt(m.pos.x, m.pos.z)) this.detonate(m, why ?? "ground");
+    else if (age > MISSILE.life || (age > MISSILE.boost && m.speed < 260)) this.detonate(m, why ?? "fuel");
   }
 
-  private detonate(m: Missile, hit: boolean): void {
+  private detonate(m: Missile, why: MissileEnd): void {
     this.missiles.delete(m.id);
-    this.deps.send({ t: "mdone", id: m.id, x: Math.round(m.pos.x), y: Math.round(m.pos.y), z: Math.round(m.pos.z), hit });
+    this.deps.send({ t: "mdone", id: m.id, x: Math.round(m.pos.x), y: Math.round(m.pos.y), z: Math.round(m.pos.z), hit: why === "hit", why });
   }
 
   private finish(victory: boolean): void {

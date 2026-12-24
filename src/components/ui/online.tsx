@@ -5,7 +5,8 @@ import type { VoiceStatus, VoiceSystem } from "@/game/net/voice";
 import type { Settings, StartLocation } from "@/game/types";
 import { COURSES, type CourseId } from "@/game/race/courses";
 import type { NetStatus } from "@/game/net/client";
-import { MAX_PLAYERS, cleanName, crewAllowed, isBattleMode, normalizeRoomCode, type BattleRow, type PlayerInfo, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomOptions } from "@/game/net/protocol";
+import { AIRCRAFT, SKINS } from "@/game/aircraft/catalog";
+import { DEFAULT_MISSILES, MAX_PLAYERS, MISSILE_CHOICES, cleanName, crewAllowed, isBattleMode, normalizeRoomCode, type BattleRow, type PlayerInfo, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomOptions } from "@/game/net/protocol";
 import { DOGFIGHT_KILLS, HOSTILE_FORCE } from "@/game/combat/weapons";
 import { CHAPTERS, DIFFICULTIES, DIFFICULTY, TEAMS, TEAM_KILLS, chapterFor, type Difficulty } from "@/game/combat/campaign";
 import { ARENAS } from "@/game/combat/arena";
@@ -87,6 +88,21 @@ function TeamsToggle({ value, onChange }: { value: boolean; onChange: (v: boolea
   );
 }
 
+/** Missiles per jet (Strike and Dogfight rooms). */
+function MissilePicker({ value, onChange }: { value: number; onChange: (n: number) => void }) {
+  return (
+    <div>
+      <div className="grid grid-cols-6 gap-1.5">
+        {MISSILE_CHOICES.map((n) => (
+          <button key={n} type="button" className="btn px-0 text-sm tabular-nums" aria-pressed={value === n} onClick={() => onChange(n)}
+            style={{ borderColor: value === n ? "var(--accent-2)" : undefined }}>{n}</button>
+        ))}
+      </div>
+      <p className="field-label mt-1.5">{value === 0 ? "Guns only: no missiles, pure dogfighting." : `Each jet carries ${value} missile${value === 1 ? "" : "s"}, refilled on respawn.`}</p>
+    </div>
+  );
+}
+
 function StatusPill({ status, lang }: { status: NetStatus; lang: Settings["language"] }) {
   if (status === "idle") return null;
   const label = status === "open" ? t("online", lang) : status === "connecting" ? t("connecting", lang) : status === "reconnecting" ? t("reconnecting", lang) : t("offline", lang);
@@ -120,6 +136,7 @@ export function OnlineHub({ settings, me, status, rooms, error, busy, onIdentify
   const [isPublic, setPublic] = useState(true);
   const [difficulty, setDifficulty] = useState<Difficulty>("pilot");
   const [teams, setTeams] = useState(true);
+  const [missiles, setMissiles] = useState(DEFAULT_MISSILES);
   const user = me?.user ?? null;
   const connected = status === "open";
   const needsName = !connected && !user;
@@ -178,11 +195,15 @@ export function OnlineHub({ settings, me, status, rooms, error, busy, onIdentify
             <div className="mb-3 grid gap-3">
               <ChapterPicker value={start} onChange={setStart} />
               <DifficultyPicker value={difficulty} onChange={setDifficulty} />
+              <div className="field-label uppercase tracking-wider">Missiles per jet</div>
+              <MissilePicker value={missiles} onChange={setMissiles} />
             </div>
           ) : mode === "dogfight" ? (
             <div className="mb-3 grid gap-3">
               <TeamsToggle value={teams} onChange={setTeams} />
               <ArenaPicker value={start} onChange={setStart} />
+              <div className="field-label uppercase tracking-wider">Missiles per jet</div>
+              <MissilePicker value={missiles} onChange={setMissiles} />
             </div>
           ) : (
             <div className="mb-3 grid grid-cols-2 gap-2">
@@ -198,7 +219,7 @@ export function OnlineHub({ settings, me, status, rooms, error, busy, onIdentify
           </label>
           <div className="grid grid-cols-2 gap-2">
             <button type="button" className="btn" onClick={() => setCreating(false)}>{t("cancel", L)}</button>
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => onCreate(mode, { course, laps, start, isPublic, difficulty, teams })}>{t("createRoom", L)}</button>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => onCreate(mode, { course, laps, start, isPublic, difficulty, teams, missiles })}>{t("createRoom", L)}</button>
           </div>
         </div>
       ) : (
@@ -322,11 +343,11 @@ export interface CrewActions {
 }
 
 /** Room lobby: jets and crews, readiness, host settings, voice, invite link and chat. */
-export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voiceOn, crew, onVoice, onReady, onConfig, onTeam, onStart, onLeave, onChat, onFly }: {
+export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voiceOn, crew, onVoice, onReady, onConfig, onTeam, onStart, onLeave, onChat, onFly, onHangar }: {
   settings: Settings; room: RoomInfo; slot: number; status: NetStatus; chat: ChatLine[];
   crewReq: { from: number } | null; voice: VoiceSystem | null; voiceOn: boolean; crew: CrewActions; onVoice: (on: boolean) => void;
   onReady: (ready: boolean) => void; onConfig: (o: RoomOptions) => void; onTeam: (team: number) => void;
-  onStart: () => void; onLeave: () => void; onChat: (text: string) => void; onFly: () => void;
+  onStart: () => void; onLeave: () => void; onChat: (text: string) => void; onFly: () => void; onHangar: () => void;
 }) {
   const L = settings.language;
   const [copied, setCopied] = useState(false);
@@ -352,7 +373,7 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
   const reqName = crewReq ? bySlot.get(crewReq.from)?.name ?? "Your crew" : "";
   const title = MODE_META[room.mode].label;
   const cfg = (patch: Partial<RoomOptions>) => onConfig({
-    course: room.course, laps: room.laps, start: room.start, isPublic: room.isPublic, difficulty: room.difficulty, teams: room.teams, ...patch,
+    course: room.course, laps: room.laps, start: room.start, isPublic: room.isPublic, difficulty: room.difficulty, teams: room.teams, missiles: room.missiles, ...patch,
   });
   const chapter = chapterFor(room.start);
   const teamPlay = room.mode === "dogfight" && room.teams;
@@ -384,6 +405,7 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
       <li key={o.slot} className="grid gap-1 rounded-xl px-3 py-2 transition-[outline-color] duration-300" style={{ background: "var(--panel-2)", outline: mine ? "1px solid var(--accent-2)" : "1px solid transparent" }}>
         {line(o, false)}
         {mate && line(mate, true)}
+        <div className="field-label pl-5 text-[11px]">✈ {AIRCRAFT[o.aircraft]?.name ?? "Himal F-7"} · {SKINS[o.skin]?.name ?? "Himal grey"}</div>
         {lead && <div className="field-label pl-5 text-xs">⟶ flying on {lead.name}&apos;s wing{o.formPos ? ` (#${o.formPos})` : ""}</div>}
         {seats && (canBoard || (mine && mate)) && (
           <div className="flex flex-wrap justify-end gap-1.5 pt-0.5">
@@ -428,6 +450,11 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
             <StatusPill status={status} lang={L} />
             <button type="button" className="btn min-h-0 flex-1 py-2 text-sm" onClick={copy}>🔗 {copied ? t("copied", L) : t("copyLink", L)}</button>
           </div>
+          {me?.crewOf === null && (
+            <button type="button" className="btn min-h-0 justify-between py-2 text-sm" onClick={onHangar}>
+              <span>✈ {AIRCRAFT[settings.aircraft].name} · {SKINS[settings.skin].name}</span><span className="font-bold" style={{ color: "var(--accent-2)" }}>Hangar →</span>
+            </button>
+          )}
           <div>
             <h3 className="field-label mb-1.5 uppercase tracking-wider">
               {crewAllowed(room.mode) ? `Jets ${owners.length} · ${t("players", L).toLowerCase()} ${room.players.length}/${MAX_PLAYERS}` : `${t("players", L)} ${room.players.length}/${MAX_PLAYERS}`}
@@ -483,6 +510,8 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
                 <ChapterPicker value={room.start} onChange={(st) => cfg({ start: st })} />
                 <h3 className="field-label uppercase tracking-wider">Difficulty</h3>
                 <DifficultyPicker value={room.difficulty} onChange={(d) => cfg({ difficulty: d })} />
+                <h3 className="field-label uppercase tracking-wider">Missiles per jet</h3>
+                <MissilePicker value={room.missiles} onChange={(n) => cfg({ missiles: n })} />
               </div>
             )}
             {room.mode === "dogfight" && isHost && (
@@ -491,6 +520,8 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
                 <TeamsToggle value={room.teams} onChange={(v) => cfg({ teams: v })} />
                 <h3 className="field-label uppercase tracking-wider">Arena</h3>
                 <ArenaPicker value={room.start} onChange={(st) => cfg({ start: st })} />
+                <h3 className="field-label uppercase tracking-wider">Missiles per jet</h3>
+                <MissilePicker value={room.missiles} onChange={(n) => cfg({ missiles: n })} />
               </div>
             )}
             <div className="field-label rounded-xl p-4 leading-relaxed" style={{ background: "var(--panel-2)" }}>

@@ -4,10 +4,12 @@ import type { Action } from "@/game/types";
 import { DOGFIGHT_KILLS, HOSTILE_FORCE, MISSILE } from "@/game/combat/weapons";
 import { CHAPTERS, DIFFICULTIES, DIFFICULTY, STORY, TEAMS, TEAM_KILLS } from "@/game/combat/campaign";
 import { COURSES, COURSE_IDS } from "@/game/race/courses";
+import { AIRCRAFT, AIRCRAFT_IDS, SKIN_IDS, SKINS } from "@/game/aircraft/catalog";
+import { MISSILE_CHOICES } from "@/game/net/protocol";
 
 export const metadata: Metadata = {
   title: "Help & flight guide · Himal Jet",
-  description: "The story, the four game modes, controls, a first flight walkthrough, scoring, air combat, crews, formation flying and voice chat in Himal Jet.",
+  description: "The story, the four game modes, aircraft and paint, controls, a first flight walkthrough, scoring, air combat, crews, formation flying and voice chat in Himal Jet.",
 };
 
 const keys = (a: Action) => DEFAULT_BINDINGS[a].map(keyName);
@@ -59,6 +61,7 @@ const GROUPS: Array<{ title: string; rows: Array<[string, Action[]]> }> = [
 const TOC: Array<[string, string]> = [
   ["story", "The story"],
   ["modes", "Game modes"],
+  ["hangar", "Aircraft & paint"],
   ["controls", "Controls"],
   ["first-flight", "Your first flight"],
   ["scoring", "Scoring"],
@@ -126,6 +129,17 @@ export default function Guide() {
                   <p>Pilots against pilots. <b style={{ color: TEAMS[0].css }}>{TEAMS[0].name}</b> against <b style={{ color: TEAMS[1].css }}>{TEAMS[1].name}</b> to {TEAM_KILLS} kills (quick match plays teams), or a free-for-all to {DOGFIGHT_KILLS}. In a team room, press <b>Join</b> on the other team to switch sides before the start.</p>
                 </div>
               </div>
+            </section>
+
+            <section id="hangar">
+              <h2>Aircraft & paint</h2>
+              <p>Open the <b>Hangar</b> from the main menu or a room lobby. Everyone in your room sees the aircraft and paint you pick, with your player colour on the wingtips and fin.</p>
+              <ul>
+                {AIRCRAFT_IDS.map((id) => (
+                  <li key={id}><b>{AIRCRAFT[id].name}</b> ({AIRCRAFT[id].role.toLowerCase()}): {AIRCRAFT[id].blurb}</li>
+                ))}
+              </ul>
+              <p>Paint schemes: {SKIN_IDS.map((id) => SKINS[id].name).join(", ")}.</p>
             </section>
 
             <section id="controls">
@@ -211,9 +225,11 @@ export default function Guide() {
               </ul>
               <h3>Hitting them</h3>
               <ul>
-                <li><b>Missiles:</b> the enemy closest to your nose is picked automatically. Keep it inside the big cone in front of you; after {MISSILE.lockTime.toFixed(1)} s the box turns into a diamond and shows LOCK. Then press {keys("missile")[0]}. Use {keys("target")[0]} to switch targets.</li>
+                <li><b>Missiles:</b> the enemy closest to your nose is picked automatically. Keep it near the nose: a yellow bar fills under &quot;LOCKING&quot;, and after {MISSILE.lockTime.toFixed(1)} s the box turns into a diamond with <b style={{ color: "#ff4a3d" }}>LOCKED · PRESS {keys("missile")[0]} TO FIRE</b>. Use {keys("target")[0]} to switch targets.</li>
+                <li><b>Following your missile:</b> each missile you fire gets a yellow diamond on screen with the seconds until it reaches the target, and a line under the lock text with the distance left. When it ends you&apos;re told how: <b>MISSILE HIT</b>, or <b>MISSED</b> because the target flared, out-turned it, it hit the ground or it ran out of energy. Fire closer and from behind for the best chance.</li>
                 <li><b>Gun:</b> the small circle (the pipper) shows where to aim. When your nose lines up with it inside gun range, the HUD shows <b style={{ color: "#5dff9b" }}>▸ SHOOT ◂</b>. Hold {keys("fire")[0]} then.</li>
                 <li><b>Missile warning:</b> an orange arrow points to an incoming missile. Turn hard across its path and drop flares ({keys("flares")[0]}).</li>
+                <li><b>Missile load:</b> rooms carry {MISSILE.count} missiles per jet unless the host picks another load ({MISSILE_CHOICES.join(", ")}). Zero means guns only.</li>
                 <li><b>Shot down?</b> You&apos;re back in 4 seconds with full ammunition. A kill counts for whoever hit you last, even if you hit the ground.</li>
               </ul>
             </section>

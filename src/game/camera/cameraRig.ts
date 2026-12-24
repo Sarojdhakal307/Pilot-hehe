@@ -35,6 +35,9 @@ export class CameraRig {
   private time = 0;
   private cine = { timer: 0, flyby: false, spot: new THREE.Vector3(), angle: 0, spotTimer: 0 };
   private initialized = false;
+  /** Hangar view: a slow close orbit around the jet. */
+  private showcase = false;
+  private showAngle = 0.6;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(62, aspect, 1, 140000);
@@ -50,9 +53,20 @@ export class CameraRig {
     this.fromQuat.copy(this.camera.quaternion);
     this.fromFov = this.camera.fov;
     this.mode = mode;
+    this.showcase = false;
     this.transT = instant || !this.initialized ? 1 : 0;
     this.cine.timer = 0;
     this.cine.spotTimer = 0;
+  }
+
+  /** Turns the hangar orbit on or off (blending from the current view). */
+  setShowcase(on: boolean, jetPos: THREE.Vector3): void {
+    if (on === this.showcase) return;
+    this.fromOffset.copy(this.camera.position).sub(jetPos);
+    this.fromQuat.copy(this.camera.quaternion);
+    this.fromFov = this.camera.fov;
+    this.showcase = on;
+    this.transT = this.initialized ? 0 : 1;
   }
 
   shake(amount: number): void {
@@ -76,7 +90,17 @@ export class CameraRig {
     const speedK = clamp((t.speed - 120) / 380, 0, 1);
     let fov = 60;
 
-    switch (this.mode) {
+    if (this.showcase) {
+      // three-quarter views from all round, slightly above, framed to fill the left of the screen
+      this.showAngle += dt * 0.32;
+      const r = 26;
+      _fwd.setY(0).normalize();
+      const ang = Math.atan2(_fwd.x, _fwd.z) + this.showAngle;
+      this.targetPos.set(t.pos.x + Math.sin(ang) * r, t.pos.y + 5 + Math.sin(this.showAngle * 0.7) * 2.5, t.pos.z + Math.cos(ang) * r);
+      _v2.copy(t.pos);
+      this.lookAt(this.targetPos, _v2, WORLD_UP);
+      fov = 42;
+    } else switch (this.mode) {
       case "chase-near":
       case "chase-far": {
         const far = this.mode === "chase-far";

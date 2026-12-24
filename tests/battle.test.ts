@@ -111,6 +111,7 @@ describe("battle: missiles", () => {
     const done = of("mdone");
     expect(done).toHaveLength(1);
     expect(done[0].hit).toBe(true);
+    expect(done[0].why).toBe("hit");
     const hit = of("hit").find((h) => h.kind === "missile")!;
     expect(hit.target).toBe(1);
     expect(hit.hp).toBeLessThan(JET_HP);
@@ -264,5 +265,78 @@ describe("battle: Strike chapters, difficulty and team dogfights", () => {
     for (let i = 0; i < 40 && b.isAlive(1); i++) { b.gun(0, now); fly(b, jets, 100, t1); }
     expect(b.finished).toBe(true);
     expect(b.winner).toBe(0);
+  });
+});
+
+describe("battle: aircraft types and missile loads", () => {
+  beforeEach(() => { now = 5_000_000; });
+
+  const dogfight = (planes: Record<number, "light" | "fighter" | "interceptor" | "stealth">, missiles?: number, random?: () => number) => {
+    sent = [];
+    return new Battle({ now: () => now, ground, start: "pokhara-air", mode: "dogfight", missiles, planeOf: (o) => planes[o] ?? "fighter", send: (m) => sent.push(m), rng: random ?? rng(7) }, now);
+  };
+  const missileHit = (target: "light" | "interceptor") => {
+    const b = dogfight({ 0: "fighter", 1: target });
+    b.setJets([{ owner: 0, crew: [0] }, { owner: 1, crew: [1] }]);
+    const t0 = now;
+    const jets = [{ owner: 0, z0: 0 }, { owner: 1, z0: -3000 }];
+    fly(b, jets, 500, t0);
+    b.lock(0, 1);
+    fly(b, jets, MISSILE.lockTime * 1000, t0);
+    b.fire(0, 1);
+    fly(b, jets, 14_000, t0);
+    return of("hit").find((h) => h.kind === "missile")!.dmg;
+  };
+
+  it("armour: the interceptor takes less damage than the light fighter", () => {
+    const heavy = missileHit("interceptor"), light = missileHit("light");
+    expect(heavy).toBeLessThan(light);
+  });
+
+  it("stealth: a lock takes longer before a missile can be fired", () => {
+    const b = dogfight({ 0: "fighter", 1: "stealth" });
+    b.setJets([{ owner: 0, crew: [0] }, { owner: 1, crew: [1] }]);
+    const t0 = now;
+    const jets = [{ owner: 0, z0: 0 }, { owner: 1, z0: -3000 }];
+    fly(b, jets, 500, t0);
+    b.lock(0, 1);
+    fly(b, jets, MISSILE.lockTime * 1000, t0);
+    b.fire(0, 1);
+    expect(of("launch")).toHaveLength(0);
+    fly(b, jets, MISSILE.lockTime * 1000, t0);
+    b.fire(0, 1);
+    expect(of("launch")).toHaveLength(1);
+  });
+
+  it("carries the room's missile load, and none in a guns-only room", () => {
+    const eight = dogfight({}, 8);
+    eight.setJets([{ owner: 0, crew: [0] }]);
+    expect(eight.ammoOf(0)!.missiles).toBe(8);
+    const none = dogfight({}, 0);
+    none.setJets([{ owner: 0, crew: [0] }, { owner: 1, crew: [1] }]);
+    const t0 = now;
+    const jets = [{ owner: 0, z0: 0 }, { owner: 1, z0: -3000 }];
+    fly(none, jets, 500, t0);
+    none.lock(0, 1);
+    fly(none, jets, MISSILE.lockTime * 1000, t0);
+    none.fire(0, 1);
+    expect(of("launch")).toHaveLength(0);
+  });
+
+  it("says why a missile missed", () => {
+    const b = dogfight({}, undefined, () => 0.1); // every flare roll succeeds
+    b.setJets([{ owner: 0, crew: [0] }, { owner: 1, crew: [1] }]);
+    const t0 = now;
+    const jets = [{ owner: 0, z0: 0 }, { owner: 1, z0: -3000 }];
+    fly(b, jets, 500, t0);
+    b.lock(0, 1);
+    fly(b, jets, MISSILE.lockTime * 1000, t0);
+    b.fire(0, 1);
+    fly(b, jets, 1500, t0);
+    b.flare(1);
+    fly(b, jets, 14_000, t0);
+    const done = of("mdone")[0];
+    expect(done.hit).toBe(false);
+    expect(done.why).toBe("decoy");
   });
 });

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { HeightField } from "../terrain/heightfield";
 import {
-  JET, G, airDensity, speedOfSound, liftCoefficient, dragCoefficient, engineThrust, controlAuthority, dynamicPressure, stallSpeed,
+  JET, type JetSpec, G, airDensity, speedOfSound, liftCoefficient, dragCoefficient, engineThrust, controlAuthority, dynamicPressure, stallSpeed,
 } from "./aero";
 import { clamp, damp, smoothstep, RAD } from "../core/math";
 
@@ -33,6 +33,8 @@ export class Aircraft {
   readonly prevPos = new THREE.Vector3();
   readonly prevQuat = new THREE.Quaternion();
 
+  /** Performance of the aircraft type being flown. */
+  spec: JetSpec = JET;
   throttle = 0;
   afterburner = false;
   gearDown = true;
@@ -95,19 +97,19 @@ export class Aircraft {
     this.mach = speed / speedOfSound(this.pos.y);
 
     // stall: high alpha or too slow while airborne
-    const vs = stallSpeed(this.pos.y);
-    const stallAlpha = smoothstep(JET.alphaStall - 0.02, JET.alphaStall + 0.12, Math.abs(this.alpha));
+    const vs = stallSpeed(this.pos.y, this.spec);
+    const stallAlpha = smoothstep(this.spec.alphaStall - 0.02, this.spec.alphaStall + 0.12, Math.abs(this.alpha));
     const stallSlow = this.onGround ? 0 : smoothstep(vs * 0.98, vs * 0.75, speed);
     const stallness = Math.max(stallAlpha, stallSlow);
     this.stalling = stallness > 0.35;
 
     // --- fly-by-wire rate commands ---
-    let cmdPitch = c.pitch * JET.pitchRate * auth;
-    const alphaLim = JET.alphaStall * 0.85;
-    if (cmdPitch > 0) cmdPitch *= Math.min(clamp((alphaLim - this.alpha) / 0.08, 0, 1), clamp((JET.maxG - this.gForce) / 1.5, 0, 1));
-    else cmdPitch *= Math.min(clamp((alphaLim + this.alpha) / 0.08, 0, 1), clamp((this.gForce - JET.minG) / 1.2, 0, 1));
-    let cmdRoll = c.roll * JET.rollRate * auth;
-    let cmdYaw = c.yaw * JET.yawRate * auth;
+    let cmdPitch = c.pitch * this.spec.pitchRate * auth;
+    const alphaLim = this.spec.alphaStall * 0.85;
+    if (cmdPitch > 0) cmdPitch *= Math.min(clamp((alphaLim - this.alpha) / 0.08, 0, 1), clamp((this.spec.maxG - this.gForce) / 1.5, 0, 1));
+    else cmdPitch *= Math.min(clamp((alphaLim + this.alpha) / 0.08, 0, 1), clamp((this.gForce - this.spec.minG) / 1.2, 0, 1));
+    let cmdRoll = c.roll * this.spec.rollRate * auth;
+    let cmdYaw = c.yaw * this.spec.yawRate * auth;
     if (this.onGround) {
       cmdRoll = 0;
       cmdYaw = c.yaw * 0.45 * Math.min(1, speed / 15); // nose-wheel steering
@@ -142,22 +144,22 @@ export class Aircraft {
     _up.set(0, 1, 0).applyQuaternion(this.quat);
     _right.set(1, 0, 0).applyQuaternion(this.quat);
     const gearDrag = this.gearT;
-    const cl = liftCoefficient(this.alpha);
-    const cd = dragCoefficient(cl, this.mach, gearDrag);
-    const T = engineThrust(this.throttle, this.afterburner, rho);
+    const cl = liftCoefficient(this.alpha, this.spec);
+    const cd = dragCoefficient(cl, this.mach, gearDrag, this.spec);
+    const T = engineThrust(this.throttle, this.afterburner, rho, this.spec);
     _force.copy(_fwd).multiplyScalar(T);
     if (speed > 1) {
       _vhat.copy(this.vel).divideScalar(speed);
       _liftDir.copy(_up).addScaledVector(_vhat, -_up.dot(_vhat)).normalize();
-      _force.addScaledVector(_liftDir, q * JET.wingArea * cl);
-      _force.addScaledVector(_vhat, -q * JET.wingArea * cd);
+      _force.addScaledVector(_liftDir, q * this.spec.wingArea * cl);
+      _force.addScaledVector(_vhat, -q * this.spec.wingArea * cd);
       // side force opposing sideslip
-      _force.addScaledVector(_right, -q * JET.wingArea * 1.1 * this.beta);
+      _force.addScaledVector(_right, -q * this.spec.wingArea * 1.1 * this.beta);
     }
     // load factor felt by the pilot (non-gravitational acceleration along body up)
-    this.gForce += (_force.dot(_up) / JET.mass / G - this.gForce) * damp(12, dt);
+    this.gForce += (_force.dot(_up) / this.spec.mass / G - this.gForce) * damp(12, dt);
 
-    this.vel.addScaledVector(_force, dt / JET.mass);
+    this.vel.addScaledVector(_force, dt / this.spec.mass);
     this.vel.y -= G * dt;
     this.pos.addScaledVector(this.vel, dt);
 
@@ -174,7 +176,7 @@ export class Aircraft {
     const ground = hf.heightAt(this.pos.x, this.pos.z);
     this.ground = ground;
     const wheels = this.gearT > 0.98;
-    const clearance = wheels ? JET.gearHeight : JET.bellyHeight;
+    const clearance = wheels ? this.spec.gearHeight : this.spec.bellyHeight;
     this.agl = this.pos.y - clearance - ground;
     // nose and tail probes catch steep slopes the centre point would miss
     _tmp.set(0, 0, -7.5).applyQuaternion(this.quat).add(this.pos);

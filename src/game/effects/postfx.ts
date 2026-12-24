@@ -69,7 +69,14 @@ void main() {
     c /= 6.0;
   }
   c += texture2D(tBloom, vUv).rgb * uBloom;
-  c = toSRGB(aces(c));
+  c = aces(c);
+  // grade: a touch more saturation and contrast than plain ACES, and a soft lens vignette
+  float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = max(mix(vec3(luma), c, 1.14), 0.0);
+  c = mix(c, c * c * (3.0 - 2.0 * c), 0.22);
+  vec2 vq = vUv - 0.5;
+  c *= 1.0 - 0.28 * pow(dot(vq, vq) * 2.2, 1.6);
+  c = toSRGB(c);
   // tiny dither against banding in the sky
   c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;
   gl_FragColor = vec4(c, 1.0);

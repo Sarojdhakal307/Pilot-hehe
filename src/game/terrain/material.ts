@@ -52,6 +52,7 @@ uniform float uSnowLine;
 uniform float uSnowCover;
 uniform float uNight;
 uniform float uTime;
+uniform float uCloudCover;
 uniform vec3 uJetPos;
 uniform vec3 uJetFwd;
 uniform vec3 uJetRight;
@@ -71,6 +72,15 @@ void main() {
   float h = vWorld.y;
   float slope = 1.0 - N.y;
   vec2 p = vWorld.xz;
+  float camDist = length(vWorld - cameraPosition);
+  // close up, roughen the surface with two octaves of detail relief (gullies, boulders, tree clumps)
+  float nearK = 1.0 - smoothstep(900.0, 7000.0, camDist);
+  if (nearK > 0.0) {
+    float d0 = texture2D(uNoise, p / 140.0).g, dx = texture2D(uNoise, (p + vec2(6.0, 0.0)) / 140.0).g, dz = texture2D(uNoise, (p + vec2(0.0, 6.0)) / 140.0).g;
+    float e0 = texture2D(uNoise, p / 23.0).b, ex = texture2D(uNoise, (p + vec2(1.5, 0.0)) / 23.0).b, ez = texture2D(uNoise, (p + vec2(0.0, 1.5)) / 23.0).b;
+    vec3 bump = vec3(d0 - dx, 0.0, d0 - dz) * 3.2 + vec3(e0 - ex, 0.0, e0 - ez) * 1.6;
+    N = normalize(N + bump * nearK * (0.35 + slope));
+  }
   vec4 nA = texture2D(uNoise, p / 2400.0);
   vec4 nB = texture2D(uNoise, p / 310.0);
   float nFine = texture2D(uNoise, p / 37.0).b;
@@ -80,10 +90,16 @@ void main() {
 
   vec3 cField = mix(vec3(0.33, 0.40, 0.15), vec3(0.52, 0.50, 0.27), n2);
   cField = mix(cField, vec3(0.22, 0.32, 0.11), step(0.6, nFine) * 0.6);
-  vec3 cForest = mix(vec3(0.085, 0.17, 0.06), vec3(0.16, 0.25, 0.09), n2 * 0.7 + nFine * 0.3);
+  vec3 cForest = mix(vec3(0.075, 0.16, 0.055), vec3(0.15, 0.24, 0.085), n2 * 0.7 + nFine * 0.3);
+  // canopy texture: clumps of trees with darker gaps between them
+  float clump = texture2D(uNoise, p / 15.0).a;
+  cForest *= 0.72 + 0.5 * smoothstep(0.3, 0.75, clump);
   vec3 cTerrace = mix(vec3(0.44, 0.40, 0.21), vec3(0.30, 0.35, 0.14), nFine);
   vec3 cAlpine = mix(vec3(0.27, 0.28, 0.15), vec3(0.42, 0.36, 0.25), n2);
   vec3 cRock = mix(vec3(0.30, 0.28, 0.26), vec3(0.46, 0.43, 0.39), nFine * 0.6 + n3 * 0.4);
+  // layered strata on cliffs, warped so the bands follow the rock
+  float strata = sin(h / 24.0 + n3 * 9.0 + nFine * 2.0);
+  cRock *= 0.86 + 0.16 * strata + 0.08 * (n2 - 0.5);
   vec3 cArid = mix(vec3(0.52, 0.44, 0.32), vec3(0.63, 0.55, 0.42), n2);
   vec3 cSnow = vec3(0.93, 0.95, 1.0);
   vec3 cGravel = mix(vec3(0.52, 0.50, 0.46), vec3(0.62, 0.60, 0.56), nFine);
@@ -117,7 +133,9 @@ void main() {
   col = pow(col, vec3(1.4)) * 1.12;
 
   // lighting: sun with baked terrain shadows + sky ambient with baked AO
-  float ao = vShade.x, vis = vShade.y;
+  // a chunk whose shading hasn't been baked yet has zeros here: light it plainly instead of black
+  bool baked = vShade.x > 0.0;
+  float ao = baked ? vShade.x : 0.85, vis = baked ? vShade.y : 1.0;
   vec3 viewDir = normalize(vWorld - cameraPosition);
 
   // soft jet shadow cast along the sun direction
@@ -128,9 +146,14 @@ void main() {
   float halfSpan = 5.0 * clamp((8.0 - fz) / 15.0, 0.15, 1.0) + 1.4;
   float blur = 1.0 + max(-along, 0.0) * 0.02;
   float inside = (1.0 - smoothstep(halfSpan - blur, halfSpan + blur, abs(fx))) * (1.0 - smoothstep(7.5 - blur, 7.5 + blur, abs(fz)));
-  float jetSh = inside * step(along, 0.0) * uJetShadow * exp(along / 250.0);
+  // exp() only of non-positive values: far toward the sun it would overflow to Inf, and 0 * Inf is NaN (black)
+  float jetSh = inside * step(along, 0.0) * uJetShadow * exp(min(along, 0.0) / 250.0);
 
   float ndl = max(dot(N, uSunDir), 0.0);
+  // drifting cloud shadows (big soft patches that move with the wind)
+  vec2 cloudUv = (p + uTime * vec2(18.0, 7.0)) / 11000.0;
+  float cloudShade = smoothstep(0.52, 0.78, texture2D(uNoise, cloudUv).r * 0.7 + texture2D(uNoise, cloudUv * 3.1).g * 0.3) * smoothstep(0.15, 0.6, uCloudCover);
+  vis *= 1.0 - cloudShade * 0.6;
   vec3 amb = mix(uAmbGround, uAmbSky, N.y * 0.5 + 0.5) * ao;
   vec3 c = col * (uSunColor * ndl * vis * (1.0 - jetSh * 0.75) + amb);
   vec3 refl = reflect(viewDir, N);

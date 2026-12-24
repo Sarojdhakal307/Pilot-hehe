@@ -32,6 +32,7 @@ export class CombatFx {
   private flameMat: THREE.MeshBasicMaterial;
   private disposables: Array<{ dispose(): void }> = [];
   private time = 0;
+  private camPos = new THREE.Vector3();
 
   constructor(env: Environment, puff: THREE.Texture) {
     const tracerGeo = new THREE.BoxGeometry(0.22, 0.22, 1);
@@ -101,20 +102,33 @@ export class CombatFx {
     this.flashes.push({ x, y, z, vx, vy, vz, life, max: life, size, drag, grav, r, g, b });
   }
 
+  /** Launch: a flash and a puff of sparks at the rail. */
+  launchFlash(at: THREE.Vector3, fwd: THREE.Vector3): void {
+    const x = at.x + fwd.x * 8, y = at.y + fwd.y * 8 - 1.5, z = at.z + fwd.z * 8;
+    this.flash(x, y, z, 0, 0, 0, 0.18, 7, 0, 0, 8, 5, 2);
+    for (let i = 0; i < 8; i++) this.flash(x, y, z, (Math.random() - 0.5) * 40, (Math.random() - 0.5) * 40, (Math.random() - 0.5) * 40, 0.35, 1.4, 2, 0, 6, 4, 1.5);
+  }
+
+  /** A missile that missed and self-destructed: a small burst instead of a full explosion. */
+  fizzle(at: THREE.Vector3): void {
+    this.flash(at.x, at.y, at.z, 0, 0, 0, 0.3, 9, 0, 0, 6, 3.5, 1.2);
+    this.sparks(at, 10);
+  }
+
   explode(at: THREE.Vector3): void {
     this.explosions[this.nextExplosion].trigger(at);
     this.nextExplosion = (this.nextExplosion + 1) % this.explosions.length;
   }
 
   /** Missile body + exhaust + smoke trail, driven by the interpolated server position. */
-  missile(id: number, pos: THREE.Vector3, quat: THREE.Quaternion, burning: boolean, dt: number): void {
+  missile(id: number, pos: THREE.Vector3, quat: THREE.Quaternion, burning: boolean, dt: number, cam: THREE.Vector3): void {
     let m = this.missiles.get(id);
     if (!m) {
       const body = new THREE.Group();
       body.add(new THREE.Mesh(this.missileGeo, this.missileMat));
       const flame = new THREE.Mesh(this.flameGeo, this.flameMat);
       body.add(flame);
-      const trail = this.spareTrails.pop() ?? new Trail(220, 1.1, 6, 0xe4e6ea, 0.03);
+      const trail = this.spareTrails.pop() ?? new Trail(300, 1.5, 9, 0xf1f2f4, 0.03, 5, true);
       trail.clear();
       this.group.add(body, trail.mesh);
       m = { body, trail, flame, seen: 0, last: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0) };
@@ -123,11 +137,16 @@ export class CombatFx {
     m.seen = this.time;
     m.body.position.copy(pos);
     m.body.quaternion.copy(quat);
+    // far away a 3 m missile is sub-pixel: grow it with distance so it stays readable
+    const d = pos.distanceTo(cam);
+    m.body.scale.setScalar(Math.max(1, d / 380));
     m.flame.visible = burning;
     m.flame.scale.set(1, 1, 0.8 + Math.random() * 0.5);
     m.last.set(0, 0, 2).applyQuaternion(quat).add(pos);
     m.up.set(0, 1, 0).applyQuaternion(quat);
-    m.trail.update(dt, m.last, m.up, burning ? 1 : 0.35);
+    m.trail.update(dt, m.last, m.up, burning ? 1 : 0.4, cam);
+    // rocket motor glow: a bright point that reads from kilometres away
+    if (burning) this.flash(m.last.x, m.last.y, m.last.z, 0, 0, 0, 0.035, 2.6, 0, 0, 9, 5.5, 2.2);
   }
 
   /** Dark smoke behind a damaged jet (id: owner slot or bandit id). */
@@ -135,16 +154,17 @@ export class CombatFx {
     let s = this.smoke.get(id);
     if (!s) {
       if (amount <= 0) return;
-      s = { trail: new Trail(120, 1.8, 4.5, 0x2a2826, 0.05), seen: 0 };
+      s = { trail: new Trail(140, 2.2, 5, 0x2a2826, 0.05, 3, true), seen: 0 };
       this.group.add(s.trail.mesh);
       this.smoke.set(id, s);
     }
     s.seen = this.time;
-    s.trail.update(dt, at, up, amount);
+    s.trail.update(dt, at, up, amount, this.camPos);
   }
 
   update(dt: number, cam: THREE.Camera): void {
     this.time += dt;
+    this.camPos.copy((cam as THREE.PerspectiveCamera).position);
     for (const e of this.explosions) e.update(dt);
     // retire missiles the server stopped sending; their trails linger, then go back to the pool
     for (const [id, m] of this.missiles) {

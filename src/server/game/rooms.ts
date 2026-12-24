@@ -5,8 +5,9 @@
 import {
   MAX_PLAYERS, PLAYER_COLORS, ROOM_CODE_ALPHABET, SNAPSHOT_HZ, FLAG_RESPAWN, FLAG_CRASHED, PROTOCOL_VERSION, packState, crewAllowed, isBattleMode,
   type ClientMsg, type Handoff, type PlayerInfo, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomPhase,
-  type RtcData, type ServerMsg, type SnapEntry, type StateTuple, type BattleRow, type RoomOptions,
+  type RtcData, type ServerMsg, type SnapEntry, type StateTuple, type BattleRow, type RoomOptions, DEFAULT_MISSILES,
 } from "../../game/net/protocol";
+import type { AircraftId, SkinId } from "../../game/aircraft/catalog";
 import type { Difficulty } from "../../game/combat/campaign";
 import { COURSES, RaceTracker, clampLaps, gateIndexFor, respawnPoint, type BuiltCourse, type CourseId } from "../../game/race/courses";
 import type { StartLocation } from "../../game/types";
@@ -41,6 +42,8 @@ export interface Conn {
   room: Room | null;
   /** Token buckets for message rate limits. */
   budget: Budget;
+  /** Aircraft type and paint scheme (sent by the client; the fighter in grey until then). */
+  plane?: { aircraft: AircraftId; skin: SkinId };
 }
 
 export function freshBudget(now: number): Budget {
@@ -123,6 +126,7 @@ export class Room {
     private deps: RoomDeps,
     public difficulty: Difficulty = "pilot",
     public teams = false,
+    public missiles = DEFAULT_MISSILES,
   ) {
     this.phase = mode === "free" ? "free" : "lobby";
     this.lastActivity = deps.now();
@@ -135,12 +139,13 @@ export class Room {
   info(): RoomInfo {
     return {
       code: this.code, mode: this.mode, course: this.course, laps: this.laps, start: this.start, isPublic: this.isPublic,
-      difficulty: this.difficulty, teams: this.teamPlay, phase: this.phase, hostSlot: this.hostSlot, startAt: this.startAt, endsAt: this.endsAt,
+      difficulty: this.difficulty, teams: this.teamPlay, missiles: this.missiles, phase: this.phase, hostSlot: this.hostSlot, startAt: this.startAt, endsAt: this.endsAt,
       players: [...this.players.values()].sort((a, b) => a.slot - b.slot).map((p): PlayerInfo => ({
         slot: p.slot, userId: p.conn.user.userId, name: p.conn.user.name, color: p.color, guest: p.conn.user.guest,
         ready: p.ready, host: p.slot === this.hostSlot, spectating: p.spectating, ping: Math.round(p.conn.ping),
         crewOf: p.crewOf, seat2: p.seat2, flyer: p.flyer, gunner: p.gunner, formWith: p.formWith, formPos: p.formPos, voice: p.voice,
         team: this.teamPlay ? this.teamOf(p.crewOf ?? p.slot) : -1,
+        aircraft: p.conn.plane?.aircraft ?? "fighter", skin: p.conn.plane?.skin ?? "himal",
       })),
     };
   }
@@ -191,7 +196,7 @@ export class Room {
     for (const p of this.players.values()) p.conn.send(m);
   }
 
-  private sendInfo(): void {
+  sendInfo(): void {
     const room = this.info();
     for (const p of this.players.values()) p.conn.send({ t: "room", room, you: p.slot });
   }
@@ -293,6 +298,7 @@ export class Room {
     this.start = o.start;
     this.isPublic = o.isPublic;
     this.difficulty = o.difficulty;
+    this.missiles = o.missiles;
     if (o.teams && !this.teams) { this.teams = true; this.balanceTeams(); }
     else this.teams = o.teams;
     // a new course invalidates readiness
@@ -319,6 +325,7 @@ export class Room {
       this.battle = new Battle({
         now: this.deps.now, ground, start: this.start, mode: this.mode as "combat" | "dogfight", difficulty: this.difficulty,
         teamOf: this.teamPlay ? (owner) => this.teamOf(owner) : undefined,
+        missiles: this.missiles, planeOf: (owner) => this.players.get(owner)?.conn.plane?.aircraft ?? "fighter",
         send: (m) => this.broadcast(m), log: this.deps.log && ((s) => this.deps.log!(`room ${this.code}: ${s}`)),
       }, this.startAt);
       this.endsAt = this.battle.endsAt;
@@ -795,7 +802,7 @@ export class RoomManager {
   }
 
   private create(mode: RoomMode, o: RoomOptions): Room {
-    const room = new Room(this.newCode(), mode, o.course, clampLaps(COURSES[o.course], o.laps), o.start, o.isPublic, this.deps, o.difficulty, o.teams);
+    const room = new Room(this.newCode(), mode, o.course, clampLaps(COURSES[o.course], o.laps), o.start, o.isPublic, this.deps, o.difficulty, o.teams, o.missiles);
     this.rooms.set(room.code, room);
     return room;
   }
@@ -855,7 +862,7 @@ export class RoomManager {
           const course = courses[Math.floor(Math.random() * courses.length)];
           // quick dogfights are team games: more fun with a few players than everyone for themselves
           this.join(conn, this.create(m.mode, {
-            course, laps: COURSES[course].defaultLaps, start: "pokhara-air", isPublic: true, difficulty: "pilot", teams: m.mode === "dogfight",
+            course, laps: COURSES[course].defaultLaps, start: "pokhara-air", isPublic: true, difficulty: "pilot", teams: m.mode === "dogfight", missiles: DEFAULT_MISSILES,
           }));
         }
         break;
@@ -883,6 +890,10 @@ export class RoomManager {
         break;
       case "team":
         if (room) err(room.setTeam(conn, m.team));
+        break;
+      case "plane":
+        conn.plane = { aircraft: m.aircraft, skin: m.skin };
+        room?.sendInfo();
         break;
       case "start":
         if (room) err(room.startRace(conn));

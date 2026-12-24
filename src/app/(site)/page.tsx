@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AIRCRAFT, AIRCRAFT_IDS } from "@/game/aircraft/catalog";
 import Link from "next/link";
 import { Himalaya, JetGlyph } from "@/components/site/Himalaya";
 import { COURSES, COURSE_IDS } from "@/game/race/courses";
@@ -47,7 +48,8 @@ const MODES: Array<{ icon: string; title: string; tag: string; color: string; bo
 
 const FEATURES: Array<{ icon: string; title: string; body: string }> = [
   { icon: "⛰", title: "Real Nepal terrain", body: "Every ridge and valley comes from satellite elevation data. Summit heights are true to the metre. Distances are compressed so a flight takes minutes, not hours." },
-  { icon: "✈", title: "A jet that feels heavy", body: "Lift, drag, stalls, G-load and afterburner, with a HUD, cockpit, chase and cinematic views. Keep your speed up and watch the G meter." },
+  { icon: "✈", title: "Four jets, nine paints", body: `${AIRCRAFT_IDS.map((id) => AIRCRAFT[id].name).join(", ")}: a nimble light fighter, an all-rounder, a twin-engine interceptor and a stealth jet that's hard to lock. Pick one in the Hangar and paint it.` },
+  { icon: "⟁", title: "Flight that feels real", body: "Lift, drag, stalls, G-load and afterburner, each aircraft with its own performance. Sky reflections on the paint, drifting cloud shadows, cockpit, chase and cinematic views." },
   { icon: "◎", title: "Races through the gorges", body: `${COURSE_IDS.length} courses, from a gentle loop over Phewa Lake to a run up the Khumbu and over Sagarmatha. Race the clock alone or up to ${MAX_PLAYERS} pilots live.` },
   { icon: "⚔", title: "A story campaign", body: `${CHAPTERS.length} Strike chapters against the fictional Black Talon air force, from Pokhara to Everest. Play alone or with a squad, as a Recruit, Pilot or Ace.` },
   { icon: "✦", title: "Team dogfights", body: `${TEAMS[0].name} against ${TEAMS[1].name}, first to ${TEAM_KILLS} kills, or a free-for-all. Teammates show blue, enemies red, on the HUD and the map.` },
@@ -105,7 +107,7 @@ export default function Home() {
           <SectionHead eyebrow="What you can do" title="A whole air force in a browser tab" sub="Free flight, racing, air combat and flying together with friends, all over one continuous map of Nepal." />
           <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {FEATURES.map((f, i) => (
-              <article key={f.title} className="site-card site-reveal" style={{ animationDelay: `${(i % 3) * 0.08}s` }}>
+              <article key={f.title} className={`site-card site-reveal${i === FEATURES.length - 1 && FEATURES.length % 3 === 1 ? " lg:col-span-3" : ""}`} style={{ animationDelay: `${(i % 3) * 0.08}s` }}>
                 <div className="site-icon" aria-hidden>{f.icon}</div>
                 <h3 className="mt-4 text-lg font-bold">{f.title}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">{f.body}</p>

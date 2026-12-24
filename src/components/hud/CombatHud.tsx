@@ -2,9 +2,11 @@
 
 import type { Engine } from "@/game/engine";
 import type { Settings, Telemetry } from "@/game/types";
-import { GUN, JET_HP, MISSILE, FLARES } from "@/game/combat/weapons";
+import { GUN, JET_HP, FLARES } from "@/game/combat/weapons";
+import { keyName } from "@/game/settings";
 
 const MARKERS = 20;
+const SHOTS = 6;
 
 /**
  * Combat, crew and formation layers of the HUD. Static DOM rendered once; `bindCombatHud` returns
@@ -24,6 +26,16 @@ export function CombatOverlay() {
             <div data-box className="mx-auto h-8 w-8 border-2 transition-[border-radius,transform] duration-200" />
             <div data-hp className="mx-auto mt-0.5 h-[3px] w-8 overflow-hidden rounded bg-black/50"><div className="h-full" /></div>
             <div data-name className="mt-0.5 whitespace-nowrap text-center text-[10px] font-black" style={{ textShadow: "0 1px 2px #000" }} />
+          </div>
+        ))}
+      </div>
+
+      {/* our missiles in flight: a diamond on each, with seconds to impact */}
+      <div>
+        {Array.from({ length: SHOTS }, (_, i) => (
+          <div key={i} data-shot={i} className="absolute left-0 top-0" style={{ display: "none", willChange: "transform" }}>
+            <div className="mx-auto h-3 w-3 rotate-45 border-2" style={{ borderColor: "#ffd24a", boxShadow: "0 0 8px #ffb020" }} />
+            <div data-t className="mt-0.5 whitespace-nowrap text-center text-[10px] font-black tabular-nums" style={{ color: "#ffd24a", textShadow: "0 1px 2px #000" }} />
           </div>
         ))}
       </div>
@@ -51,7 +63,13 @@ export function CombatOverlay() {
         style={{ color: "var(--hud)", background: "rgba(0,0,0,0.35)", textShadow: "0 1px 2px #000" }} />
 
       {/* lock status */}
-      <div data-c="lock" className="absolute left-1/2 top-[63%] -translate-x-1/2 text-center text-sm font-black tracking-widest" style={{ textShadow: "0 1px 3px #000" }} />
+      <div className="absolute left-1/2 top-[63%] -translate-x-1/2 text-center" style={{ textShadow: "0 1px 3px #000" }}>
+        <div data-c="lock" className="text-sm font-black tracking-widest" />
+        <div data-c="lockbar" className="mx-auto mt-1 h-1 w-28 overflow-hidden rounded bg-black/50" style={{ display: "none" }}>
+          <div className="h-full" style={{ background: "var(--gold)" }} />
+        </div>
+        <div data-c="tracks" className="mt-1 grid gap-0.5 text-[11px] font-black tabular-nums" style={{ color: "#ffd24a" }} />
+      </div>
 
       {/* missile warning */}
       <div data-c="mw" className="absolute left-1/2 top-[13%] -translate-x-1/2 text-center" style={{ display: "none" }}>
@@ -120,6 +138,7 @@ export function bindCombatHud(el: HTMLElement, engine: Engine): (tm: Telemetry, 
   const c = <T extends HTMLElement = HTMLElement>(k: string) => el.querySelector<T>(`[data-c="${k}"]`)!;
   const n = {
     root: c("root"), dmg: c("dmg"), mwglow: c("mwglow"), bore: c("bore"), pipper: c("pipper"), hitmk: c("hitmk"), lock: c("lock"), status: c("status"),
+    lockbar: c("lockbar"), lockfill: el.querySelector<HTMLElement>('[data-c="lockbar"] > div')!, tracks: c("tracks"),
     mw: c("mw"), mwarrow: c("mwarrow"), hptext: c("hptext"), hpbar: c("hpbar"), ammo: c("ammo"), msl: c("msl"), flr: c("flr"),
     seat: c("seat"), dead: c("dead"), deadin: c("deadin"), count: c("count"),
     crew: c("crew"), crewpilot: c("crewpilot"), crewwso: c("crewwso"), crewreq: c("crewreq"),
@@ -129,6 +148,7 @@ export function bindCombatHud(el: HTMLElement, engine: Engine): (tm: Telemetry, 
     el: m, box: m.querySelector<HTMLElement>("[data-box]")!, hp: m.querySelector<HTMLElement>("[data-hp] > div")!,
     name: m.querySelector<HTMLElement>("[data-name]")!, id: -2, key: "",
   }));
+  const shots = Array.from(el.querySelectorAll<HTMLElement>("[data-shot]")).map((m) => ({ el: m, t: m.querySelector<HTMLElement>("[data-t]")! }));
   let textAcc = 1;
   let shown = false;
 
@@ -186,6 +206,16 @@ export function bindCombatHud(el: HTMLElement, engine: Engine): (tm: Telemetry, 
         v.name.textContent = m.target || m.dist < 4000 ? `${m.name} · ${d}` : d;
       }
     }
+    for (let i = 0; i < shots.length; i++) {
+      const sh = ct.shots[i], v = shots[i];
+      if (!sh || !sh.visible) { if (v.el.style.display !== "none") v.el.style.display = "none"; continue; }
+      v.el.style.display = "";
+      v.el.style.transform = `translate3d(${sh.x | 0}px, ${sh.y | 0}px, 0) translate(-50%, -6px)`;
+      if (text) v.t.textContent = `${Math.max(0, sh.tti).toFixed(1)}s`;
+    }
+    const seeking = ct.weapons && ct.alive && ct.lock === "seek";
+    n.lockbar.style.display = seeking ? "" : "none";
+    if (seeking) n.lockfill.style.width = `${Math.round(Math.min(1, ct.lockProgress) * 100)}%`;
     const b = ct.bore, p = ct.pipper;
     n.bore.style.display = b.visible && ct.weapons && ct.alive ? "" : "none";
     if (b.visible) n.bore.style.transform = `translate3d(${b.x | 0}px, ${b.y | 0}px, 0)`;
@@ -208,17 +238,21 @@ export function bindCombatHud(el: HTMLElement, engine: Engine): (tm: Telemetry, 
     n.hpbar.style.background = hp > 60 ? "var(--good)" : hp > 30 ? "var(--gold)" : "var(--warn)";
     n.ammo.textContent = String(ct.ammo);
     n.ammo.style.color = ct.ammo < GUN.ammo * 0.15 ? "var(--warn)" : "";
-    n.msl.textContent = `${ct.missiles}/${MISSILE.count}`;
+    n.msl.textContent = ct.missileLoad ? `${ct.missiles}/${ct.missileLoad}` : "—";
     n.flr.textContent = `${ct.flares}/${FLARES.count}`;
     n.seat.textContent = ct.weapons ? "WEAPONS: YOU" : "WEAPONS: CREW";
     n.dead.style.display = ct.alive ? "none" : "grid";
     if (!ct.alive) n.deadin.textContent = ct.respawnIn > 0 ? `Back in the fight in ${ct.respawnIn.toFixed(1)} s` : "Respawning…";
     if (n.status.textContent !== ct.status) { n.status.textContent = ct.status; n.status.style.display = ct.status ? "" : "none"; }
+    const fireKey = keyName(s.bindings.missile[0] ?? "KeyK");
+    const canFire = ct.missiles > 0;
     if (!ct.weapons) n.lock.textContent = "";
-    else if (ct.gunSolution) { n.lock.textContent = `▸ SHOOT ◂ ${ct.lock === "locked" ? "· MSL LOCK" : ""}`; n.lock.style.color = "#5dff9b"; }
-    else if (ct.lock === "locked") { n.lock.textContent = `◆ LOCK · ${ct.targetName.toUpperCase()}`; n.lock.style.color = "#ff4a3d"; }
-    else if (ct.lock === "seek") { n.lock.textContent = `SEEKING ${Math.round(ct.lockProgress * 100)}%`; n.lock.style.color = "var(--gold)"; }
+    else if (ct.gunSolution) { n.lock.textContent = `▸ SHOOT ◂ ${ct.lock === "locked" && canFire ? `· LOCKED, ${fireKey} FIRES` : ""}`; n.lock.style.color = "#5dff9b"; }
+    else if (ct.lock === "locked") { n.lock.textContent = canFire ? `◆ LOCKED ${ct.targetName.toUpperCase()} · PRESS ${fireKey} TO FIRE` : `◆ LOCKED ${ct.targetName.toUpperCase()} · NO MISSILES`; n.lock.style.color = "#ff4a3d"; }
+    else if (ct.lock === "seek") { n.lock.textContent = `LOCKING ${ct.targetName.toUpperCase()}… HOLD IT IN THE BOX`; n.lock.style.color = "var(--gold)"; }
     else if (ct.targetName) { n.lock.textContent = `TGT ${ct.targetName.toUpperCase()} · ${(ct.targetDist / 1000).toFixed(1)} km`; n.lock.style.color = "var(--hud)"; }
     else n.lock.textContent = "";
+    const tracks = ct.shots.map((sh) => `MSL → ${sh.target.toUpperCase()} · ${(sh.dist / 1000).toFixed(1)} km · ${Math.max(0, sh.tti).toFixed(1)}s`).join("\n");
+    if (n.tracks.textContent !== tracks) { n.tracks.textContent = tracks; n.tracks.style.whiteSpace = "pre"; }
   };
 }

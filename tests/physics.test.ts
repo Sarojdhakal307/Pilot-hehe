@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { AIRCRAFT } from "../src/game/aircraft/catalog";
 import {
   airDensity, liftCoefficient, dragCoefficient, engineThrust, controlAuthority, stallSpeed, levelTopSpeed, waveDrag, msToKmh, JET,
 } from "../src/game/physics/aero";
@@ -118,5 +119,17 @@ describe("Aircraft", () => {
     let stalled = false;
     for (let i = 0; i < 120 * 2; i++) { ac.step(1 / 120, { ...neutral, throttle: 0 }, hf, false); stalled ||= ac.stalling; }
     expect(stalled).toBe(true);
+  });
+});
+
+describe("aircraft types", () => {
+  it("trade speed for agility: the interceptor is fastest, the light fighter stalls slowest and rolls quickest", () => {
+    const top = (id: keyof typeof AIRCRAFT) => levelTopSpeed(0, 1, true, AIRCRAFT[id].spec);
+    expect(top("interceptor")).toBeGreaterThan(top("fighter"));
+    expect(top("fighter")).toBeGreaterThan(top("light"));
+    expect(stallSpeed(0, AIRCRAFT.light.spec)).toBeLessThan(stallSpeed(0, AIRCRAFT.fighter.spec));
+    expect(AIRCRAFT.light.spec.rollRate).toBeGreaterThan(AIRCRAFT.interceptor.spec.rollRate);
+    expect(AIRCRAFT.interceptor.damageTaken).toBeLessThan(AIRCRAFT.light.damageTaken);
+    expect(AIRCRAFT.stealth.lockTime).toBeGreaterThan(1);
   });
 });

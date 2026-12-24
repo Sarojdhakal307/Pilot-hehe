@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { AIRCRAFT, SKINS, type AircraftId, type AircraftShape, type SkinDef, type SkinId } from "./catalog";
 
 /** Flat polygon (x, z) pairs extruded into a thin slab lying in the XZ plane. */
 function slab(points: Array<[number, number]>, thickness: number): THREE.BufferGeometry {
@@ -21,7 +22,6 @@ function repairNormals(g: THREE.BufferGeometry): void {
     const x = n.getX(i), y = n.getY(i), z = n.getZ(i);
     const len = Math.hypot(x, y, z);
     if (len > 1e-4 && Number.isFinite(len)) continue;
-    // point outward from the axis the vertex sits on, falling back to straight up
     const px = pos.getX(i), py = pos.getY(i), pz = pos.getZ(i);
     const l2 = Math.hypot(px, py, pz);
     if (l2 > 1e-4) n.setXYZ(i, px / l2, py / l2, pz / l2);
@@ -76,43 +76,137 @@ void main() {
 `;
 
 /**
- * A code-built delta-wing fighter (~15 m long, nose toward -Z). Control surfaces, landing gear,
- * afterburner and navigation lights are animated from the flight model each frame.
+ * Paint: a MeshStandardMaterial whose albedo comes from a pattern evaluated in model space (no UVs
+ * needed on code-built geometry): solid, countershaded two-tone, camouflage, splinter, tiger stripes
+ * or digital, with panel lines and light weathering on top.
+ */
+function paintMaterial(skin: SkinDef): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: skin.metalness, roughness: skin.roughness });
+  const uniforms = {
+    uPattern: { value: skin.pattern as number },
+    uC1: { value: new THREE.Color(skin.colors[0]) },
+    uC2: { value: new THREE.Color(skin.colors[1]) },
+    uC3: { value: new THREE.Color(skin.colors[2]) },
+  };
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uniforms);
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vPaintPos;\nvarying vec3 vPaintN;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPaintPos = position;\nvPaintN = normal;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", `#include <common>
+varying vec3 vPaintPos;
+varying vec3 vPaintN;
+uniform float uPattern;
+uniform vec3 uC1;
+uniform vec3 uC2;
+uniform vec3 uC3;
+float pHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float pNoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(pHash(i), pHash(i + vec3(1,0,0)), f.x), mix(pHash(i + vec3(0,1,0)), pHash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(pHash(i + vec3(0,0,1)), pHash(i + vec3(1,0,1)), f.x), mix(pHash(i + vec3(0,1,1)), pHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float pLine(float v) {
+  float w = fwidth(v);
+  float d = abs(fract(v) - 0.5);
+  return (1.0 - smoothstep(w * 0.5, w * 1.5, 0.5 - d)) * (1.0 - smoothstep(0.04, 0.16, w));
+}
+vec3 paint(vec3 P, vec3 N) {
+  vec3 col = uC1;
+  float under = smoothstep(0.2, -0.35, N.y);
+  if (uPattern < 0.5) {
+    col = uC1;
+  } else if (uPattern < 1.5) {
+    col = mix(uC1, uC2, under);
+  } else if (uPattern < 2.5) {
+    float n = pNoise(P * 0.34) * 0.65 + pNoise(P * 0.95 + 7.0) * 0.35;
+    col = n < 0.43 ? uC2 : (n > 0.6 ? uC3 : uC1);
+  } else if (uPattern < 3.5) {
+    float a = floor(dot(P.xz, vec2(0.8, 0.6)) * 0.42 + P.y * 0.3);
+    float b = floor(dot(P.xz, vec2(-0.55, 0.83)) * 0.5);
+    float h = pHash(vec3(a, b, 3.0));
+    col = h < 0.34 ? uC1 : (h < 0.68 ? uC2 : uC3);
+    col = mix(col, uC1, under * 0.6);
+  } else if (uPattern < 4.5) {
+    float s = sin(P.z * 2.3 + pNoise(P * 0.8) * 5.0 + abs(P.x) * 0.9);
+    col = s > 0.55 ? uC2 : uC1;
+    col = mix(col, uC3, under);
+  } else {
+    vec3 Q = floor(P * 2.4) / 2.4;
+    float n = pNoise(Q * 0.45) * 0.75 + pHash(Q * 3.1) * 0.25;
+    col = n < 0.42 ? uC2 : (n > 0.62 ? uC3 : uC1);
+  }
+  // panel lines and a little weathering
+  float lines = max(pLine(P.z * 0.52), pLine(P.x * 0.47 + 0.25));
+  col *= 1.0 - 0.28 * lines;
+  col *= 0.93 + 0.14 * pNoise(P * 1.6);
+  return col;
+}`)
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= paint(vPaintPos, normalize(vPaintN));");
+  };
+  mat.customProgramCacheKey = () => "jet-paint";
+  return mat;
+}
+
+export interface JetLook {
+  aircraft?: AircraftId;
+  /** A player paint scheme, or a custom one (the hostile force). */
+  skin?: SkinId | SkinDef;
+  /** Accent colour: wingtips, spine stripe and fin band (the player's colour). */
+  accent?: number;
+  /** National markings on the fin (not on the hostile force). */
+  flag?: boolean;
+}
+
+/**
+ * A code-built jet (nose toward -Z), shaped by its aircraft type and painted by its skin. Control
+ * surfaces, landing gear, afterburner and navigation lights are animated from the flight model.
  */
 export class JetModel {
   readonly group = new THREE.Group();
-  readonly wingtipL = new THREE.Vector3(-5.25, 0.05, 2.75);
-  readonly wingtipR = new THREE.Vector3(5.25, 0.05, 2.75);
-  readonly nozzle = new THREE.Vector3(0, 0, 7.9);
+  readonly wingtipL = new THREE.Vector3();
+  readonly wingtipR = new THREE.Vector3();
+  readonly nozzle = new THREE.Vector3();
+  readonly aircraft: AircraftId;
+  readonly skinKey: string;
   private aileronL = new THREE.Group();
   private aileronR = new THREE.Group();
   private elevL = new THREE.Group();
   private elevR = new THREE.Group();
-  private rudder = new THREE.Group();
+  private rudders: THREE.Group[] = [];
   private gearNose = new THREE.Group();
   private gearL = new THREE.Group();
   private gearR = new THREE.Group();
-  private flameOuter: THREE.Mesh;
-  private flameInner: THREE.Mesh;
+  private flames: Array<{ outer: THREE.Mesh; inner: THREE.Mesh }> = [];
   private flameUniforms = { uTime: { value: 0 }, uPower: { value: 0 }, uColorA: { value: new THREE.Color(1.0, 0.85, 0.6) }, uColorB: { value: new THREE.Color(1.0, 0.35, 0.1) } };
   private innerUniforms = { uTime: this.flameUniforms.uTime, uPower: { value: 0 }, uColorA: { value: new THREE.Color(0.9, 0.95, 1.0) }, uColorB: { value: new THREE.Color(0.4, 0.55, 1.0) } };
   private nozzleGlow: THREE.MeshBasicMaterial;
   private navMats: THREE.MeshBasicMaterial[] = [];
   private disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
-  private liveryMat: THREE.MeshStandardMaterial | null = null;
+  private accentMat: THREE.MeshStandardMaterial;
 
-  constructor(livery = 0xc8102e) {
+  constructor(look: JetLook | number = {}) {
+    const o: JetLook = typeof look === "number" ? { accent: look } : look;
+    this.aircraft = o.aircraft ?? "fighter";
+    const skin: SkinDef = typeof o.skin === "object" ? o.skin : SKINS[o.skin ?? "himal"];
+    this.skinKey = typeof o.skin === "object" ? `custom:${skin.colors.join(",")}` : skin.id;
+    const def = AIRCRAFT[this.aircraft], S: AircraftShape = def.shape;
     const g = this.group;
     g.name = "jet";
-    const metal = new THREE.MeshStandardMaterial({ color: 0x7d868f, metalness: 0.45, roughness: 0.5 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x2b2f34, metalness: 0.6, roughness: 0.45 });
-    const crimson = new THREE.MeshStandardMaterial({ color: livery, metalness: 0.2, roughness: 0.5 });
-    this.liveryMat = crimson;
-    const blue = new THREE.MeshStandardMaterial({ color: 0x003893, metalness: 0.2, roughness: 0.5 });
-    const glass = new THREE.MeshStandardMaterial({ color: 0x1a2a35, metalness: 0.9, roughness: 0.08, transparent: true, opacity: 0.85 });
+
+    const paint = paintMaterial(skin);
+    const dark = new THREE.MeshStandardMaterial({ color: 0x24282d, metalness: 0.55, roughness: 0.45 });
+    this.accentMat = new THREE.MeshStandardMaterial({ color: o.accent ?? 0xc8102e, metalness: 0.25, roughness: 0.4 });
+    const blue = new THREE.MeshStandardMaterial({ color: 0x003893, metalness: 0.2, roughness: 0.45 });
+    const glass = new THREE.MeshStandardMaterial({
+      color: this.aircraft === "stealth" ? 0x3a2a08 : 0x101c26, metalness: 0.95, roughness: 0.04, transparent: true, opacity: 0.9,
+    });
     const tyre = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.9 });
-    this.nozzleGlow = new THREE.MeshBasicMaterial({ color: 0x331100 });
-    this.disposables.push(metal, dark, crimson, blue, glass, tyre, this.nozzleGlow);
+    const store = new THREE.MeshStandardMaterial({ color: 0xe6e6e2, metalness: 0.3, roughness: 0.4 });
+    this.nozzleGlow = new THREE.MeshBasicMaterial({ color: 0x220800 });
+    this.disposables.push(paint, dark, this.accentMat, blue, glass, tyre, store, this.nozzleGlow);
     const add = (geo: THREE.BufferGeometry, mat: THREE.Material, parent: THREE.Object3D = g) => {
       repairNormals(geo);
       this.disposables.push(geo);
@@ -120,120 +214,173 @@ export class JetModel {
       parent.add(m);
       return m;
     };
+    const both = (geo: THREE.BufferGeometry, mat: THREE.Material, parentR: THREE.Object3D = g, parentL: THREE.Object3D = g) => {
+      add(geo, mat, parentR);
+      add(mirrorX(geo), mat, parentL);
+    };
 
-    // fuselage (lathe around Y, then nose turned to -Z)
-    const prof = [[0, 7.9], [0.22, 7.2], [0.5, 6.0], [0.72, 4.6], [0.84, 3.0], [0.9, 1.0], [0.92, -2.0], [0.88, -5.2], [0.78, -6.9], [0.66, -7.4]]
-      .map(([r, y]) => new THREE.Vector2(r, y));
-    const fus = new THREE.LatheGeometry(prof, 20);
+    // fuselage (lathe around Y, then nose turned to -Z); few facets give the stealth its chines
+    const prof = S.body.map(([r, y]) => new THREE.Vector2(r, y));
+    let fus: THREE.BufferGeometry = new THREE.LatheGeometry(prof, S.facets, S.facets <= 8 ? Math.PI / S.facets : 0);
     fus.rotateX(-Math.PI / 2);
-    fus.scale(1, 0.82, 1);
-    add(fus, metal);
-    // dark radome tip
-    const nose = new THREE.ConeGeometry(0.23, 0.75, 16);
-    nose.rotateX(-Math.PI / 2);
-    nose.translate(0, 0, -7.55);
-    add(nose, dark);
-    // dorsal spine and intakes
-    const spine = new THREE.BoxGeometry(0.7, 0.35, 7.5);
-    spine.translate(0, 0.62, 1.4);
-    add(spine, metal);
-    for (const s of [-1, 1]) {
-      const intake = new THREE.BoxGeometry(0.55, 0.75, 4.2);
-      intake.translate(s * 0.95, -0.25, -0.2);
-      add(intake, metal);
-      const lip = new THREE.BoxGeometry(0.5, 0.65, 0.1);
-      lip.translate(s * 0.95, -0.25, -2.32);
-      add(lip, dark);
+    fus.scale(1, S.squash, 1);
+    if (S.facets <= 8) {
+      // flat facets: split the vertices so every face keeps its own normal
+      fus = fus.toNonIndexed();
+      fus.computeVertexNormals();
     }
-    // canopy
-    const can = new THREE.SphereGeometry(1, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2);
-    can.scale(0.52, 0.55, 1.75);
-    can.translate(0, 0.52, -3.6);
-    add(can, glass);
-    // Nepal crimson/blue stripe along the fuselage
-    for (const s of [-1, 1]) {
-      const stripe = new THREE.BoxGeometry(0.03, 0.14, 6.5);
-      stripe.translate(s * 0.86, 0.05, -1.2);
-      add(stripe, crimson);
-      const stripe2 = new THREE.BoxGeometry(0.03, 0.06, 6.5);
-      stripe2.translate(s * 0.87, -0.06, -1.2);
-      add(stripe2, blue);
+    add(fus, paint);
+    const noseZ = S.body[S.body.length - 1][1];
+    const tipR = S.body[S.body.length - 1][0];
+    const nose = new THREE.ConeGeometry(tipR * 0.42, 0.75, S.facets <= 8 ? S.facets : 16);
+    nose.rotateX(-Math.PI / 2);
+    nose.scale(1, S.squash, 1);
+    nose.translate(0, 0, -noseZ - 0.3);
+    add(nose, dark);
+
+    // dorsal spine with an accent stripe, intakes
+    const maxR = Math.max(...S.body.map(([r]) => r));
+    const spine = new THREE.BoxGeometry(maxR * 0.7, 0.32, Math.abs(noseZ) * 0.95);
+    spine.translate(0, maxR * S.squash * 0.72, 1.0);
+    add(spine, paint);
+    const stripe = new THREE.BoxGeometry(0.16, 0.02, Math.abs(noseZ) * 0.8);
+    stripe.translate(0, maxR * S.squash * 0.72 + 0.17, 0.6);
+    add(stripe, this.accentMat);
+    {
+      const I = S.intake;
+      const intake = new THREE.BoxGeometry(I.w, I.h, I.len);
+      if (this.aircraft === "stealth") { intake.rotateZ(0.35); }
+      intake.translate(I.x, I.y, I.z);
+      both(intake, paint);
+      const lip = new THREE.BoxGeometry(I.w * 0.9, I.h * 0.88, 0.1);
+      if (this.aircraft === "stealth") lip.rotateZ(0.35);
+      lip.translate(I.x, I.y, I.z - I.len / 2 - 0.05);
+      both(lip, dark);
     }
 
-    // wings + static inboard flaps, ailerons on hinges
-    const wingR = slab([[0.75, -2.2], [5.3, 2.35], [5.3, 3.0], [0.75, 3.0]], 0.12);
-    add(wingR, metal);
-    add(mirrorX(wingR), metal);
-    const tipR = slab([[5.0, 2.0], [5.35, 2.35], [5.35, 3.0], [5.0, 3.0]], 0.14);
-    add(tipR, crimson);
-    add(mirrorX(tipR), crimson);
-    const flapR = slab([[0.8, 0], [2.6, 0], [2.6, 0.5], [0.8, 0.5]], 0.08);
-    flapR.translate(0, 0, 3.0);
-    add(flapR, metal);
-    add(mirrorX(flapR), metal);
-    const ail = slab([[2.7, 0], [5.2, 0], [5.2, 0.55], [2.7, 0.55]], 0.08);
-    this.aileronR.position.set(0, 0, 3.0);
-    this.aileronL.position.set(0, 0, 3.0);
-    add(ail, dark, this.aileronR);
-    add(mirrorX(ail), dark, this.aileronL);
+    // canopy
+    const can = new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+    can.scale(0.5, 0.55, S.canopyLen);
+    can.translate(0, maxR * S.squash * 0.6, S.canopyZ);
+    add(can, glass);
+    const frame = new THREE.TorusGeometry(0.5, 0.035, 6, 16, Math.PI);
+    frame.scale(1, 1.1, 1);
+    frame.translate(0, maxR * S.squash * 0.6, S.canopyZ + S.canopyLen * 0.25);
+    add(frame, dark);
+
+    // wings, with ailerons hinged along the trailing edge
+    const W = S.wing;
+    const tip = W.reduce((a, b) => (b[0] > a[0] ? b : a));
+    const rootTE = Math.max(...W.map((p) => p[1]));
+    const tipX = tip[0];
+    const wing = slab(W, 0.12);
+    wing.translate(0, S.wingY, 0);
+    both(wing, paint);
+    const wtip = slab([[tipX - 0.3, tip[1] - 0.3], [tipX + 0.02, tip[1] - 0.3], [tipX + 0.02, tip[1] + 0.6], [tipX - 0.3, tip[1] + 0.6]], 0.14);
+    wtip.translate(0, S.wingY, 0);
+    both(wtip, this.accentMat);
+    const ailX0 = W[0][0] + (tipX - W[0][0]) * 0.45;
+    const ail = slab([[ailX0, 0], [tipX - 0.15, 0], [tipX - 0.15, 0.5], [ailX0, 0.5]], 0.08);
+    ail.translate(0, S.wingY, 0);
+    const aileronZ = this.aircraft === "light" ? tip[1] + 0.4 : rootTE - 0.05;
+    this.aileronR.position.set(0, 0, aileronZ);
+    this.aileronL.position.set(0, 0, aileronZ);
+    both(ail, paint, this.aileronR, this.aileronL);
     g.add(this.aileronL, this.aileronR);
 
-    // all-moving horizontal stabilisers
-    const stab = slab([[0, -0.9], [2.5, 0.4], [2.5, 1.0], [0, 1.2]], 0.08);
-    this.elevR.position.set(0.85, 0, 5.9);
-    this.elevL.position.set(-0.85, 0, 5.9);
-    add(stab, metal, this.elevR);
-    add(mirrorX(stab), metal, this.elevL);
-    g.add(this.elevL, this.elevR);
+    // underwing missiles (and wingtip rails on the light fighter)
+    const missile = (x: number, y: number, z: number) => {
+      const body = new THREE.CylinderGeometry(0.1, 0.1, 3, 8).rotateX(Math.PI / 2).translate(x, y, z);
+      const nose = new THREE.ConeGeometry(0.1, 0.35, 8).rotateX(-Math.PI / 2).translate(x, y, z - 1.67);
+      const fins = new THREE.BoxGeometry(0.5, 0.03, 0.3).translate(x, y, z + 1.3);
+      const fins2 = new THREE.BoxGeometry(0.03, 0.5, 0.3).translate(x, y, z + 1.3);
+      both(body, store); both(nose, dark); both(fins, store); both(fins2, store);
+    };
+    if (S.rails) missile(tipX + 0.12, S.wingY, tip[1] + 0.1);
+    const mx = W[0][0] + (tipX - W[0][0]) * 0.55;
+    if (this.aircraft !== "stealth") missile(mx, S.wingY - 0.35, (W[0][1] + rootTE) / 2 + 0.6);
 
-    // vertical tail in the YZ plane, crimson with a blue rudder (Nepal flag colours)
-    const finShape = new THREE.Shape([new THREE.Vector2(3.6, 0.55), new THREE.Vector2(6.6, 3.4), new THREE.Vector2(7.2, 3.4), new THREE.Vector2(6.9, 0.55)]);
-    const fin = new THREE.ExtrudeGeometry(finShape, { depth: 0.12, bevelEnabled: false });
-    fin.rotateY(-Math.PI / 2); // shape x -> world z, shape y -> world y
-    fin.translate(0.06, 0, 0);
-    add(fin, crimson);
-    const rudShape = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0.55, 0), new THREE.Vector2(0.35, 2.4), new THREE.Vector2(0, 2.4)]);
-    const rud = new THREE.ExtrudeGeometry(rudShape, { depth: 0.1, bevelEnabled: false });
-    rud.rotateY(-Math.PI / 2);
-    rud.translate(0.05, 0, 0);
-    this.rudder.position.set(0, 0.85, 6.95);
-    add(rud, blue, this.rudder);
-    g.add(this.rudder);
-    // small Nepal flag (double pennant) on both sides of the fin
-    const flag = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0.95, 0), new THREE.Vector2(0.38, 0.6), new THREE.Vector2(0.85, 0.6), new THREE.Vector2(0, 1.35)]);
-    const flagGeo = new THREE.ShapeGeometry(flag);
-    const white = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
-    const flagBlue = new THREE.MeshBasicMaterial({ color: 0x003893, side: THREE.DoubleSide });
-    this.disposables.push(white, flagBlue);
-    for (const s of [-1, 1]) {
-      const border = new THREE.Mesh(flagGeo, flagBlue);
-      border.scale.setScalar(1.12);
-      border.rotation.y = s > 0 ? -Math.PI / 2 : Math.PI / 2;
-      border.position.set(s * 0.075, 1.25, s > 0 ? 5.65 : 4.65);
-      const inner = new THREE.Mesh(flagGeo, white);
-      inner.scale.setScalar(0.8);
-      inner.rotation.copy(border.rotation);
-      inner.position.set(s * 0.08, 1.38, s > 0 ? 5.55 : 4.75);
-      g.add(border, inner);
+    // horizontal stabilisers (all-moving) and canards
+    if (S.stab) {
+      const stab = slab(S.stab, 0.08);
+      this.elevR.position.set(S.stabAt[0], S.stabAt[1], S.stabAt[2]);
+      this.elevL.position.set(-S.stabAt[0], S.stabAt[1], S.stabAt[2]);
+      both(stab, paint, this.elevR, this.elevL);
+      g.add(this.elevL, this.elevR);
     }
-    this.disposables.push(flagGeo);
+    if (S.canard) {
+      const c = slab(S.canard, 0.06);
+      c.translate(S.canardAt[0], S.canardAt[1], S.canardAt[2]);
+      both(c, paint);
+    }
 
-    // engine nozzle
-    const noz = new THREE.CylinderGeometry(0.6, 0.66, 1.1, 18, 1, true);
-    noz.rotateX(Math.PI / 2);
-    noz.translate(0, 0, 7.35);
-    const nozMat = new THREE.MeshStandardMaterial({ color: 0x3a3c40, metalness: 0.8, roughness: 0.35, side: THREE.DoubleSide });
+    // vertical tail(s): fin in the YZ plane, canted outward for twin tails, rudder on the trailing edge
+    const finShape = new THREE.Shape(S.fin.map(([z, y]) => new THREE.Vector2(z, y)));
+    const finTop = Math.max(...S.fin.map((p) => p[1]));
+    const finTE = Math.max(...S.fin.map((p) => p[0]));
+    for (let i = 0; i < S.fins; i++) {
+      const side = S.fins === 1 ? 0 : i === 0 ? 1 : -1;
+      const fin = new THREE.ExtrudeGeometry(finShape, { depth: 0.12, bevelEnabled: false });
+      fin.rotateY(-Math.PI / 2); // shape x -> world z, shape y -> world y
+      fin.translate(0.06, 0, 0);
+      fin.rotateZ(-side * S.finCant);
+      fin.translate(side * S.finX, 0, 0);
+      add(fin, paint);
+      // accent band near the top of the fin
+      const band = new THREE.Shape([new THREE.Vector2(S.fin[1][0], finTop - 0.45), new THREE.Vector2(S.fin[2][0], finTop - 0.45), new THREE.Vector2(S.fin[2][0], finTop), new THREE.Vector2(S.fin[1][0], finTop)]);
+      const bandGeo = new THREE.ExtrudeGeometry(band, { depth: 0.14, bevelEnabled: false });
+      bandGeo.rotateY(-Math.PI / 2);
+      bandGeo.translate(0.07, 0, 0);
+      bandGeo.rotateZ(-side * S.finCant);
+      bandGeo.translate(side * S.finX, 0, 0);
+      add(bandGeo, this.accentMat);
+      const rudShape = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0.5, 0), new THREE.Vector2(0.32, finTop * 0.68), new THREE.Vector2(0, finTop * 0.68)]);
+      const rud = new THREE.ExtrudeGeometry(rudShape, { depth: 0.1, bevelEnabled: false });
+      rud.rotateY(-Math.PI / 2);
+      rud.translate(0.05, 0, 0);
+      const rg = new THREE.Group();
+      rg.position.set(side * (S.finX + Math.sin(S.finCant) * finTop * 0.2), 0.7, finTE - 0.3);
+      rg.rotation.z = -side * S.finCant;
+      add(rud, skin.id === "nepal" ? blue : paint, rg);
+      this.rudders.push(rg);
+      g.add(rg);
+    }
+    if (o.flag !== false) {
+      // small Nepal flag (double pennant) on the fin(s)
+      const flag = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(0.95, 0), new THREE.Vector2(0.38, 0.6), new THREE.Vector2(0.85, 0.6), new THREE.Vector2(0, 1.35)]);
+      const flagGeo = new THREE.ShapeGeometry(flag);
+      const red = new THREE.MeshBasicMaterial({ color: 0xc8102e, side: THREE.DoubleSide });
+      const flagBlue = new THREE.MeshBasicMaterial({ color: 0x003893, side: THREE.DoubleSide });
+      this.disposables.push(flagGeo, red, flagBlue);
+      const zMid = (S.fin[0][0] + finTE) / 2 + 0.3;
+      const outs = S.fins === 1 ? [[-1, 0], [1, 0]] : [[1, 1], [-1, -1]];
+      for (const [s, which] of outs) {
+        const fx = which * S.finX;
+        const cant = -which * S.finCant;
+        const holder = new THREE.Group();
+        holder.position.set(fx, 0, 0);
+        holder.rotation.z = cant;
+        const border = new THREE.Mesh(flagGeo, flagBlue);
+        border.scale.setScalar(0.85);
+        border.rotation.y = s > 0 ? -Math.PI / 2 : Math.PI / 2;
+        border.position.set(s * 0.085, 1.0, s > 0 ? zMid + 0.45 : zMid - 0.35);
+        const inner = new THREE.Mesh(flagGeo, red);
+        inner.scale.setScalar(0.65);
+        inner.rotation.copy(border.rotation);
+        inner.position.set(s * 0.09, 1.1, s > 0 ? zMid + 0.37 : zMid - 0.27);
+        holder.add(border, inner);
+        g.add(holder);
+      }
+    }
+
+    // engine nozzle(s): a dark recessed throat glowing with heat, and an afterburner plume each
+    const nozMat = new THREE.MeshStandardMaterial({ color: 0x3a3c40, metalness: 0.85, roughness: 0.3, side: THREE.DoubleSide });
     this.disposables.push(nozMat);
-    add(noz, nozMat);
-    const glow = new THREE.CircleGeometry(0.56, 18);
-    glow.translate(0, 0, 7.2);
-    add(glow, this.nozzleGlow); // circle faces +Z, i.e. toward a chase camera
-
-    // afterburner plume: additive cones with a shader gradient
-    const mkFlame = (len: number, r: number, uniforms: Record<string, THREE.IUniform>) => {
+    const nx = S.nozzles === 1 ? [0] : [-S.nozzleX, S.nozzleX];
+    const mkFlame = (x: number, len: number, r: number, uniforms: Record<string, THREE.IUniform>) => {
       const geo = new THREE.ConeGeometry(r, len, 16, 1, true);
       geo.rotateX(Math.PI / 2); // tip toward +Z (behind the jet)
-      geo.translate(0, 0, 7.9 + len / 2);
+      geo.translate(x, 0, S.nozzleZ + 0.55 + len / 2);
       const mat = new THREE.ShaderMaterial({
         uniforms, vertexShader: FLAME_VERT, fragmentShader: FLAME_FRAG,
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
@@ -244,26 +391,43 @@ export class JetModel {
       g.add(m);
       return m;
     };
-    this.flameOuter = mkFlame(5.5, 0.55, this.flameUniforms);
-    this.flameInner = mkFlame(2.4, 0.36, this.innerUniforms);
+    for (const x of nx) {
+      const noz = new THREE.CylinderGeometry(S.nozzleR * 0.92, S.nozzleR, 1.1, S.facets <= 8 ? 8 : 18, 1, true);
+      noz.rotateX(Math.PI / 2);
+      noz.translate(x, 0, S.nozzleZ);
+      add(noz, nozMat);
+      const throat = new THREE.CircleGeometry(S.nozzleR * 0.66, 18);
+      throat.translate(x, 0, S.nozzleZ - 0.25);
+      add(throat, this.nozzleGlow); // faces +Z, toward a chase camera, set back inside the can
+      this.flames.push({
+        outer: mkFlame(x, 5.5 * (S.nozzleR / 0.62), S.nozzleR * 0.85, this.flameUniforms),
+        inner: mkFlame(x, 2.4 * (S.nozzleR / 0.62), S.nozzleR * 0.55, this.innerUniforms),
+      });
+    }
+    this.nozzle.set(0, 0, S.nozzleZ + 0.6);
 
     // landing gear (struts pivot at the top so they can fold)
-    const strutGeo = new THREE.CylinderGeometry(0.07, 0.07, 1.5, 8);
-    strutGeo.translate(0, -0.75, 0);
+    const gh = def.spec.gearHeight;
+    const strutLen = Math.max(0.6, gh - 0.8);
+    const strutGeo = new THREE.CylinderGeometry(0.07, 0.07, strutLen, 8);
+    strutGeo.translate(0, -strutLen / 2, 0);
     const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.22, 14);
     wheelGeo.rotateZ(Math.PI / 2);
-    wheelGeo.translate(0, -1.55, 0);
+    wheelGeo.translate(0, -strutLen - 0.05, 0);
     this.disposables.push(strutGeo, wheelGeo);
     const leg = (grp: THREE.Group, x: number, y: number, z: number) => {
       grp.position.set(x, y, z);
       grp.add(new THREE.Mesh(strutGeo, dark), new THREE.Mesh(wheelGeo, tyre));
       g.add(grp);
     };
-    leg(this.gearNose, 0, -0.45, -4.6);
-    leg(this.gearL, -1.25, -0.4, 1.4);
-    leg(this.gearR, 1.25, -0.4, 1.4);
+    const gy = -(gh - strutLen - 0.39);
+    leg(this.gearNose, 0, gy, S.canopyZ - 1.0);
+    leg(this.gearL, -maxR * 1.35, gy, 1.4);
+    leg(this.gearR, maxR * 1.35, gy, 1.4);
 
     // navigation lights
+    this.wingtipR.set(tipX, S.wingY + 0.05, tip[1] + 0.35);
+    this.wingtipL.set(-tipX, S.wingY + 0.05, tip[1] + 0.35);
     const lightGeo = new THREE.SphereGeometry(0.09, 8, 6);
     this.disposables.push(lightGeo);
     const nav = (color: number, x: number, y: number, z: number) => {
@@ -274,11 +438,11 @@ export class JetModel {
       m.position.set(x, y, z);
       g.add(m);
     };
-    nav(0xff2020, -5.36, 0.05, 2.7);
-    nav(0x20ff40, 5.36, 0.05, 2.7);
-    nav(0xffffff, 0, 3.45, 7.1);
+    nav(0xff2020, -tipX - 0.08, S.wingY + 0.05, tip[1] + 0.3);
+    nav(0x20ff40, tipX + 0.08, S.wingY + 0.05, tip[1] + 0.3);
+    nav(0xffffff, 0, finTop + 0.05, finTE - 0.1);
 
-    g.traverse((o) => { o.castShadow = false; o.receiveShadow = false; });
+    g.traverse((m) => { m.castShadow = false; m.receiveShadow = false; });
   }
 
   update(s: { aileron: number; elevator: number; rudder: number }, gearT: number, throttle: number, afterburner: boolean, time: number, night: number): void {
@@ -288,7 +452,7 @@ export class JetModel {
     const e = -s.elevator * 0.3;
     this.elevL.rotation.x = e + a * 0.4;
     this.elevR.rotation.x = e - a * 0.4;
-    this.rudder.rotation.y = -s.rudder * 0.35;
+    for (const r of this.rudders) r.rotation.y = -s.rudder * 0.35;
 
     // gear: nose folds forward, mains fold inward
     const up = 1 - gearT;
@@ -303,12 +467,14 @@ export class JetModel {
     this.flameUniforms.uPower.value += (power - this.flameUniforms.uPower.value) * 0.15;
     this.innerUniforms.uPower.value = Math.max(this.flameUniforms.uPower.value, throttle > 0.6 ? (throttle - 0.6) * 0.8 : 0);
     const p = this.flameUniforms.uPower.value;
-    this.flameOuter.visible = p > 0.02;
-    this.flameOuter.scale.set(1, 1, 0.6 + 0.4 * p + Math.sin(time * 47) * 0.04);
-    this.flameInner.visible = this.innerUniforms.uPower.value > 0.02;
-    // engine heat glow follows throttle
-    const heat = 0.15 + throttle * 0.6 + p * 0.6;
-    this.nozzleGlow.color.setRGB(heat * 1.6, heat * 0.55, heat * 0.18);
+    for (const f of this.flames) {
+      f.outer.visible = p > 0.02;
+      f.outer.scale.set(1, 1, 0.6 + 0.4 * p + Math.sin(time * 47) * 0.04);
+      f.inner.visible = this.innerUniforms.uPower.value > 0.02;
+    }
+    // engine heat: a dull red glow at cruise, white-orange in afterburner
+    const heat = 0.03 + throttle * throttle * 0.14 + p * 0.95;
+    this.nozzleGlow.color.setRGB(heat * 1.6, heat * 0.45, heat * 0.12);
     // strobes are brighter at night
     const blink = Math.sin(time * 6) > 0.85 ? 3 : 1;
     const k = 1 + night * 2;
@@ -317,9 +483,9 @@ export class JetModel {
     this.navMats[2].color.setScalar(blink * (0.6 + night));
   }
 
-  /** Repaints the livery (the shared jet takes its owner's colour). */
+  /** Repaints the accent colour (the shared jet takes its owner's colour). */
   setLivery(color: number): void {
-    this.liveryMat?.color.setHex(color);
+    this.accentMat.color.setHex(color);
   }
 
   dispose(): void {

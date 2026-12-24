@@ -1,5 +1,6 @@
 import type { Action, Settings } from "./types";
 import { VIEW_MODES, WORLD_THEMES } from "./types";
+import { AIRCRAFT_IDS, SKIN_IDS } from "./aircraft/catalog";
 
 export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   pitchUp: ["KeyS", "ArrowDown"],
@@ -77,6 +78,8 @@ export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
     hints: true,
     startLocation: "kathmandu",
     tutorialDone: false,
+    aircraft: "fighter",
+    skin: "himal",
     ...(isLowEnd ? { bloom: false } : {}),
   };
 }
@@ -111,6 +114,8 @@ const ENUMS: Partial<Record<keyof Settings, readonly string[]>> = {
   orientation: ["landscape", "any"],
   startLocation: ["kathmandu", "lukla", "pokhara-air", "everest-air"],
   controlScheme: ["auto", "keyboard", "touch"],
+  aircraft: AIRCRAFT_IDS,
+  skin: SKIN_IDS,
 };
 
 /** sanitize() plus enum checks, so an unknown stored value falls back to its default. */

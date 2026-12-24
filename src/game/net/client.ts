@@ -4,8 +4,9 @@ import { Emitter } from "../core/events";
 import { ClockSync, SnapshotBuffer } from "./interp";
 import {
   PROTOCOL_VERSION, packState, type BattleRow, type ClientMsg, type Handoff, type RaceResult, type RoomInfo, type RoomListing,
-  type RoomMode, type RtcData, type ServerMsg, type StateTuple, type WeaponKind,
+  type RoomMode, type RtcData, type ServerMsg, type StateTuple, type WeaponKind, type MissileEnd,
 } from "./protocol";
+import type { AircraftId, SkinId } from "../aircraft/catalog";
 
 export type NetStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
 
@@ -31,7 +32,7 @@ export interface NetEvents {
   hit: { target: number; by: number; dmg: number; hp: number; kind: WeaponKind };
   kill: { victim: number; by: number | null; kind: WeaponKind };
   launch: { id: number; by: number; target: number };
-  mdone: { id: number; x: number; y: number; z: number; hit: boolean };
+  mdone: { id: number; x: number; y: number; z: number; hit: boolean; why: MissileEnd };
   flare: { jet: number };
   wave: { wave: number; waves: number; count: number };
   bstat: { wave: number; waves: number; bandits: number; next: number | null; board: BattleRow[]; teamKills: [number, number] | null };
@@ -84,6 +85,8 @@ export class NetClient {
   private opened = false;
   /** Room to rejoin after a reconnect. */
   private rejoin: string | null = null;
+  /** Our aircraft and paint, re-sent on every (re)connect. */
+  private plane: { aircraft: AircraftId; skin: SkinId } | null = null;
 
   constructor(url?: string) {
     const loc = typeof location !== "undefined" ? location : null;
@@ -162,6 +165,12 @@ export class NetClient {
   lock(target: number | null): void { this.send({ t: "lock", target }); }
   fire(target: number): void { this.send({ t: "fire", target }); }
   flare(): void { this.send({ t: "flare" }); }
+  /** Pick our aircraft and paint (sent now if connected, and again on every reconnect). */
+  setPlane(aircraft: AircraftId, skin: SkinId): void {
+    if (this.plane?.aircraft === aircraft && this.plane.skin === skin) return;
+    this.plane = { aircraft, skin };
+    this.send({ t: "plane", aircraft, skin });
+  }
   // voice
   voice(on: boolean): void { this.send({ t: "voice", on }); }
   ptt(on: boolean): void { this.send({ t: "ptt", on }); }
@@ -221,6 +230,7 @@ export class NetClient {
       this.retries = 0;
       this.setStatus("open");
       this.startPings();
+      if (this.plane) this.send({ t: "plane", ...this.plane });
       if (this.rejoin) this.send({ t: "join", code: this.rejoin });
     };
     ws.onmessage = (e) => {

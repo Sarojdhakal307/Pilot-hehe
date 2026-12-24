@@ -26,6 +26,8 @@ export class Environment {
     uSnowCover: { value: 0 },
     uSunDisc: { value: 1 },
     uCloudColor: { value: new THREE.Color() },
+    /** Cloud coverage 0..1 (drifting cloud shadows on the ground). */
+    uCloudCover: { value: 0.5 },
   };
   readonly sunLight = new THREE.DirectionalLight(0xffffff, 1);
   readonly hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
@@ -92,6 +94,7 @@ export class Environment {
     u.uSnowCover.value = p.snowCover;
     u.uSunDisc.value = p.sunDisc;
     u.uCloudColor.value.setRGB(p.cloudColor[0], p.cloudColor[1], p.cloudColor[2]);
+    u.uCloudCover.value = p.clouds;
 
     // Lights for the standard materials (jet, trees). Intensities are tuned to match the terrain shader.
     this.sunLight.color.setRGB(p.sunColor[0], p.sunColor[1], p.sunColor[2]);

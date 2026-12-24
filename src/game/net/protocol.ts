@@ -3,6 +3,7 @@
 import { COURSE_IDS, type CourseId } from "../race/courses";
 import type { StartLocation } from "../types";
 import { isDifficulty, type Difficulty } from "../combat/campaign";
+import { isAircraft, isSkin, type AircraftId, type SkinId } from "../aircraft/catalog";
 
 export const PROTOCOL_VERSION = 2;
 export const SNAPSHOT_HZ = 20;
@@ -47,6 +48,9 @@ export interface PlayerInfo {
   voice: boolean;
   /** Team dogfight: 0 or 1 (crew members share their pilot's team); -1 when there are no teams. */
   team: number;
+  /** The aircraft type and paint scheme this player flies (a crew member rides in the owner's). */
+  aircraft: AircraftId;
+  skin: SkinId;
 }
 
 export interface RoomInfo {
@@ -60,6 +64,8 @@ export interface RoomInfo {
   difficulty: Difficulty;
   /** Dogfight in two teams instead of every jet for itself. */
   teams: boolean;
+  /** Missiles each jet carries in Strike and Dogfight. */
+  missiles: number;
   phase: RoomPhase;
   hostSlot: number;
   players: PlayerInfo[];
@@ -125,7 +131,15 @@ export interface RoomOptions {
   isPublic: boolean;
   difficulty: Difficulty;
   teams: boolean;
+  missiles: number;
 }
+
+/** Missile loads a host can pick for a room. */
+export const MISSILE_CHOICES = [0, 2, 4, 6, 8, 12];
+export const DEFAULT_MISSILES = 4;
+
+/** Why a missile ended: hit, pulled off by flares, outmanoeuvred, into the ground, or out of energy. */
+export type MissileEnd = "hit" | "decoy" | "evaded" | "ground" | "fuel";
 
 export type ClientMsg =
   | { t: "ping"; c: number }
@@ -137,6 +151,7 @@ export type ClientMsg =
   | { t: "ready"; ready: boolean }
   | ({ t: "config" } & RoomOptions)
   | { t: "team"; team: number }
+  | { t: "plane"; aircraft: AircraftId; skin: SkinId }
   | { t: "start" }
   | { t: "rematch" }
   | { t: "st"; ts: number; d: StateTuple }
@@ -178,7 +193,7 @@ export type ServerMsg =
   | { t: "hit"; target: number; by: number; dmg: number; hp: number; kind: WeaponKind }
   | { t: "kill"; victim: number; by: number | null; kind: WeaponKind }
   | { t: "launch"; id: number; by: number; target: number }
-  | { t: "mdone"; id: number; x: number; y: number; z: number; hit: boolean }
+  | { t: "mdone"; id: number; x: number; y: number; z: number; hit: boolean; why: MissileEnd }
   | { t: "flare"; jet: number }
   | { t: "wave"; wave: number; waves: number; count: number }
   | { t: "bstat"; wave: number; waves: number; bandits: number; next: number | null; board: BattleRow[]; teamKills: [number, number] | null }
@@ -266,14 +281,17 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       // difficulty and teams are optional on the wire (older clients): sensible defaults
       if (m.difficulty !== undefined && !isDifficulty(m.difficulty)) return null;
       if (m.teams !== undefined && typeof m.teams !== "boolean") return null;
+      if (m.missiles !== undefined && !MISSILE_CHOICES.includes(m.missiles as number)) return null;
       const o: RoomOptions = {
         course: m.course, laps: Math.min(5, Math.max(1, Math.round(m.laps))), start: m.start, isPublic: m.isPublic,
         difficulty: (m.difficulty as Difficulty | undefined) ?? "pilot", teams: (m.teams as boolean | undefined) ?? false,
+        missiles: (m.missiles as number | undefined) ?? DEFAULT_MISSILES,
       };
       if (m.t === "config") return { t: "config", ...o };
       return isMode(m.mode) ? { t: "create", mode: m.mode, ...o } : null;
     }
     case "team": return isInt(m.team, 0, 1) ? { t: "team", team: m.team } : null;
+    case "plane": return isAircraft(m.aircraft) && isSkin(m.skin) ? { t: "plane", aircraft: m.aircraft, skin: m.skin } : null;
     case "st": {
       const d = m.d;
       if (!isNum(m.ts) || !Array.isArray(d) || d.length !== 10 || !d.every(isNum)) return null;

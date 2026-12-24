@@ -18,11 +18,12 @@ import { GuideScreen } from "./ui/GuideScreen";
 import { HistoryScreen } from "./ui/HistoryScreen";
 import { Tutorial, BigMap, Toasts, RotateOverlay, type ToastItem } from "./ui/overlays";
 import { RaceSelect } from "./ui/race";
+import { HangarScreen } from "./ui/hangar";
 import { OnlineHub, Lobby, NetResults, BattleResults, VoicePanel, type ChatLine, type CrewActions } from "./ui/online";
 import { AccountScreen, LeaderboardScreen } from "./ui/account";
 import { api, ApiError, type Me } from "./net/api";
 import { NetClient, type NetStatus } from "@/game/net/client";
-import { isBattleMode, normalizeRoomCode, type BattleRow, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomOptions } from "@/game/net/protocol";
+import { DEFAULT_MISSILES, isBattleMode, normalizeRoomCode, type BattleRow, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomOptions } from "@/game/net/protocol";
 import { chapterFor, type Difficulty } from "@/game/combat/campaign";
 import { VoiceSystem } from "@/game/net/voice";
 import { HOSTILE_FORCE } from "@/game/combat/weapons";
@@ -30,7 +31,7 @@ import { COURSES, type CourseId } from "@/game/race/courses";
 import { raceKey } from "@/game/storage/storage";
 
 type Screen = "loading" | "menu" | "modes" | "settings" | "guide" | "history" | "game" | "pause" | "gameover" | "replay" | "layout" | "error"
-  | "race" | "online" | "lobby" | "netresults" | "account" | "boards" | "strike" | "dogfight";
+  | "race" | "online" | "lobby" | "netresults" | "account" | "boards" | "strike" | "dogfight" | "hangar";
 
 /** Something to do on the game server once connected (the player may first have to pick a name). */
 type NetAction = { kind: "create"; mode: RoomMode; opts: RoomOptions; solo: boolean } | { kind: "quick"; mode: RoomMode };
@@ -50,6 +51,7 @@ export default function GameApp() {
   const settings = save.settings;
   const [screen, setScreen] = useState<Screen>("loading");
   const [returnTo, setReturnTo] = useState<Screen>("menu");
+  const [hangarFrom, setHangarFrom] = useState<"menu" | "lobby">("menu");
   const [progress, setProgress] = useState({ value: 0, label: "Starting…" });
   const [error, setError] = useState<string | null>(null);
   const [engine, setEngine] = useState<Engine | null>(null);
@@ -100,6 +102,7 @@ export default function GameApp() {
     setSave((prev) => ({ ...prev, settings: fn(prev.settings) }));
   }, []);
 
+  const showcase = useCallback((on: boolean) => engine?.setShowcase(on), [engine]);
   const toast = useCallback((text: string, kind: ToastItem["kind"]) => {
     const id = Date.now() + Math.random();
     setToasts((list) => [...list.slice(-2), { id, text, kind }]);
@@ -723,6 +726,7 @@ export default function GameApp() {
           onMode={(m: MenuMode) => { engine?.audio.click(); setScreen(m === "explore" ? "modes" : m); }}
           onGuide={() => openOverlay("guide", "menu")}
           onHistory={() => setScreen("history")}
+          onHangar={() => { engine?.audio.click(); setHangarFrom("menu"); setScreen("hangar"); }}
           onSettings={() => openOverlay("settings", "menu")}
           onOnline={() => void goOnline()}
           onBoards={() => { void refreshMe(); setScreen("boards"); }}
@@ -734,18 +738,18 @@ export default function GameApp() {
           onStartChange={(s) => updateSettings((x) => ({ ...x, startLocation: s }))}
           // Explore = the mission rules (score, himal beams, bonus for all ten); the tutorial flies the forgiving free mode
           onSolo={(start, tut) => startRun(tut ? "free" : "mission", start, tut)}
-          onTogether={(start) => runNet({ kind: "create", mode: "free", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams: false } })} />
+          onTogether={(start) => runNet({ kind: "create", mode: "free", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams: false, missiles: DEFAULT_MISSILES } })} />
       )}
       {screen === "strike" && (
         <StrikeSelect settings={settings} progress={strikeProgress} busy={netBusy} onBack={() => setScreen("menu")}
-          onSolo={(start, difficulty) => runNet({ kind: "create", mode: "combat", solo: true, opts: { course: "phewa", laps: 1, start, isPublic: false, difficulty, teams: false } })}
-          onSquad={(start, difficulty) => runNet({ kind: "create", mode: "combat", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty, teams: false } })}
+          onSolo={(start, difficulty) => runNet({ kind: "create", mode: "combat", solo: true, opts: { course: "phewa", laps: 1, start, isPublic: false, difficulty, teams: false, missiles: DEFAULT_MISSILES } })}
+          onSquad={(start, difficulty) => runNet({ kind: "create", mode: "combat", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty, teams: false, missiles: DEFAULT_MISSILES } })}
           onJoin={() => runNet({ kind: "quick", mode: "combat" })} />
       )}
       {screen === "dogfight" && (
         <DogfightSelect settings={settings} busy={netBusy} onBack={() => setScreen("menu")}
           onQuick={() => runNet({ kind: "quick", mode: "dogfight" })}
-          onCreate={(start, teams) => runNet({ kind: "create", mode: "dogfight", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams } })} />
+          onCreate={(start, teams) => runNet({ kind: "create", mode: "dogfight", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams, missiles: DEFAULT_MISSILES } })} />
       )}
       {screen === "settings" && engine && (
         <SettingsScreen settings={settings} isTouch={device.touch} onBack={() => setScreen(returnTo)}
@@ -810,7 +814,12 @@ export default function GameApp() {
           onStart={() => netRef.current?.start()}
           onLeave={leaveRoom}
           onChat={(text) => netRef.current?.chat(text)}
-          onFly={flyFreeRoom} />
+          onFly={flyFreeRoom} onHangar={() => { setHangarFrom("lobby"); setScreen("hangar"); }} />
+      )}
+      {screen === "hangar" && (
+        <HangarScreen settings={settings} onShowcase={showcase}
+          onChange={(aircraft, skin) => updateSettings((x) => ({ ...x, aircraft, skin }))}
+          onBack={() => setScreen(hangarFrom === "lobby" && room ? "lobby" : "menu")} />
       )}
       {screen === "netresults" && room && battleResults && (
         <BattleResults settings={settings} results={battleResults.results} victory={battleResults.victory} mode={battleResults.mode}

@@ -7,7 +7,8 @@ import type { RemoteTag } from "../types";
 
 interface RemoteJet {
   slot: number;
-  color: number;
+  /** Colour, aircraft and paint the model was built with. */
+  look: string;
   jet: JetModel;
   pose: Pose;
   gearT: number;
@@ -24,6 +25,7 @@ interface RemoteJet {
 const DRAW_DISTANCE = 5000;
 
 const NO_SURFACES = { aileron: 0, elevator: 0, rudder: 0 };
+const lookOf = (p: PlayerInfo) => `${p.color}|${p.aircraft}|${p.skin}`;
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion();
 
 /**
@@ -46,7 +48,7 @@ export class RemotePlayers {
     const want = new Map(players.filter((p) => p.slot !== ownJet && p.crewOf === null).map((p) => [p.slot, p]));
     for (const [slot, r] of this.jets) {
       const p = want.get(slot);
-      if (!p || p.color !== r.color) {
+      if (!p || lookOf(p) !== r.look) {
         this.group.remove(r.jet.group);
         r.jet.dispose();
         this.jets.delete(slot);
@@ -54,11 +56,11 @@ export class RemotePlayers {
     }
     for (const p of want.values()) {
       if (this.jets.has(p.slot)) continue;
-      const jet = new JetModel(p.color);
+      const jet = new JetModel({ aircraft: p.aircraft, skin: p.skin, accent: p.color });
       jet.group.visible = false;
       this.group.add(jet.group);
       this.jets.set(p.slot, {
-        slot: p.slot, color: p.color, jet, gearT: 0, crashed: false, hasPose: false, live: false,
+        slot: p.slot, look: lookOf(p), jet, gearT: 0, crashed: false, hasPose: false, live: false,
         pose: { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, speed: 0, throttle: 0, flags: 0 },
         pos: new THREE.Vector3(), quat: new THREE.Quaternion(),
       });

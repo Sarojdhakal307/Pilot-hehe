@@ -10,7 +10,7 @@ describe("protocol parsing", () => {
     expect(parseClientMsg('{"t":"ping","c":12.5}')).toEqual({ t: "ping", c: 12.5 });
     expect(parseClientMsg('{"t":"join","code":"abcd"}')).toEqual({ t: "join", code: "ABCD" });
     expect(parseClientMsg(JSON.stringify({ t: "create", mode: "race", course: "phewa", laps: 9, start: "kathmandu", isPublic: true })))
-      .toEqual({ t: "create", mode: "race", course: "phewa", laps: 5, start: "kathmandu", isPublic: true, difficulty: "pilot", teams: false });
+      .toEqual({ t: "create", mode: "race", course: "phewa", laps: 5, start: "kathmandu", isPublic: true, difficulty: "pilot", teams: false, missiles: 4 });
     expect(parseClientMsg(JSON.stringify({ t: "st", ts: 1, d: st(5) }))).toEqual({ t: "st", ts: 1, d: st(5) });
     expect(parseClientMsg(JSON.stringify({ t: "chat", text: "  hi\u0007 there " }))).toEqual({ t: "chat", text: "hi  there" });
   });

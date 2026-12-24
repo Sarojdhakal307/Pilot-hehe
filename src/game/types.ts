@@ -1,3 +1,4 @@
+import type { AircraftId, SkinId } from "./aircraft/catalog";
 // Shared types between the engine (src/game) and the React shell. No React or Three imports here.
 
 export type GameMode = "mission" | "score" | "free" | "race" | "combat" | "dogfight";
@@ -69,6 +70,9 @@ export interface Settings {
   hints: boolean;
   startLocation: StartLocation;
   tutorialDone: boolean;
+  /** Hangar: the aircraft type and paint scheme to fly. */
+  aircraft: AircraftId;
+  skin: SkinId;
 }
 
 export interface FlightRecord {
@@ -202,6 +206,20 @@ export interface CombatTelemetry {
   gunSolution: boolean;
   /** Battle status line: wave and bandits left, team score or kills (from the server, once a second). */
   status: string;
+  /** Missiles each jet carries in this room. */
+  missileLoad: number;
+  /** Our missiles in flight (screen position, distance to their target, seconds to impact). */
+  shots: MissileTrack[];
+}
+
+export interface MissileTrack {
+  id: number;
+  x: number;
+  y: number;
+  visible: boolean;
+  target: string;
+  dist: number;
+  tti: number;
 }
 
 export interface RaceTelemetry {

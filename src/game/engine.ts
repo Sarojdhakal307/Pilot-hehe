@@ -20,6 +20,8 @@ import { PostFX } from "./effects/postfx";
 import { Aircraft } from "./physics/flight";
 import { msToKmh, speedOfSound } from "./physics/aero";
 import { JetModel } from "./aircraft/jetModel";
+import { EnvProbe } from "./effects/envmap";
+import { AIRCRAFT, type AircraftId, type SkinId } from "./aircraft/catalog";
 import { CameraRig } from "./camera/cameraRig";
 import { Input } from "./input/input";
 import { AudioSystem } from "./audio/audio";
@@ -167,7 +169,11 @@ export class Engine {
   private runwayFx: Runways | null = null;
   private beacons: Beacons | null = null;
   private post: PostFX | null = null;
+  private envProbe: EnvProbe | null = null;
+  private envAcc = 0;
   private jet = new JetModel();
+  /** National accent on a jet of our own (others see us in our player colour). */
+  private static readonly OWN_ACCENT = 0xc8102e;
   private gates = new Gates();
   private remotes: RemotePlayers;
   private remoteExplosion: Explosion | null = null;
@@ -256,6 +262,7 @@ export class Engine {
   constructor(opts: EngineOptions) {
     this.opts = opts;
     this.settings = opts.settings;
+    this.setLook(opts.settings.aircraft, opts.settings.skin, Engine.OWN_ACCENT);
     this.quality = new QualityManager(opts.settings.quality, opts.isMobile);
     this.rig = new CameraRig(1);
     this.remotes = new RemotePlayers((at) => {
@@ -290,6 +297,7 @@ export class Engine {
     window.addEventListener("pointerup", this.onCanvasPointerUp);
 
     this.scene.fog = this.env.fog;
+    this.envProbe = new EnvProbe(this.renderer, this.env);
     this.scene.add(this.env.sunLight, this.env.sunLight.target, this.env.hemiLight, this.rig.camera);
     this.env.setTheme(this.settings.worldTheme, true);
     this.input.applySettings(this.settings);
@@ -355,6 +363,7 @@ export class Engine {
     this.combat?.dispose();
     this.detachNet();
     this.post?.dispose();
+    this.envProbe?.dispose();
     if (this.renderer) {
       this.renderer.dispose();
       this.renderer.forceContextLoss();
@@ -446,6 +455,10 @@ export class Engine {
       this.post.blur = 0;
     }
     if (s.worldTheme !== this.env.theme) this.env.setTheme(s.worldTheme);
+    if (s.aircraft !== prev.aircraft || s.skin !== prev.skin) {
+      this.net?.setPlane(s.aircraft, s.skin);
+      this.syncSeat();
+    }
     if (s.view !== this.rig.mode && (this.state === "playing" || this.state === "paused")) this.rig.setMode(s.view, this.ac.pos);
   }
 
@@ -771,6 +784,27 @@ export class Engine {
 
   // ---------------------------------------------------------------- crews
 
+  /** Hangar: orbit the camera around our jet (menu background only). */
+  setShowcase(on: boolean): void {
+    this.rig.setShowcase(on, this.renderPos);
+  }
+
+  /** Builds the jet we fly (or ride in) for an aircraft type and paint, and flies it with that type's performance. */
+  private setLook(aircraft: AircraftId, skin: SkinId, accent: number): void {
+    if (this.jet.aircraft !== aircraft || this.jet.skinKey !== skin) {
+      const old = this.jet;
+      const next = new JetModel({ aircraft, skin, accent });
+      next.group.visible = old.group.visible;
+      next.group.position.copy(old.group.position);
+      next.group.quaternion.copy(old.group.quaternion);
+      if (old.group.parent) old.group.parent.add(next.group);
+      old.group.removeFromParent();
+      old.dispose();
+      this.jet = next;
+    } else this.jet.setLivery(accent);
+    this.ac.spec = AIRCRAFT[aircraft].spec;
+  }
+
   /** Reads our seat (pilot / weapons) and formation from the room. */
   private syncSeat(): void {
     const net = this.net, seat = this.seat;
@@ -779,7 +813,7 @@ export class Engine {
     if (!net || !me || !jet) {
       seat.aboard = false; seat.flying = true; seat.weapons = true; seat.owner = -1;
       this.crewRequest = null;
-      this.jet.setLivery(0xc8102e);
+      this.setLook(this.settings.aircraft, this.settings.skin, Engine.OWN_ACCENT);
     } else {
       seat.aboard = jet.seat2 !== null;
       seat.owner = jet.slot;
@@ -787,7 +821,8 @@ export class Engine {
       seat.weapons = jet.gunner === net.slot;
       if (!seat.aboard) this.crewRequest = null;
       // the shared jet wears its owner's colours; a jet of our own keeps the national livery
-      this.jet.setLivery(jet.slot === net.slot ? 0xc8102e : jet.color);
+      if (jet.slot === net.slot) this.setLook(this.settings.aircraft, this.settings.skin, Engine.OWN_ACCENT);
+      else this.setLook(jet.aircraft, jet.skin, jet.color);
       const name = (s: number) => net.room?.players.find((q) => q.slot === s)?.name ?? "";
       this.crewTm.pilot = name(jet.flyer);
       this.crewTm.wso = name(jet.gunner);
@@ -1001,6 +1036,7 @@ export class Engine {
     if (this.net === net) return;
     this.detachNet();
     this.net = net;
+    net.setPlane(this.settings.aircraft, this.settings.skin);
     const sync = () => {
       if (net.room) this.remotes.setPlayers(net.room.players, net.jetSlot);
       else this.remotes.clear();
@@ -1643,6 +1679,14 @@ export class Engine {
     const env = this.env, ac = this.ac;
     env.update(dt, this.time);
     const p = env.params;
+    // reflections on jets: re-check the sky a couple of times a second (it only re-bakes on change)
+    this.envAcc += dt;
+    if (this.envProbe && (this.envAcc > 0.5 || !this.scene.environment)) {
+      this.envAcc = 0;
+      this.scene.environment = this.envProbe.update();
+    }
+    // the environment map now carries the sky light; the hemisphere light only fills in a little
+    if (this.scene.environment) env.hemiLight.intensity = 0.55;
     // re-bake terrain shadows when the light has moved (rarely, and not mid-transition)
     const threshold = env.theme === "auto" ? 9 * DEG : 2.5 * DEG;
     if (this.time - this.lastRebake > 3 && env.bakedSun.angleTo(env.uniforms.uSunDir.value) > threshold) {
@@ -1896,6 +1940,12 @@ export class Engine {
     this.events.emit("contextLost", true);
   };
   private onContextRestored = () => {
+    // render-target contents don't survive a lost context: bake the reflections again
+    if (this.renderer && this.envProbe) {
+      this.envProbe.dispose();
+      this.envProbe = new EnvProbe(this.renderer, this.env);
+      this.scene.environment = null;
+    }
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
     this.events.emit("contextLost", false);

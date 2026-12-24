@@ -53,6 +53,9 @@ export function MainMenu({ settings, stats, onPlay, onFree, onMissions, onGuide,
         <span>{t("best", L)}: <b className="text-white">{stats.highScore.toLocaleString()}</b></span>
         <span>{t("discovered", L)}: <b className="text-white">{stats.himalsDiscovered.length}/{HIMALS.length}</b></span>
         <span>{t("flights", L)}: <b className="text-white">{stats.flights}</b></span>
+        {/* a full page load, so the game releases WebGL, audio and its socket */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+        <a href="/" className="ml-auto underline-offset-4 hover:text-white hover:underline">← Himal Jet home</a>
       </div>
     </div>
   );

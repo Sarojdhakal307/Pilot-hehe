@@ -1,0 +1,38 @@
+import Link from "next/link";
+import { SiteNav } from "@/components/site/SiteNav";
+
+// The root layout locks the body for the full-screen game; the public pages scroll inside .site instead.
+export default function SiteLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return (
+    <div className="site">
+      <a href="#main" className="site-skip">Skip to content</a>
+      <SiteNav />
+      <main id="main">{children}</main>
+      <footer className="site-footer">
+        <div className="site-wrap grid gap-8 py-12 md:grid-cols-[1.4fr_1fr_1fr]">
+          <div>
+            <div className="flex items-center gap-2.5 font-black"><span className="site-logo" aria-hidden>▲</span> Himal Jet</div>
+            <p className="mt-3 max-w-sm text-sm text-[var(--muted)]">
+              A browser flight game over a real-elevation map of Nepal. No download, no install required. It runs on phones, laptops and desktops.
+            </p>
+          </div>
+          <nav aria-label="Footer" className="grid content-start gap-2 text-sm">
+            <span className="site-eyebrow">Explore</span>
+            <a href="/play" className="site-footlink">Play</a>
+            <Link href="/guide" className="site-footlink">Flight guide</Link>
+            <Link href="/leaderboard" className="site-footlink">Leaderboard</Link>
+          </nav>
+          <div className="grid content-start gap-2 text-sm text-[var(--muted)]">
+            <span className="site-eyebrow">Credits</span>
+            <span>
+              Elevation: Terrain Tiles on AWS by Mapzen/Tilezen, derived from SRTM (
+              <a className="underline" href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">attribution</a>).
+            </span>
+            <span>The hostile force in combat modes is fictional.</span>
+          </div>
+        </div>
+        <div className="site-wrap"><div className="border-t border-white/10 py-5 text-xs text-[var(--muted)]">© {new Date().getFullYear()} Himal Jet</div></div>
+      </footer>
+    </div>
+  );
+}

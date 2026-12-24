@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   compress: true,
+  // invite links from before the game moved to /play (the query string is carried over)
+  redirects: async () => [{ source: "/", has: [{ type: "query", key: "room" }], destination: "/play", permanent: false }],
   headers: async () => [
     {
       // terrain data is versioned by filename, so it can be cached forever

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Action, Settings, TouchGroup, ViewMode, WorldThemeId } from "@/game/types";
-import { DEFAULT_BINDINGS, defaultSettings } from "@/game/settings";
+import { DEFAULT_BINDINGS, defaultSettings, keyName } from "@/game/settings";
 import { Input } from "@/game/input/input";
 import { t } from "../i18n";
 import { ScreenFrame, Tabs, Row, Toggle, Slider, Select, ConfirmDialog } from "./common";
@@ -17,10 +17,7 @@ const ACTION_LABELS: Record<Action, string> = {
   controls: "Crew: swap seats / accept", radio: "Radio: push to talk (all jets)", intercom: "Intercom: push to talk (crew)",
 };
 
-export const keyName = (code: string) =>
-  code.replace(/^Key/, "").replace(/^Digit/, "").replace("ArrowUp", "↑").replace("ArrowDown", "↓").replace("ArrowLeft", "←").replace("ArrowRight", "→")
-    .replace("ShiftLeft", "L-Shift").replace("ShiftRight", "R-Shift").replace("ControlLeft", "L-Ctrl").replace("ControlRight", "R-Ctrl")
-    .replace("Equal", "+").replace("Minus", "−").replace("Escape", "Esc");
+export { keyName };
 
 export function SettingsScreen({ settings, isTouch, onChange, onBack, onEditLayout, onCapture }: {
   settings: Settings; isTouch: boolean; onChange: (s: Settings) => void; onBack: () => void; onEditLayout: () => void; onCapture: (on: boolean) => void;

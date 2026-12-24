@@ -264,7 +264,7 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
   const allReady = others.every((p) => p.ready);
   const battle = isBattleMode(room.mode);
   const seats = crewAllowed(room.mode) && (room.mode === "free" || room.phase === "lobby" || room.phase === "results");
-  const link = typeof location !== "undefined" ? `${location.origin}/?room=${room.code}` : "";
+  const link = typeof location !== "undefined" ? `${location.origin}/play?room=${room.code}` : "";
   const copy = async () => {
     try {
       if (navigator.share && /Mobi|Android/i.test(navigator.userAgent)) await navigator.share({ title: "Himal Jet", url: link });

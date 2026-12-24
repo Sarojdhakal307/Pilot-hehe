@@ -29,6 +29,12 @@ export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   intercom: ["KeyB"],
 };
 
+/** Short label for a KeyboardEvent.code, for key hints. */
+export const keyName = (code: string) =>
+  code.replace(/^Key/, "").replace(/^Digit/, "").replace("ArrowUp", "↑").replace("ArrowDown", "↓").replace("ArrowLeft", "←").replace("ArrowRight", "→")
+    .replace("ShiftLeft", "L-Shift").replace("ShiftRight", "R-Shift").replace("ControlLeft", "L-Ctrl").replace("ControlRight", "R-Ctrl")
+    .replace("Equal", "+").replace("Minus", "−").replace("Escape", "Esc");
+
 export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
   return {
     quality: "auto",

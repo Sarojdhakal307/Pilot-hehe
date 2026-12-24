@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
     name: "Himal Jet — Nepal Flight Game",
     short_name: "Himal Jet",
     description: "Fly a fighter jet low over a real-elevation map of Nepal and visit the great himals.",
-    start_url: "/",
+    start_url: "/play",
     scope: "/",
     display: "fullscreen",
     orientation: "landscape",

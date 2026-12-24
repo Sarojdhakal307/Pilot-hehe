@@ -311,6 +311,7 @@ select option { background: #111a33; color: #fff; }
 .site-page { padding: 3rem 0 6rem; min-height: 70vh; }
 .site-card { position: relative; padding: 1.5rem; border-radius: 1.1rem; background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.02)); border: 1px solid rgba(255, 255, 255, 0.09); box-shadow: 0 20px 40px -28px rgba(0, 0, 0, 0.8); transition: transform 0.35s cubic-bezier(.2,.8,.2,1), border-color 0.3s, background 0.3s; overflow: hidden; }
 article.site-card:hover { transform: translateY(-4px); border-color: rgba(255, 255, 255, 0.18); background: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.025)); }
+.site-mode { border-top: 3px solid var(--mode); background: linear-gradient(180deg, color-mix(in srgb, var(--mode) 12%, transparent), rgba(255, 255, 255, 0.02) 60%); }
 .site-icon { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 0.8rem; font-size: 1.25rem; color: var(--gold); background: radial-gradient(circle at 30% 25%, rgba(255, 197, 49, 0.25), rgba(255, 197, 49, 0.05)); border: 1px solid rgba(255, 197, 49, 0.25); }
 @supports (animation-timeline: view()) {
   .site-reveal { animation: site-reveal linear both; animation-timeline: view(); animation-range: entry 0% entry 40%; }
@@ -384,6 +385,8 @@ article.site-card:hover { transform: translateY(-4px); border-color: rgba(255, 2
 .site-footer { border-top: 1px solid rgba(255, 255, 255, 0.07); background: #050a18; }
 .site-footlink { color: var(--muted); transition: color 0.2s; }
 .site-footlink:hover { color: var(--text); }
+.site-social { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 0.6rem; color: var(--muted); background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); transition: color 0.2s, background 0.2s, transform 0.2s; }
+.site-social:hover { color: #fff; background: rgba(255, 255, 255, 0.12); transform: translateY(-2px); }
 
 }
 

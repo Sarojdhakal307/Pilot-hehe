@@ -64,7 +64,7 @@ describe("room lifecycle", () => {
     const a = fakeConn("Ama"), b = fakeConn("Bikash");
     mgr.connect(a); mgr.connect(b);
     expect(last(a, "welcome")!.you.name).toBe("Ama");
-    mgr.handle(a, { t: "create", mode: "race", course: "phewa", laps: 1, start: "pokhara-air", isPublic: true });
+    mgr.handle(a, { t: "create", mode: "race", course: "phewa", laps: 1, start: "pokhara-air", isPublic: true, difficulty: "pilot", teams: false });
     const code = roomOf(a).code;
     expect(code).toMatch(/^[A-HJ-NP-Z]{4}$/);
     mgr.handle(b, { t: "join", code });
@@ -124,7 +124,7 @@ describe("room lifecycle", () => {
   it("gives no gate credit for teleports", () => {
     const a = fakeConn("Solo");
     mgr.connect(a);
-    mgr.handle(a, { t: "create", mode: "race", course: "valley", laps: 1, start: "kathmandu", isPublic: false });
+    mgr.handle(a, { t: "create", mode: "race", course: "valley", laps: 1, start: "kathmandu", isPublic: false, difficulty: "pilot", teams: false });
     mgr.handle(a, { t: "start" });
     now += COUNTDOWN_MS;
     mgr.tick();
@@ -140,7 +140,7 @@ describe("room lifecycle", () => {
   it("migrates the host and late joiners spectate", () => {
     const a = fakeConn("A1"), b = fakeConn("B2"), c = fakeConn("C3");
     for (const x of [a, b, c]) mgr.connect(x);
-    mgr.handle(a, { t: "create", mode: "race", course: "phewa", laps: 1, start: "pokhara-air", isPublic: true });
+    mgr.handle(a, { t: "create", mode: "race", course: "phewa", laps: 1, start: "pokhara-air", isPublic: true, difficulty: "pilot", teams: false });
     const code = roomOf(a).code;
     mgr.handle(b, { t: "join", code });
     mgr.handle(b, { t: "ready", ready: true });
@@ -163,7 +163,7 @@ describe("room lifecycle", () => {
   it("rate-limits states and chat", () => {
     const a = fakeConn("Spam");
     mgr.connect(a);
-    mgr.handle(a, { t: "create", mode: "free", course: "phewa", laps: 1, start: "pokhara-air", isPublic: false });
+    mgr.handle(a, { t: "create", mode: "free", course: "phewa", laps: 1, start: "pokhara-air", isPublic: false, difficulty: "pilot", teams: false });
     for (let i = 0; i < 10; i++) mgr.handle(a, { t: "chat", text: `hi ${i}` });
     expect(a.inbox.filter((m) => m.t === "chat")).toHaveLength(4);
     expect(last(a, "error")!.message).toMatch(/too fast/);
@@ -183,7 +183,7 @@ describe("room lifecycle", () => {
   it("broadcasts snapshots and closes empty rooms", () => {
     const a = fakeConn("S1"), b = fakeConn("S2");
     mgr.connect(a); mgr.connect(b);
-    mgr.handle(a, { t: "create", mode: "free", course: "phewa", laps: 1, start: "pokhara-air", isPublic: true });
+    mgr.handle(a, { t: "create", mode: "free", course: "phewa", laps: 1, start: "pokhara-air", isPublic: true, difficulty: "pilot", teams: false });
     mgr.handle(b, { t: "join", code: roomOf(a).code });
     mgr.handle(a, { t: "st", ts: now, d: tuple([100, 2000, 100]) });
     now += 50;

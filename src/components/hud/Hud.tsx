@@ -237,12 +237,28 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
             const arrow = Math.abs(rel) < 15 ? "▲" : rel > 0 ? (rel > 120 ? "▼" : "▶") : (rel < -120 ? "▼" : "◀");
             const d = ft ? `${(tm.nearest.dist / 1609).toFixed(0)} mi` : `${(tm.nearest.dist / 1000).toFixed(0)} km`;
             n.nearest.textContent = `${arrow} ${tm.nearest.name} ${d}`;
+          } else if (tm.combat?.active && tm.combat.alive) {
+            // the nearest enemy: which way to turn and how far
+            let best: { name: string; d: number; brg: number } | null = null;
+            for (const c of engine.mapContacts()) {
+              if (c.kind !== "enemy" && c.kind !== "leader") continue;
+              const d = Math.hypot(c.x - tm.x, c.z - tm.z);
+              if (!best || d < best.d) best = { name: c.name, d, brg: (Math.atan2(c.x - tm.x, -(c.z - tm.z)) * 180) / Math.PI };
+            }
+            if (best) {
+              const rel = ((best.brg - hdg + 540) % 360) - 180;
+              const arrow = Math.abs(rel) < 15 ? "▲" : rel > 0 ? (rel > 120 ? "▼" : "▶") : (rel < -120 ? "▼" : "◀");
+              const d = ft ? `${(best.d / 1609).toFixed(1)} mi` : `${(best.d / 1000).toFixed(1)} km`;
+              n.nearest.textContent = `${arrow} ${best.name.toUpperCase()} ${d}`;
+            } else n.nearest.textContent = "";
           } else n.nearest.textContent = "";
           n.fps.textContent = s.showFps ? `${tm.fps.toFixed(0)} fps · ${engine.debugInfo()}` : "";
         }
         if (mapAcc >= 0.1 && mapImg) {
           mapAcc = 0;
-          drawMinimap(mm, mapImg, engine.places, engine.visited, tm.x, tm.z, hdg, 14000, hudColor, goodColor);
+          // in combat the minimap zooms out so the fight fits; enemies outside stay pinned to the rim
+          const range = tm.combat?.active ? 22000 : 14000;
+          drawMinimap(mm, mapImg, engine.places, engine.visited, tm.x, tm.z, hdg, range, hudColor, goodColor, engine.mapContacts(), performance.now() % 500 < 300);
         }
       },
     };

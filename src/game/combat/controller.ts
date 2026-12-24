@@ -5,8 +5,10 @@ import { FLAG_CRASHED, FLAG_SMOKE } from "../net/protocol";
 import type { NetClient } from "../net/client";
 import type { AudioSystem } from "../audio/audio";
 import { CombatFx } from "./effects";
-import { BANDIT, ENT_BANDIT, ENT_ID_BASE, ENT_MISSILE, FLARES, GUN, HOSTILE_FORCE, JET_HP, MISSILE, RESPAWN_MS } from "./weapons";
-import type { CombatMarker, CombatTelemetry } from "../types";
+import { ENT_BANDIT, ENT_ID_BASE, ENT_MISSILE, FLAG_LEADER, FLARES, GUN, HOSTILE_FORCE, JET_HP, MISSILE, RESPAWN_MS } from "./weapons";
+import { DOGFIGHT_KILLS } from "./weapons";
+import { TEAMS, TEAM_KILLS, chapterFor } from "./campaign";
+import type { CombatMarker, CombatTelemetry, MapContact } from "../types";
 
 export type BattleKind = "combat" | "dogfight";
 export type { CombatMarker, CombatTelemetry };
@@ -26,13 +28,16 @@ export interface CombatHost {
   nameOf(id: number): string;
 }
 
-interface BanditJet { id: number; jet: JetModel; pos: THREE.Vector3; quat: THREE.Quaternion; vel: THREE.Vector3; has: boolean; crashed: boolean; live: boolean; hp: number }
+/** hp is a percentage (0..100) as sent by the server. */
+interface BanditJet { id: number; jet: JetModel; pos: THREE.Vector3; quat: THREE.Quaternion; vel: THREE.Vector3; has: boolean; crashed: boolean; live: boolean; hp: number; leader: boolean }
 
 const _pose: Pose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, speed: 0, throttle: 0, flags: 0 };
 const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3(), _q = new THREE.Quaternion(), _up = new THREE.Vector3();
 const _vel = { x: 0, y: 0, z: 0 };
 const NO_SURFACES = { aileron: 0, elevator: 0, rudder: 0 };
-const MAX_MARKERS = 16;
+const MAX_MARKERS = 20;
+/** Friendly jets get a HUD marker inside this range (enemies always do). */
+const FRIEND_MARKER_RANGE = 12000;
 
 /**
  * Everything combat on the browser side: AI jets and missiles on screen (from snapshots), the
@@ -46,7 +51,7 @@ export class CombatController {
   readonly tm: CombatTelemetry = {
     active: false, mode: "combat", hp: JET_HP, alive: true, respawnIn: 0, ammo: GUN.ammo, missiles: MISSILE.count, flares: FLARES.count,
     weapons: true, lock: "none", lockProgress: 0, targetName: "", targetDist: 0, warning: 0, warnBearing: 0,
-    bore: { x: 0, y: 0, visible: false }, pipper: { x: 0, y: 0, visible: false }, hitMarker: 0, damage: 0,
+    bore: { x: 0, y: 0, visible: false }, pipper: { x: 0, y: 0, visible: false }, hitMarker: 0, damage: 0, status: "", gunSolution: false,
   };
   private bandits = new Map<number, BanditJet>();
   private launches = new Map<number, { by: number; target: number }>();
@@ -76,6 +81,7 @@ export class CombatController {
     const tm = this.tm;
     tm.active = true;
     tm.mode = mode;
+    tm.status = "";
     this.rearm();
     const net = this.host.net;
     const mine = () => net.jetSlot;
@@ -117,6 +123,18 @@ export class CombatController {
       net.events.on("mdone", ({ id, x, y, z }) => {
         this.launches.delete(id);
         this.fx.explode(_v.set(x, y, z));
+      }),
+      net.events.on("bstat", (b) => {
+        if (mode === "combat") {
+          tm.status = b.wave === 0 ? "STAND BY" : b.bandits > 0 ? `WAVE ${b.wave}/${b.waves} · ${b.bandits} BANDIT${b.bandits === 1 ? "" : "S"} LEFT`
+            : b.wave >= b.waves ? "SKY CLEAR" : `WAVE ${b.wave}/${b.waves} CLEAR · NEXT WAVE INBOUND`;
+        } else if (b.teamKills) {
+          tm.status = `${TEAMS[0].name.toUpperCase()} ${b.teamKills[0]}  –  ${b.teamKills[1]} ${TEAMS[1].name.toUpperCase()} · FIRST TO ${TEAM_KILLS}`;
+        } else {
+          const me = b.board.find((r) => r.slot === net.slot);
+          const top = b.board.reduce((m, r) => Math.max(m, r.kills), 0);
+          tm.status = `KILLS ${me?.kills ?? 0} · LEADER ${top} · FIRST TO ${DOGFIGHT_KILLS}`;
+        }
       }),
       net.events.on("flare", ({ jet }) => {
         const p = this.poseOf(jet);
@@ -177,7 +195,17 @@ export class CombatController {
     return out.set(0, 0, 0);
   }
 
-  /** Ids we may shoot: bandits in co-op, every other jet in a dogfight. */
+  /** Is another jet (owner slot) on our side? Co-op: everyone. Team dogfight: our team. Free-for-all: nobody. */
+  friendly(slot: number): boolean {
+    const net = this.host.net, room = net.room;
+    if (!room || slot === net.jetSlot) return true;
+    if (room.mode !== "dogfight") return true;
+    if (!room.teams) return false;
+    const team = (s: number) => room.players.find((p) => p.slot === s)?.team ?? -1;
+    return team(slot) === team(net.jetSlot);
+  }
+
+  /** Ids we may shoot: bandits in co-op, the other team (or everyone) in a dogfight. */
   private hostiles(out: number[]): number[] {
     out.length = 0;
     if (this.tm.mode === "combat") {
@@ -185,7 +213,7 @@ export class CombatController {
     } else {
       const net = this.host.net, mine = net.jetSlot;
       for (const p of net.room?.players ?? []) {
-        if (p.crewOf !== null || p.slot === mine) continue;
+        if (p.crewOf !== null || p.slot === mine || this.friendly(p.slot)) continue;
         const st = net.players.get(p.slot);
         if (st && st.hp > 0 && this.host.remotePose(p.slot)) out.push(p.slot);
       }
@@ -193,6 +221,42 @@ export class CombatController {
     return out;
   }
   private hostileIds: number[] = [];
+
+  /** Living friendly jets (owner slots), not counting ours. */
+  private friends(out: number[]): number[] {
+    out.length = 0;
+    const net = this.host.net, mine = net.jetSlot;
+    for (const p of net.room?.players ?? []) {
+      if (p.crewOf !== null || p.slot === mine || !this.friendly(p.slot)) continue;
+      const st = net.players.get(p.slot);
+      if (st && st.hp > 0 && this.host.remotePose(p.slot)) out.push(p.slot);
+    }
+    return out;
+  }
+  private friendIds: number[] = [];
+
+  /** Bandit name: the leader carries the chapter's leader title. */
+  banditName(id: number): string | null {
+    const b = this.bandits.get(id);
+    if (!b?.leader) return null;
+    const room = this.host.net.room;
+    return room ? chapterFor(room.start).leader : "Talon Lead";
+  }
+
+  /** Everything worth a dot on the map: enemy jets/bandits and missiles in flight (friends come from the engine). */
+  contacts(out: MapContact[]): void {
+    if (!this.tm.active) return;
+    for (const b of this.bandits.values()) {
+      if (!b.live || !b.has) continue;
+      out.push({ id: b.id, x: b.pos.x, z: b.pos.z, heading: Math.atan2(b.vel.x, -b.vel.z), kind: b.leader ? "leader" : "enemy", name: this.host.nameOf(b.id), color: 0xff4a3d });
+    }
+    const net = this.host.net, t = net.serverNow() - INTERP_DELAY_MS;
+    for (const [id, l] of this.launches) {
+      const e = net.entities.get(id);
+      if (!e || !e.buffer.sample(t, _pose)) continue;
+      out.push({ id, x: _pose.x, z: _pose.z, heading: 0, kind: l.target === net.jetSlot ? "threat" : "missile", name: "", color: 0xffa31a });
+    }
+  }
 
   // ------------------------------------------------------------ actions (weapons seat)
 
@@ -324,6 +388,9 @@ export class CombatController {
     tm.lockProgress = this.lockT / MISSILE.lockTime;
     _v.copy(own.pos).addScaledVector(_f, 1000);
     this.project(_v, cam, vw, vh, tm.bore);
+    // gun cue: the boresight sits on the lead pipper while the target is in range (a forgiving window)
+    tm.gunSolution = tm.pipper.visible && tm.bore.visible && tm.targetDist > 0 && tm.targetDist < GUN.range
+      && Math.hypot(tm.pipper.x - tm.bore.x, tm.pipper.y - tm.bore.y) < Math.max(26, (GUN.hitRadius / tm.targetDist) * (vh / 1.2) + 14);
     const tone = weapons && tm.alive ? lock : "none";
     if (tone !== this.toneState) { this.toneState = tone; this.host.audio.setLockTone(tone); }
 
@@ -360,7 +427,7 @@ export class CombatController {
     tm.warnBearing = bearing;
     this.host.audio.setMissileWarning(tm.alive ? warn : 0);
 
-    this.updateMarkers(cam, vw, vh, own.pos, hostiles);
+    this.updateMarkers(cam, vw, vh, own.pos, hostiles, this.friends(this.friendIds));
   }
 
   private project(p: THREE.Vector3, cam: THREE.PerspectiveCamera, vw: number, vh: number, out: { x: number; y: number; visible: boolean }): void {
@@ -381,7 +448,7 @@ export class CombatController {
       if (!b) {
         const jet = new JetModel(HOSTILE_FORCE.livery);
         this.group.add(jet.group);
-        b = { id: e.id, jet, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), vel: new THREE.Vector3(), has: false, crashed: false, live: false, hp: BANDIT.hp };
+        b = { id: e.id, jet, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), vel: new THREE.Vector3(), has: false, crashed: false, live: false, hp: 100, leader: false };
         this.bandits.set(e.id, b);
       }
       b.hp = e.hp;
@@ -391,6 +458,7 @@ export class CombatController {
       if (!b.has || b.pos.distanceToSquared(_v) > 400 * 400) { b.pos.copy(_v); b.quat.copy(_q); b.has = true; }
       else { const k = 1 - Math.exp(-dt * 30); b.pos.lerp(_v, k); b.quat.slerp(_q, k); }
       if (e.buffer.velocity(t, _vel)) b.vel.set(_vel.x, _vel.y, _vel.z);
+      b.leader = (_pose.flags & FLAG_LEADER) !== 0;
       const crashed = (_pose.flags & FLAG_CRASHED) !== 0;
       if (crashed && !b.crashed) this.fx.explode(b.pos);
       b.crashed = crashed;
@@ -400,7 +468,7 @@ export class CombatController {
       if (b.live && (_pose.flags & FLAG_SMOKE)) {
         _w.set(0, 0.4, 7).applyQuaternion(b.quat).add(b.pos);
         _up.set(0, 1, 0).applyQuaternion(b.quat);
-        this.fx.damageSmoke(b.id, _w, _up, b.hp < BANDIT.hp * 0.25 ? 1 : 0.6, dt);
+        this.fx.damageSmoke(b.id, _w, _up, b.hp < 25 ? 1 : 0.6, dt);
       }
       if (!b.jet.group.visible) continue;
       b.jet.group.position.copy(b.pos);
@@ -424,7 +492,7 @@ export class CombatController {
     }
   }
 
-  private updateMarkers(cam: THREE.PerspectiveCamera, vw: number, vh: number, ownPos: THREE.Vector3, hostiles: number[]): void {
+  private updateMarkers(cam: THREE.PerspectiveCamera, vw: number, vh: number, ownPos: THREE.Vector3, hostiles: number[], friends: number[]): void {
     let n = 0;
     const put = (id: number, kind: CombatMarker["kind"], pos: THREE.Vector3, hp: number) => {
       if (n >= MAX_MARKERS) return;
@@ -451,8 +519,14 @@ export class CombatController {
     for (const id of hostiles) {
       const p = this.poseOf(id);
       if (!p) continue;
-      const hp = id >= ENT_ID_BASE ? (this.bandits.get(id)?.hp ?? 0) / BANDIT.hp : (this.host.net.players.get(id)?.hp ?? 0) / JET_HP;
-      put(id, id >= ENT_ID_BASE ? "bandit" : "enemy", p.pos, hp);
+      const hp = id >= ENT_ID_BASE ? (this.bandits.get(id)?.hp ?? 0) / 100 : (this.host.net.players.get(id)?.hp ?? 0) / JET_HP;
+      put(id, id >= ENT_ID_BASE ? "bandit" : "enemy", p.pos, Math.min(1, hp));
+    }
+    // friends last, so enemies always get a marker first; only fairly close friends, to keep the HUD clean
+    for (const id of friends) {
+      const p = this.poseOf(id);
+      if (!p || p.pos.distanceTo(ownPos) > FRIEND_MARKER_RANGE) continue;
+      put(id, "friend", p.pos, Math.min(1, (this.host.net.players.get(id)?.hp ?? 0) / JET_HP));
     }
     for (let i = n; i < MAX_MARKERS; i++) this.markers[i].id = -1;
   }

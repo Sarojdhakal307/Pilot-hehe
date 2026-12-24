@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { SiteNav } from "@/components/site/SiteNav";
+import { DeveloperCredit } from "@/components/site/Social";
 
 // The root layout locks the body for the full-screen game; the public pages scroll inside .site instead.
 export default function SiteLayout({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -19,7 +20,7 @@ export default function SiteLayout({ children }: Readonly<{ children: React.Reac
           <nav aria-label="Footer" className="grid content-start gap-2 text-sm">
             <span className="site-eyebrow">Explore</span>
             <a href="/play" className="site-footlink">Play</a>
-            <Link href="/guide" className="site-footlink">Flight guide</Link>
+            <Link href="/guide" className="site-footlink">Help & guide</Link>
             <Link href="/leaderboard" className="site-footlink">Leaderboard</Link>
           </nav>
           <div className="grid content-start gap-2 text-sm text-[var(--muted)]">
@@ -31,7 +32,12 @@ export default function SiteLayout({ children }: Readonly<{ children: React.Reac
             <span>The hostile force in combat modes is fictional.</span>
           </div>
         </div>
-        <div className="site-wrap"><div className="border-t border-white/10 py-5 text-xs text-[var(--muted)]">© {new Date().getFullYear()} Himal Jet</div></div>
+        <div className="site-wrap">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/10 py-5 text-xs text-[var(--muted)]">
+            <span>© {new Date().getFullYear()} Himal Jet</span>
+            <DeveloperCredit />
+          </div>
+        </div>
       </footer>
     </div>
   );

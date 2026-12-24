@@ -9,7 +9,11 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   compress: true,
   // invite links from before the game moved to /play (the query string is carried over)
-  redirects: async () => [{ source: "/", has: [{ type: "query", key: "room" }], destination: "/play", permanent: false }],
+  redirects: async () => [
+    { source: "/", has: [{ type: "query", key: "room" }], destination: "/play", permanent: false },
+    // the help page lives at /guide
+    { source: "/help", destination: "/guide", permanent: false },
+  ],
   headers: async () => [
     {
       // terrain data is versioned by filename, so it can be cached forever

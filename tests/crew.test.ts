@@ -43,7 +43,7 @@ function room(mode: "free" | "combat" | "dogfight" | "race", n: number) {
   const mgr = makeManager();
   const conns = Array.from({ length: n }, (_, i) => fakeConn(["Ama", "Bikash", "Chandra", "Dawa"][i]));
   for (const c of conns) mgr.connect(c);
-  mgr.handle(conns[0], { t: "create", mode, course: "phewa", laps: 1, start: "pokhara-air", isPublic: false });
+  mgr.handle(conns[0], { t: "create", mode, course: "phewa", laps: 1, start: "pokhara-air", isPublic: false, difficulty: "pilot", teams: false });
   const code = roomOf(conns[0]).code;
   for (const c of conns.slice(1)) mgr.handle(c, { t: "join", code });
   return { mgr, conns };
@@ -247,5 +247,47 @@ describe("battle rooms", () => {
     mgr.tick();
     expect(last(c, "bstat")!.board.map((r) => r.slot).sort()).toEqual([0, 1, 2]);
     expect(last(c, "bstat")!.board.find((r) => r.slot === 1)!.jet).toBe(0);
+  });
+  it("team dogfights: balanced teams, switching in the lobby, crews fly for their pilot's team", () => {
+    const { mgr, conns: [a, b, c, d] } = room("dogfight", 4);
+    expect(roomOf(a).teams).toBe(false);
+    expect(roomOf(a).players.every((p) => p.team === -1)).toBe(true);
+    mgr.handle(a, { t: "config", course: "phewa", laps: 1, start: "lukla", isPublic: false, difficulty: "pilot", teams: true });
+    const r = roomOf(a);
+    expect(r.teams).toBe(true);
+    expect(r.start).toBe("lukla");
+    expect(r.players.filter((p) => p.team === 0)).toHaveLength(2);
+    expect(r.players.filter((p) => p.team === 1)).toHaveLength(2);
+    // switch team
+    const bTeam = roomOf(b).players.find((p) => p.slot === 1)!.team;
+    mgr.handle(b, { t: "team", team: 1 - bTeam });
+    expect(roomOf(b).players.find((p) => p.slot === 1)!.team).toBe(1 - bTeam);
+    // a crew member shows their pilot's team and can't switch alone
+    mgr.handle(d, { t: "board", owner: 2 });
+    const r2 = roomOf(d);
+    expect(r2.players.find((p) => p.slot === 3)!.team).toBe(r2.players.find((p) => p.slot === 2)!.team);
+    mgr.handle(d, { t: "team", team: 0 });
+    expect(last(d, "error")!.message).toMatch(/pilot's team/i);
+    // the battle reports team scores
+    for (const x of [b, c, d]) mgr.handle(x, { t: "ready", ready: true });
+    mgr.handle(a, { t: "start" });
+    now += COUNTDOWN_MS + 1000;
+    mgr.tick();
+    expect(last(a, "bstat")!.teamKills).toEqual([0, 0]);
+  });
+
+  it("Strike rooms carry the difficulty; a solo host can start alone", () => {
+    const mgr = makeManager();
+    const a = fakeConn("Ama");
+    mgr.connect(a);
+    mgr.handle(a, { t: "create", mode: "combat", course: "phewa", laps: 1, start: "everest-air", isPublic: false, difficulty: "ace", teams: false });
+    expect(roomOf(a).difficulty).toBe("ace");
+    mgr.handle(a, { t: "start" });
+    expect(roomOf(a).phase).toBe("countdown");
+    // older clients without the new fields still parse, with defaults
+    expect(parseClientMsg(JSON.stringify({ t: "config", course: "phewa", laps: 1, start: "kathmandu", isPublic: true })))
+      .toMatchObject({ difficulty: "pilot", teams: false });
+    expect(parseClientMsg(JSON.stringify({ t: "create", mode: "combat", course: "phewa", laps: 1, start: "kathmandu", isPublic: true, difficulty: "godlike" }))).toBeNull();
+    expect(parseClientMsg(JSON.stringify({ t: "team", team: 2 }))).toBeNull();
   });
 });

@@ -1,7 +1,6 @@
 "use client";
 
-import { useState } from "react";
-import type { GameMode, RunSummary, Settings, StartLocation, Stats, WorldThemeId, ViewMode } from "@/game/types";
+import type { RunSummary, Settings, Stats, WorldThemeId, ViewMode } from "@/game/types";
 import { HIMALS } from "@/game/himals/himals";
 import { t } from "../i18n";
 import { ScreenFrame } from "./common";
@@ -10,9 +9,18 @@ import { COURSES, type CourseId } from "@/game/race/courses";
 import { formatRaceTime } from "../hud/Hud";
 import { MEDAL_ICON, medalFor } from "./race";
 
-export function MainMenu({ settings, stats, onPlay, onFree, onMissions, onGuide, onHistory, onSettings, onRace, onOnline, onBoards, onAccount, account }: {
-  settings: Settings; stats: Stats; onPlay: () => void; onFree: () => void; onMissions: () => void; onGuide: () => void; onHistory: () => void; onSettings: () => void;
-  onRace: () => void; onOnline: () => void; onBoards: () => void; onAccount: () => void;
+export type MenuMode = "explore" | "race" | "strike" | "dogfight";
+
+const MENU_MODES: Array<{ id: MenuMode; icon: string; label: string; line: string; color: string }> = [
+  { id: "explore", icon: "🏔", label: "Explore", line: "Free flight, find the himals, score low", color: "#2bb673" },
+  { id: "race", icon: "🏁", label: "Race", line: "5 courses, solo or live", color: "#f5a623" },
+  { id: "strike", icon: "⚔", label: "Strike", line: "Story missions vs the Black Talon", color: "#dc143c" },
+  { id: "dogfight", icon: "✈", label: "Dogfight", line: "Pilots vs pilots, teams or all-out", color: "#2f6fe0" },
+];
+
+export function MainMenu({ settings, stats, onMode, onGuide, onHistory, onSettings, onOnline, onBoards, onAccount, account }: {
+  settings: Settings; stats: Stats; onMode: (m: MenuMode) => void; onGuide: () => void; onHistory: () => void; onSettings: () => void;
+  onOnline: () => void; onBoards: () => void; onAccount: () => void;
   /** Signed-in name and colour, if any. */
   account: { name: string; color: number; guest: boolean } | null;
 }) {
@@ -30,15 +38,19 @@ export function MainMenu({ settings, stats, onPlay, onFree, onMissions, onGuide,
           </h1>
           <p className="mt-2 max-w-md text-base text-white/85 drop-shadow sm:text-lg">{t("tagline", L)}</p>
         </div>
-        <nav className="flex max-w-sm flex-col gap-2.5 whitespace-nowrap" aria-label="Main menu">
+        <nav className="flex max-w-xl flex-col gap-2.5" aria-label="Main menu">
           <div className="grid grid-cols-2 gap-2.5">
-            <button type="button" className="btn btn-primary h-14 text-lg" onClick={onPlay}>✈ {t("play", L)}</button>
-            <button type="button" className="btn btn-primary h-14 text-lg" style={{ background: "var(--accent-2)" }} onClick={onOnline}>👥 {t("multiplayer", L)}</button>
+            {MENU_MODES.map((m, i) => (
+              <button key={m.id} type="button" onClick={() => onMode(m.id)}
+                className="menu-mode btn h-auto flex-col items-start gap-0.5 px-4 py-3 text-left"
+                style={{ borderColor: `color-mix(in srgb, ${m.color} 55%, transparent)`, background: `linear-gradient(135deg, color-mix(in srgb, ${m.color} 28%, rgba(8,14,34,0.85)), rgba(8,14,34,0.75))`, animationDelay: `${i * 60}ms` }}>
+                <span className="text-lg font-black">{m.icon} {m.label}</span>
+                <span className="text-xs font-normal whitespace-normal text-white/75">{m.line}</span>
+              </button>
+            ))}
           </div>
-          <div className="menu-grid grid grid-cols-2 gap-2.5">
-            <button type="button" className="btn" onClick={onRace}>🏁 {t("race", L)}</button>
-            <button type="button" className="btn" onClick={onFree}>{t("freeFlight", L)}</button>
-            <button type="button" className="btn" onClick={onMissions}>{t("missions", L)}</button>
+          <div className="menu-grid grid grid-cols-3 gap-2 whitespace-nowrap">
+            <button type="button" className="btn" onClick={onOnline}>👥 Rooms</button>
             <button type="button" className="btn" onClick={onBoards}>🏆 {t("leaderboards", L)}</button>
             <button type="button" className="btn" onClick={onGuide}>{t("guide", L)}</button>
             <button type="button" className="btn" onClick={onHistory}>{t("history", L)}</button>
@@ -58,56 +70,6 @@ export function MainMenu({ settings, stats, onPlay, onFree, onMissions, onGuide,
         <a href="/" className="ml-auto underline-offset-4 hover:text-white hover:underline">← Himal Jet home</a>
       </div>
     </div>
-  );
-}
-
-const MODES: Array<[GameMode, "modeMission" | "modeScore" | "modeFree", "modeMissionDesc" | "modeScoreDesc" | "modeFreeDesc"]> = [
-  ["score", "modeScore", "modeScoreDesc"],
-  ["mission", "modeMission", "modeMissionDesc"],
-  ["free", "modeFree", "modeFreeDesc"],
-];
-const STARTS: Array<[StartLocation, "startKathmandu" | "startLukla" | "startPokhara" | "startEverest"]> = [
-  ["kathmandu", "startKathmandu"], ["lukla", "startLukla"], ["pokhara-air", "startPokhara"], ["everest-air", "startEverest"],
-];
-
-export function ModeSelect({ settings, initialMode, stats, onBack, onStart, onStartChange }: {
-  settings: Settings; initialMode: GameMode; stats: Stats; onBack: () => void;
-  onStart: (mode: GameMode, start: StartLocation, tutorial: boolean) => void; onStartChange: (s: StartLocation) => void;
-}) {
-  const L = settings.language;
-  const [mode, setMode] = useState<GameMode>(initialMode);
-  const [tutorial, setTutorial] = useState(!settings.tutorialDone);
-  const start = settings.startLocation;
-  return (
-    <ScreenFrame title={t("takeOff", L)} onBack={onBack} backLabel={t("back", L)}
-      footer={<button type="button" className="btn btn-primary h-14 w-full text-lg" onClick={() => onStart(tutorial ? "free" : mode, tutorial ? "kathmandu" : start, tutorial)}>✈ {t("takeOff", L)}</button>}>
-      <h3 className="field-label mb-2 uppercase tracking-wider">{t("mode", L)}</h3>
-      <div className="mb-5 grid gap-2">
-        {MODES.map(([m, label, desc]) => (
-          <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m}
-            className="rounded-xl border p-3 text-left transition-colors"
-            style={{ borderColor: mode === m ? "var(--accent)" : "var(--border)", background: mode === m ? "color-mix(in srgb, var(--accent) 14%, transparent)" : "var(--panel-2)" }}>
-            <div className="font-bold">{t(label, L)}</div>
-            <div className="field-label">{t(desc, L)}</div>
-            {m === "mission" && <div className="mt-1 text-xs" style={{ color: "var(--gold)" }}>{t("discovered", L)}: {stats.himalsDiscovered.length}/{HIMALS.length}</div>}
-          </button>
-        ))}
-      </div>
-      <h3 className="field-label mb-2 uppercase tracking-wider">{t("start", L)}</h3>
-      <div className="mb-5 grid grid-cols-2 gap-2">
-        {STARTS.map(([s, label]) => (
-          <button key={s} type="button" onClick={() => onStartChange(s)} aria-pressed={start === s}
-            className="rounded-xl border p-3 text-left text-sm font-semibold"
-            style={{ borderColor: start === s ? "var(--accent-2)" : "var(--border)", background: start === s ? "color-mix(in srgb, var(--accent-2) 16%, transparent)" : "var(--panel-2)" }}>
-            {s.endsWith("air") ? "☁ " : "🛫 "}{t(label, L)}
-          </button>
-        ))}
-      </div>
-      <label className="flex cursor-pointer items-center gap-3 rounded-xl border p-3" style={{ borderColor: "var(--border)" }}>
-        <input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={tutorial} onChange={(e) => setTutorial(e.target.checked)} />
-        <span className="text-sm font-semibold">{t("tutorialOffer", L)}</span>
-      </label>
-    </ScreenFrame>
   );
 }
 

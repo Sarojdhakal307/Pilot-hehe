@@ -11,7 +11,8 @@ import { t } from "./i18n";
 import { Splash } from "./ui/Splash";
 import { Hud } from "./hud/Hud";
 import { TouchControls } from "./touch/TouchControls";
-import { MainMenu, ModeSelect, PauseMenu, GameOver } from "./ui/menus";
+import { MainMenu, PauseMenu, GameOver, type MenuMode } from "./ui/menus";
+import { ExploreSelect, StrikeSelect, DogfightSelect, loadStrikeProgress, saveStrikeWin, type StrikeProgress } from "./ui/modes";
 import { SettingsScreen } from "./ui/SettingsScreen";
 import { GuideScreen } from "./ui/GuideScreen";
 import { HistoryScreen } from "./ui/HistoryScreen";
@@ -21,14 +22,19 @@ import { OnlineHub, Lobby, NetResults, BattleResults, VoicePanel, type ChatLine,
 import { AccountScreen, LeaderboardScreen } from "./ui/account";
 import { api, ApiError, type Me } from "./net/api";
 import { NetClient, type NetStatus } from "@/game/net/client";
-import { isBattleMode, normalizeRoomCode, type BattleRow, type RaceResult, type RoomInfo, type RoomListing, type RoomMode } from "@/game/net/protocol";
+import { isBattleMode, normalizeRoomCode, type BattleRow, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomOptions } from "@/game/net/protocol";
+import { chapterFor, type Difficulty } from "@/game/combat/campaign";
 import { VoiceSystem } from "@/game/net/voice";
 import { HOSTILE_FORCE } from "@/game/combat/weapons";
 import { COURSES, type CourseId } from "@/game/race/courses";
 import { raceKey } from "@/game/storage/storage";
 
 type Screen = "loading" | "menu" | "modes" | "settings" | "guide" | "history" | "game" | "pause" | "gameover" | "replay" | "layout" | "error"
-  | "race" | "online" | "lobby" | "netresults" | "account" | "boards";
+  | "race" | "online" | "lobby" | "netresults" | "account" | "boards" | "strike" | "dogfight";
+
+/** Something to do on the game server once connected (the player may first have to pick a name). */
+type NetAction = { kind: "create"; mode: RoomMode; opts: RoomOptions; solo: boolean } | { kind: "quick"; mode: RoomMode };
+interface BattleOutcome { results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number; winner: number | null; teamKills: [number, number] | null }
 
 type LastRun = { kind: "run"; mode: GameMode; start: StartLocation } | { kind: "race"; course: CourseId; laps: number };
 
@@ -50,7 +56,7 @@ export default function GameApp() {
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [mapOpen, setMapOpen] = useState(false);
   const [tutorial, setTutorial] = useState(false);
-  const [initialMode, setInitialMode] = useState<GameMode>("score");
+  const [strikeProgress, setStrikeProgress] = useState<StrikeProgress>(loadStrikeProgress);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [contextLost, setContextLost] = useState(false);
   const [canReplay, setCanReplay] = useState(false);
@@ -67,16 +73,20 @@ export default function GameApp() {
   const [rooms, setRooms] = useState<RoomListing[]>([]);
   const [chat, setChat] = useState<ChatLine[]>([]);
   const [netResults, setNetResults] = useState<{ results: RaceResult[]; course: string } | null>(null);
-  const [battleResults, setBattleResults] = useState<{ results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number } | null>(null);
+  const [battleResults, setBattleResults] = useState<BattleOutcome | null>(null);
   const [crewReq, setCrewReq] = useState<{ from: number; flyer: number; gunner: number } | null>(null);
   const [voice, setVoice] = useState<VoiceSystem | null>(null);
   const [netError, setNetError] = useState<string | null>(null);
   const [netBusy, setNetBusy] = useState(false);
   const [accountFrom, setAccountFrom] = useState<Screen>("menu");
   const pendingJoin = useRef<string | null>(null);
+  const pendingNet = useRef<NetAction | null>(null);
+  /** A solo Strike room: start it as soon as it exists, and come back to the Strike menu afterwards. */
+  const soloStrike = useRef<"starting" | "flying" | null>(null);
   const racingStart = useRef<number | null>(null);
   const onRoomRef = useRef<(r: RoomInfo | null, net: NetClient) => void>(() => {});
   const goOnlineRef = useRef<() => void>(() => {});
+  const runPendingRef = useRef<(net: NetClient) => void>(() => {});
   const refreshRooms = useCallback(() => netRef.current?.list(), []);
   const portrait = useMediaQuery("(orientation: portrait)");
 
@@ -236,6 +246,7 @@ export default function GameApp() {
       const code = pendingJoin.current;
       pendingJoin.current = null;
       if (code) net.join(code);
+      else runPendingRef.current(net);
     });
     net.events.on("room", (r) => {
       setRoom(r);
@@ -253,6 +264,11 @@ export default function GameApp() {
     net.events.on("error", (msg) => {
       setNetBusy(false);
       setNetError(msg);
+      if (soloStrike.current) {
+        // a solo mission that couldn't start: show the room so the player sees what happened
+        soloStrike.current = null;
+        setScreen(net.room ? "lobby" : "online");
+      }
       if (latest.current.screen === "game") toast(msg, "info");
     });
     net.events.on("left", (reason) => { toast(reason, "info"); sys(reason); });
@@ -273,7 +289,11 @@ export default function GameApp() {
       setNetResults({ results: r.results, course: r.course });
     });
     // battles: results, kill feed and wave calls
-    net.events.on("battle", (b) => setBattleResults({ results: b.results, mode: b.mode, victory: b.victory, waves: b.waves }));
+    net.events.on("battle", (b) => {
+      setBattleResults({ results: b.results, mode: b.mode, victory: b.victory, waves: b.waves, winner: b.winner, teamKills: b.teamKills });
+      const r = net.room;
+      if (b.mode === "combat" && b.victory && r) setStrikeProgress(saveStrikeWin(r.start, r.difficulty));
+    });
     const nameOf = (id: number | null) => {
       if (id === null) return "Terrain";
       if (id >= 100) return `${HOSTILE_FORCE.name} ${HOSTILE_FORCE.callsigns[id % HOSTILE_FORCE.callsigns.length]}`;
@@ -291,7 +311,10 @@ export default function GameApp() {
       toast(`${nameOf(k.by)} ${how} ${nameOf(k.victim)}`, k.victim === mineJet ? "info" : k.by === mineJet ? "himal" : "hint");
     });
     net.events.on("wave", (w) => {
-      if (latest.current.screen === "game") toast(`WAVE ${w.wave}/${w.waves}: ${w.count} ${HOSTILE_FORCE.name} fighters inbound`, "himal");
+      const leader = w.wave === w.waves && net.room ? chapterFor(net.room.start).leader : null;
+      if (latest.current.screen === "game") {
+        toast(leader ? `FINAL WAVE: the ${leader} leads ${w.count - 1} fighters in. Follow the red arrows!` : `WAVE ${w.wave}/${w.waves}: ${w.count} ${HOSTILE_FORCE.name} fighters inbound`, "himal");
+      }
       sys(`Wave ${w.wave} of ${w.waves}`);
     });
     net.events.on("crewreq", (r) => {
@@ -356,6 +379,31 @@ export default function GameApp() {
     if (m?.user) { setNetBusy(true); net.connect(); }
   }, [getNet, refreshMe]);
 
+  /** Do something on the game server (create or quick-join a room), connecting first if needed. */
+  const execNet = useCallback((net: NetClient, a: NetAction) => {
+    setNetBusy(true);
+    setNetError(null);
+    if (a.kind === "create") net.send({ t: "create", mode: a.mode, ...a.opts });
+    else net.quick(a.mode);
+  }, []);
+  const runNet = useCallback((a: NetAction) => {
+    soloStrike.current = a.kind === "create" && a.solo ? "starting" : null;
+    engine?.audio.unlock();
+    // solo Strike stays on its menu while the room is made; everything else goes through the hub to the lobby
+    if (!soloStrike.current) setScreen("online");
+    const net = netRef.current;
+    if (net?.connected) { execNet(net, a); return; }
+    pendingNet.current = a;
+    void goOnline();
+  }, [engine, execNet, goOnline]);
+  useEffect(() => {
+    runPendingRef.current = (net) => {
+      const a = pendingNet.current;
+      pendingNet.current = null;
+      if (a) execNet(net, a);
+    };
+  }, [execNet]);
+
   /** Nickname entered in the hub: guest account (with a database) or a temporary name (without). */
   const identify = useCallback(async (name: string) => {
     const net = getNet();
@@ -383,7 +431,8 @@ export default function GameApp() {
     setNetResults(null);
     setBattleResults(null);
     setMapOpen(false);
-    setScreen("online");
+    setScreen(soloStrike.current ? "strike" : "online");
+    soloStrike.current = null;
     void wake.current.release();
   }, [engine]);
 
@@ -405,6 +454,12 @@ export default function GameApp() {
       }
       const meP = r.players.find((p) => p.slot === net.slot);
       if (isBattleMode(r.mode)) {
+        if (r.phase === "lobby" && soloStrike.current === "starting" && r.hostSlot === net.slot && r.players.length === 1) {
+          // solo Strike: no lobby, straight into the countdown
+          soloStrike.current = "flying";
+          net.start();
+          return;
+        }
         if (r.phase === "lobby") {
           racingStart.current = null;
           if (sc === "online" || sc === "netresults" || sc === "game" || sc === "pause") {
@@ -414,12 +469,14 @@ export default function GameApp() {
           }
         } else if ((r.phase === "countdown" || r.phase === "battle") && r.startAt && racingStart.current !== r.startAt) {
           racingStart.current = r.startAt;
-          const owners = r.players.filter((p) => p.crewOf === null);
           const jet = meP?.crewOf ?? net.slot;
+          // spawn order: teams spawn on opposite sides of the ring (slots 0-3 and 4-7)
+          const myTeam = r.players.find((p) => p.slot === jet)?.team ?? -1;
+          const owners = r.players.filter((p) => p.crewOf === null && (myTeam < 0 || p.team === myTeam));
           eng.audio.unlock();
           if (device.touch) void enterImmersive(latest.current.settings.orientation === "landscape");
           eng.startBattle({
-            mode: r.mode as "combat" | "dogfight", start: r.start, index: Math.max(0, owners.findIndex((p) => p.slot === jet)),
+            mode: r.mode as "combat" | "dogfight", start: r.start, index: Math.max(0, owners.findIndex((p) => p.slot === jet)) + (myTeam > 0 ? 4 : 0),
             startAt: r.startAt, clock: () => net.serverNow(),
           });
           setBattleResults(null);
@@ -608,7 +665,7 @@ export default function GameApp() {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "Escape" || engine.input.capturing) return;
       if (screen === "settings" || screen === "guide") setScreen(returnTo);
-      else if (screen === "history" || screen === "modes" || screen === "race" || screen === "boards" || screen === "online") setScreen("menu");
+      else if (screen === "history" || screen === "modes" || screen === "race" || screen === "boards" || screen === "online" || screen === "strike" || screen === "dogfight") setScreen("menu");
       else if (screen === "account") setScreen(accountFrom);
       else if (screen === "layout") setScreen("settings");
       else if (screen === "replay") { engine.stopReplay(); setScreen("gameover"); }
@@ -663,21 +720,32 @@ export default function GameApp() {
 
       {screen === "menu" && (
         <MainMenu settings={settings} stats={save.stats}
-          onPlay={() => { setInitialMode("score"); setScreen("modes"); }}
-          onFree={() => { setInitialMode("free"); setScreen("modes"); }}
-          onMissions={() => { setInitialMode("mission"); setScreen("modes"); }}
+          onMode={(m: MenuMode) => { engine?.audio.click(); setScreen(m === "explore" ? "modes" : m); }}
           onGuide={() => openOverlay("guide", "menu")}
           onHistory={() => setScreen("history")}
           onSettings={() => openOverlay("settings", "menu")}
-          onRace={() => setScreen("race")}
           onOnline={() => void goOnline()}
           onBoards={() => { void refreshMe(); setScreen("boards"); }}
           onAccount={() => { void refreshMe(); setAccountFrom("menu"); setScreen("account"); }}
           account={me?.user ? { name: me.user.name, color: me.user.color, guest: me.user.guest } : null} />
       )}
       {screen === "modes" && (
-        <ModeSelect settings={settings} stats={save.stats} initialMode={initialMode} onBack={() => setScreen("menu")}
-          onStartChange={(s) => updateSettings((x) => ({ ...x, startLocation: s }))} onStart={startRun} />
+        <ExploreSelect settings={settings} stats={save.stats} onBack={() => setScreen("menu")}
+          onStartChange={(s) => updateSettings((x) => ({ ...x, startLocation: s }))}
+          // Explore = the mission rules (score, himal beams, bonus for all ten); the tutorial flies the forgiving free mode
+          onSolo={(start, tut) => startRun(tut ? "free" : "mission", start, tut)}
+          onTogether={(start) => runNet({ kind: "create", mode: "free", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams: false } })} />
+      )}
+      {screen === "strike" && (
+        <StrikeSelect settings={settings} progress={strikeProgress} busy={netBusy} onBack={() => setScreen("menu")}
+          onSolo={(start, difficulty) => runNet({ kind: "create", mode: "combat", solo: true, opts: { course: "phewa", laps: 1, start, isPublic: false, difficulty, teams: false } })}
+          onSquad={(start, difficulty) => runNet({ kind: "create", mode: "combat", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty, teams: false } })}
+          onJoin={() => runNet({ kind: "quick", mode: "combat" })} />
+      )}
+      {screen === "dogfight" && (
+        <DogfightSelect settings={settings} busy={netBusy} onBack={() => setScreen("menu")}
+          onQuick={() => runNet({ kind: "quick", mode: "dogfight" })}
+          onCreate={(start, teams) => runNet({ kind: "create", mode: "dogfight", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams } })} />
       )}
       {screen === "settings" && engine && (
         <SettingsScreen settings={settings} isTouch={device.touch} onBack={() => setScreen(returnTo)}
@@ -728,7 +796,7 @@ export default function GameApp() {
           onIdentify={(n) => void identify(n)}
           onAccount={() => { setAccountFrom("online"); setScreen("account"); }}
           onQuick={(m) => { setNetBusy(true); setNetError(null); netRef.current?.quick(m); }}
-          onCreate={(o) => { setNetBusy(true); setNetError(null); netRef.current?.send({ t: "create", ...o }); }}
+          onCreate={(mode, o) => { setNetBusy(true); setNetError(null); netRef.current?.send({ t: "create", mode, ...o }); }}
           onJoin={(c) => { setNetBusy(true); setNetError(null); netRef.current?.join(c); }}
           onRefresh={refreshRooms}
           onBack={() => { setScreen("menu"); }} />
@@ -737,7 +805,8 @@ export default function GameApp() {
         <Lobby settings={settings} room={room} slot={slot} status={netStatus} chat={chat}
           crewReq={crewReq} voice={voice} voiceOn={settings.voice.enabled} crew={crewActions} onVoice={setVoiceOn}
           onReady={(r) => netRef.current?.ready(r)}
-          onConfig={(c, l, st, pub) => netRef.current?.send({ t: "config", course: c, laps: l, start: st, isPublic: pub })}
+          onConfig={(o) => netRef.current?.send({ t: "config", ...o })}
+          onTeam={(team) => netRef.current?.send({ t: "team", team })}
           onStart={() => netRef.current?.start()}
           onLeave={leaveRoom}
           onChat={(text) => netRef.current?.chat(text)}
@@ -745,7 +814,8 @@ export default function GameApp() {
       )}
       {screen === "netresults" && room && battleResults && (
         <BattleResults settings={settings} results={battleResults.results} victory={battleResults.victory} mode={battleResults.mode}
-          waves={battleResults.waves} slot={slot} isHost={room.hostSlot === slot}
+          waves={battleResults.waves} start={room.start} difficulty={room.difficulty as Difficulty}
+          winnerTeam={battleResults.winner} teamKills={battleResults.teamKills} slot={slot} isHost={room.hostSlot === slot}
           onRematch={() => netRef.current?.rematch()} onLeave={leaveRoom} />
       )}
       {screen === "netresults" && room && netResults && !battleResults && (

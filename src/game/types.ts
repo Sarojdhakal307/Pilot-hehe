@@ -148,6 +148,18 @@ export interface FormationTelemetry {
   locked: boolean;
 }
 
+/** A dot on the minimap / big map: another jet, a bandit or a missile. */
+export interface MapContact {
+  id: number;
+  x: number;
+  z: number;
+  /** Radians, 0 = north (-Z), clockwise. */
+  heading: number;
+  kind: "friend" | "enemy" | "leader" | "missile" | "threat";
+  name: string;
+  color: number;
+}
+
 export interface CombatMarker {
   id: number;
   kind: "bandit" | "enemy" | "friend";
@@ -186,6 +198,10 @@ export interface CombatTelemetry {
   pipper: { x: number; y: number; visible: boolean };
   hitMarker: number;
   damage: number;
+  /** The nose is on the lead pipper inside gun range: firing now hits. */
+  gunSolution: boolean;
+  /** Battle status line: wave and bandits left, team score or kills (from the server, once a second). */
+  status: string;
 }
 
 export interface RaceTelemetry {

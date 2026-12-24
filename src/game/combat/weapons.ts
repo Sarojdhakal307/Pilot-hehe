@@ -1,6 +1,8 @@
 // Combat rules shared by the browser (HUD, effects, prediction) and the game server (authority).
 // Units: metres, seconds, m/s, radians. Damage is in hit points out of JET_HP.
 
+import { DIFFICULTY, type DifficultyDef } from "./campaign";
+
 export const JET_HP = 100;
 /** After being shot down: time before the jet can respawn. */
 export const RESPAWN_MS = 4000;
@@ -16,8 +18,8 @@ export const GUN = {
   muzzleSpeed: 1050,
   range: 1400,
   damage: 5,
-  /** Hit sphere around a jet (wingspan ~10 m plus a little forgiveness for the 20 Hz states). */
-  hitRadius: 10,
+  /** Hit sphere around a jet: wingspan ~10 m plus generous forgiveness, so a pipper on the target hits. */
+  hitRadius: 16,
   ammo: 600,
   /** Round-to-round dispersion (rad, 1 sigma). */
   spread: 0.0045,
@@ -29,11 +31,11 @@ export const MISSILE = {
   /** Seconds between launches from one jet. */
   cooldown: 1.6,
   /** Radar lock: target inside this cone (rad from the nose) and range. */
-  lockCone: 30 * (Math.PI / 180),
-  lockRange: 9000,
+  lockCone: 40 * (Math.PI / 180),
+  lockRange: 10000,
   minRange: 350,
   /** Seconds of steady tone before the lock is good. */
-  lockTime: 1.1,
+  lockTime: 0.7,
   /** Seeker loses the target outside this cone (rad off the missile's nose). */
   seekerCone: 55 * (Math.PI / 180),
   boost: 3.2, // s of motor burn
@@ -55,25 +57,28 @@ export const FLARES = {
   cooldown: 0.8,
 };
 
-/** AI ("bandit") jets in co-op combat. Difficulty rises with the wave. */
+/** AI ("bandit") jets in Strike. Difficulty rises with the wave and the chosen level. */
 export const BANDIT = {
   hp: 70,
   cruise: 235,
   dash: 290,
   /** Turn performance: sustained G grows with the wave. */
-  g: (wave: number) => Math.min(7.5, 5 + wave * 0.5),
+  g: (wave: number, d: DifficultyDef = DIFFICULTY.pilot) => Math.max(3.5, Math.min(8.5, 5 + wave * 0.5 + d.g)),
   /** Gun: aim error (rad) shrinks with the wave. */
-  aimError: (wave: number) => Math.max(0.012, 0.035 - wave * 0.004),
-  missiles: (wave: number) => (wave >= 2 ? 2 : 0),
+  aimError: (wave: number, d: DifficultyDef = DIFFICULTY.pilot) => Math.max(0.012, 0.035 - wave * 0.004) * d.aim,
+  missiles: (wave: number, d: DifficultyDef = DIFFICULTY.pilot) => (wave >= d.missileWave ? 2 : 0),
   gunRange: 900,
   minAgl: 260,
   ceiling: 9500,
 };
+/** The leader who joins a chapter's final wave: tougher, sharper and carrying more missiles. */
+export const LEADER = { hp: 2.5, g: 1, aim: 0.8, missiles: 4 };
 
+/** The longest chapter; the per-room wave count comes from the chapter (see campaign.ts). */
 export const COMBAT_WAVES = 5;
-/** Bandits in a wave for a given number of player jets. */
-export function waveSize(wave: number, jets: number): number {
-  return Math.min(10, 1 + wave + Math.floor(Math.max(0, jets - 1) * 0.75));
+/** Bandits in a wave for a given number of player jets (the leader comes on top of these). */
+export function waveSize(wave: number, jets: number, d: DifficultyDef = DIFFICULTY.pilot): number {
+  return Math.max(1, Math.min(10, 1 + wave + Math.floor(Math.max(0, jets - 1) * 0.75) + d.size));
 }
 export const WAVE_BREAK_MS = 9000;
 export const COMBAT_TIME_LIMIT_MS = 15 * 60_000;
@@ -84,6 +89,9 @@ export const SCORE = { kill: 100, assist: 40, wave: 150, death: -25 };
 
 /** The fictional hostile force flown by the AI. */
 export const HOSTILE_FORCE = { name: "Black Talon", livery: 0x3a3f46, callsigns: ["Viper", "Razor", "Fang", "Ghost", "Talon", "Hex", "Kestrel", "Shade", "Onyx", "Vandal"] };
+
+/** Bandit entity flag: this one is the wave leader. */
+export const FLAG_LEADER = 64;
 
 /** Snapshot entity kinds (see protocol `EntEntry`). */
 export const ENT_BANDIT = 1, ENT_MISSILE = 2;

@@ -2,7 +2,8 @@ import { describe, expect, it, beforeEach } from "vitest";
 import { Battle } from "../src/server/game/battle";
 import { loadServerTerrain } from "../src/server/game/terrain";
 import { rng } from "../src/game/combat/kinematics";
-import { GUN, JET_HP, MISSILE, RESPAWN_MS, COMBAT_WAVES, ENT_ID_BASE } from "../src/game/combat/weapons";
+import { BANDIT, GUN, JET_HP, MISSILE, RESPAWN_MS, COMBAT_WAVES, ENT_ID_BASE, FLAG_LEADER } from "../src/game/combat/weapons";
+import { CHAPTERS, TEAM_KILLS } from "../src/game/combat/campaign";
 import { FLAG_CRASHED, FLAG_RESPAWN, type ServerMsg, type StateTuple } from "../src/game/net/protocol";
 
 const ground = loadServerTerrain();
@@ -175,5 +176,93 @@ describe("battle: deaths, respawns and waves", () => {
     }
     expect(b.finished).toBe(true);
     expect(b.victory).toBe(true);
+  });
+});
+
+describe("battle: Strike chapters, difficulty and team dogfights", () => {
+  beforeEach(() => { now = 5_000_000; });
+
+  const strike = (start: "pokhara-air" | "everest-air", difficulty: "recruit" | "pilot" | "ace") => {
+    sent = [];
+    return new Battle({ now: () => now, ground, start, mode: "combat", difficulty, send: (m) => sent.push(m), rng: rng(3) }, now);
+  };
+  const clearWave = (b: Battle) => {
+    for (const bd of b.bandits.values()) bd.alive = false;
+    now += 50;
+    b.tick();
+    now += 20_000;
+    b.tick();
+  };
+
+  it("takes its wave count from the chapter and sends the leader with the final wave", () => {
+    const first = strike("pokhara-air", "pilot");
+    expect(first.waves).toBe(CHAPTERS[0].waves);
+    const last = strike("everest-air", "pilot");
+    expect(last.waves).toBe(CHAPTERS[3].waves);
+    last.setJets([{ owner: 0, crew: [0] }]);
+    now += 4100;
+    last.tick();
+    for (let w = 1; w < last.waves; w++) {
+      expect([...last.bandits.values()].some((bd) => bd.leader)).toBe(false);
+      clearWave(last);
+    }
+    expect(last.wave).toBe(last.waves);
+    const leaders = [...last.bandits.values()].filter((bd) => bd.leader && bd.alive);
+    expect(leaders).toHaveLength(1);
+    expect(leaders[0].name).toBe(CHAPTERS[3].leader);
+    expect(leaders[0].maxHp).toBeGreaterThan(BANDIT.hp * 2);
+    // the leader is flagged and its health goes out as a percentage
+    const e = last.entities(now).find((x) => x[0] === leaders[0].id)!;
+    expect(e[11] & FLAG_LEADER).toBeTruthy();
+    expect(e[12]).toBe(100);
+    clearWave(last);
+    expect(last.victory).toBe(true);
+  });
+
+  it("scales waves and enemy fire by difficulty", () => {
+    const sizes = (d: "recruit" | "pilot" | "ace") => {
+      const b = strike("pokhara-air", d);
+      b.setJets([{ owner: 0, crew: [0] }]);
+      now += 4100;
+      b.tick();
+      return { b, n: b.banditsAlive };
+    };
+    const r = sizes("recruit"), p = sizes("pilot"), a = sizes("ace");
+    expect(r.n).toBeLessThan(p.n);
+    expect(a.n).toBeGreaterThan(p.n);
+    // recruit bandits are slower to turn and miss more
+    const rb = [...r.b.bandits.values()][0], ab = [...a.b.bandits.values()][0];
+    expect(rb.g).toBeLessThan(ab.g);
+    expect(rb.aim).toBeGreaterThan(ab.aim);
+    expect(rb.missiles).toBe(0);
+    expect(ab.missiles).toBeGreaterThan(0);
+  });
+
+  it("team dogfight: no friendly fire, kills count for the team, first to the target wins", () => {
+    sent = [];
+    const team = (owner: number) => owner % 2;
+    const b = new Battle({ now: () => now, ground, start: "pokhara-air", mode: "dogfight", teamOf: team, send: (m) => sent.push(m), rng: rng(9) }, now);
+    b.setJets([{ owner: 0, crew: [0] }, { owner: 2, crew: [2] }, { owner: 1, crew: [1] }]);
+    const t0 = now;
+    // 0 shoots its teammate 2: no hits
+    let jets = [{ owner: 0, z0: 0 }, { owner: 2, z0: -600 }, { owner: 1, z0: -20000 }];
+    fly(b, jets, 1000, t0);
+    for (let i = 0; i < 10; i++) { b.gun(0, now); fly(b, jets, 100, t0); }
+    expect(of("hit").filter((h) => h.target === 2)).toHaveLength(0);
+    // 0 shoots enemy 1 until it's down: a kill for team 0
+    jets = [{ owner: 0, z0: 0 }, { owner: 1, z0: -600 }, { owner: 2, z0: -20000 }];
+    const t1 = now;
+    fly(b, jets, 1000, t1);
+    for (let i = 0; i < 40 && b.isAlive(1); i++) { b.gun(0, now); fly(b, jets, 100, t1); }
+    expect(b.isAlive(1)).toBe(false);
+    expect(b.teamKills).toEqual([1, 0]);
+    expect(b.rows([{ slot: 1, name: "B", color: 0, jet: 1 }])[0].team).toBe(1);
+    // reaching the target ends it with a winning team
+    b.teamKills[0] = TEAM_KILLS - 1;
+    now += RESPAWN_MS;
+    b.jetState(1, now, state(zAt(now, -600, t1), FLAG_RESPAWN));
+    for (let i = 0; i < 40 && b.isAlive(1); i++) { b.gun(0, now); fly(b, jets, 100, t1); }
+    expect(b.finished).toBe(true);
+    expect(b.winner).toBe(0);
   });
 });

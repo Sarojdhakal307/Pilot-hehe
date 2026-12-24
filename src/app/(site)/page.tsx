@@ -3,7 +3,8 @@ import Link from "next/link";
 import { Himalaya, JetGlyph } from "@/components/site/Himalaya";
 import { COURSES, COURSE_IDS } from "@/game/race/courses";
 import { HIMALS } from "@/game/himals/himals";
-import { COMBAT_WAVES, DOGFIGHT_KILLS, FLARES, GUN, MISSILE } from "@/game/combat/weapons";
+import { DOGFIGHT_KILLS, FLARES, GUN, MISSILE } from "@/game/combat/weapons";
+import { CHAPTERS, STORY, TEAMS, TEAM_KILLS } from "@/game/combat/campaign";
 import { MAX_PLAYERS } from "@/game/net/protocol";
 
 export const metadata: Metadata = {
@@ -21,12 +22,35 @@ const EVEREST = HIMALS.find((h) => h.id === "everest")?.height ?? 8849;
 const PEAKS = HIMALS.filter((h) => h.kind === "himal").sort((a, b) => b.height - a.height);
 const MIN_PEAK = 7000;
 
+const MODES: Array<{ icon: string; title: string; tag: string; color: string; body: string; points: string[] }> = [
+  {
+    icon: "🏔", title: "Explore", tag: "Solo or together", color: "#2bb673",
+    body: "Fly anywhere over Nepal and score points for flying low and fast. Golden beams lead you to the great himals.",
+    points: [`Find all ${HIMALS.filter((h) => h.kind === "himal").length} himals for a big bonus`, "Multiplier up to ×5 close to the ground", "With friends: share a jet, fly in formation, talk on the radio"],
+  },
+  {
+    icon: "🏁", title: "Race", tag: "Solo or live", color: "#f5a623",
+    body: `${COURSE_IDS.length} courses through valleys and gorges. Fly a time trial for the leaderboard, or race up to ${MAX_PLAYERS} pilots live.`,
+    points: ["Gold, silver and bronze times on every course", "The server checks every gate, so no shortcuts", "Crash and you respawn at the last gate"],
+  },
+  {
+    icon: "⚔", title: "Strike", tag: "Story · solo or squad", color: "#dc143c",
+    body: `The story campaign: ${CHAPTERS.length} chapters against the Black Talon, each ending with their leader in the final wave.`,
+    points: ["Recruit, Pilot and Ace difficulty", "Targets lock by themselves; a SHOOT cue tells you when the gun will hit", "Two to a jet: one flies, one runs the weapons"],
+  },
+  {
+    icon: "✈", title: "Dogfight", tag: "Pilots vs pilots", color: "#2f6fe0",
+    body: `${TEAMS[0].name} against ${TEAMS[1].name} to ${TEAM_KILLS} kills, or a free-for-all to ${DOGFIGHT_KILLS}. You're back in 4 seconds after being shot down.`,
+    points: ["Friends blue, enemies red on the HUD and minimap", "Enemies off the minimap stay pinned to its rim", "Lag-compensated hits, checked by the server"],
+  },
+];
+
 const FEATURES: Array<{ icon: string; title: string; body: string }> = [
   { icon: "⛰", title: "Real Nepal terrain", body: "Every ridge and valley comes from satellite elevation data. Summit heights are true to the metre. Distances are compressed so a flight takes minutes, not hours." },
   { icon: "✈", title: "A jet that feels heavy", body: "Lift, drag, stalls, G-load and afterburner, with a HUD, cockpit, chase and cinematic views. Keep your speed up and watch the G meter." },
   { icon: "◎", title: "Races through the gorges", body: `${COURSE_IDS.length} courses, from a gentle loop over Phewa Lake to a run up the Khumbu and over Sagarmatha. Race the clock alone or up to ${MAX_PLAYERS} pilots live.` },
-  { icon: "⚔", title: "Co-op strike", body: `Fly with friends against the fictional Black Talon air force. Survive ${COMBAT_WAVES} waves of bandits that get faster, turn harder and start firing missiles.` },
-  { icon: "✦", title: "Dogfight", body: `Free-for-all over a Himalayan arena. The first pilot to ${DOGFIGHT_KILLS} kills wins. Gun hits are checked on the server with lag compensation, so fair hits count.` },
+  { icon: "⚔", title: "A story campaign", body: `${CHAPTERS.length} Strike chapters against the fictional Black Talon air force, from Pokhara to Everest. Play alone or with a squad, as a Recruit, Pilot or Ace.` },
+  { icon: "✦", title: "Team dogfights", body: `${TEAMS[0].name} against ${TEAMS[1].name}, first to ${TEAM_KILLS} kills, or a free-for-all. Teammates show blue, enemies red, on the HUD and the map.` },
   { icon: "⇄", title: "Two-seat crews", body: "Climb into a friend's back seat as weapons officer. Swap pilot and gunner roles in mid-air with one key. Control hands over smoothly, at full speed." },
   { icon: "≡", title: "Formation autopilot", body: "Lock onto a lead jet and the autopilot holds your slot on the wing, right or left, near or far. Move the stick to break away at any time." },
   { icon: "◉", title: "Squad voice", body: "A crew intercom, an open channel for your formation, and a push-to-talk radio that crackles more with distance. A relay server keeps voice working on strict networks." },
@@ -94,33 +118,43 @@ export default function Home() {
       {/* ---------- modes ---------- */}
       <section id="modes" className="site-section site-band">
         <div className="site-wrap">
-          <SectionHead eyebrow="Game modes" title="Fly alone, or bring your squadron" />
-          <div className="mt-12 grid gap-6 lg:grid-cols-2">
-            <ModeList
-              title="Solo"
-              tag="Offline-ready"
-              items={[
-                ["Free flight", "No score, no pressure. Pick a start (Pokhara, Kathmandu, Lukla or high over Everest) and explore."],
-                ["Score attack", "Points every second you fly. The lower you are above the ground, the higher the multiplier, up to ×5, with combos for staying low."],
-                ["Mission", `Find all ${PEAKS.length} great himals. Golden beams and a minimap arrow guide you, and each discovery stays in your logbook.`],
-                ["Time trial", "Fly a race course against the clock. With an account, your best lap goes on the public leaderboard."],
-              ]}
-            />
-            <ModeList
-              title="Online"
-              tag={`Up to ${MAX_PLAYERS} pilots`}
-              items={[
-                ["Race", "Live races with a countdown, gate-by-gate positions and a podium. The server checks every gate, so no shortcuts."],
-                ["Free flight together", "An open sky for your group. Fly formation, take crew seats and talk on the radio."],
-                ["Co-op strike", `Everyone against the Black Talon: ${COMBAT_WAVES} waves of AI bandits that dodge, climb and shoot back.`],
-                ["Dogfight", `Every pilot for themselves. First to ${DOGFIGHT_KILLS} kills, with a 4-second respawn so you're back in the fight fast.`],
-              ]}
-            />
+          <SectionHead eyebrow="Four ways to fly" title="Explore, race, strike, dogfight" sub="Every mode works solo or with friends, on one continuous map of Nepal." />
+          <div className="mt-12 grid gap-4 md:grid-cols-2">
+            {MODES.map((m) => (
+              <article key={m.title} className="site-card site-reveal site-mode" style={{ ["--mode" as string]: m.color }}>
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-2xl font-black">{m.icon} {m.title}</h3>
+                  <span className="site-chip">{m.tag}</span>
+                </div>
+                <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">{m.body}</p>
+                <ul className="mt-4 grid gap-1.5 text-sm">
+                  {m.points.map((p) => <li key={p} className="site-tick text-[var(--text)]">{p}</li>)}
+                </ul>
+              </article>
+            ))}
           </div>
           <p className="mt-6 text-sm text-[var(--muted)]">
             Share a four-letter room code or a link, or use a quick-match button to drop straight into a public room. You can play as a guest. An
             account keeps your times and stats.
           </p>
+        </div>
+      </section>
+
+      {/* ---------- story ---------- */}
+      <section className="site-section">
+        <div className="site-wrap">
+          <SectionHead eyebrow="The story" title={STORY.title} sub={STORY.intro} />
+          <ol className="mt-12 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+            {CHAPTERS.map((c) => (
+              <li key={c.n} className="site-card site-reveal">
+                <div className="site-eyebrow">Chapter {c.n}</div>
+                <h3 className="mt-2 text-lg font-black">{c.title}</h3>
+                <div className="text-xs text-[var(--muted)]">{c.place} · {c.waves} waves</div>
+                <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">{c.hook} The <b className="text-[var(--text)]">{c.leader}</b> waits in the final wave.</p>
+              </li>
+            ))}
+          </ol>
+          <p className="mx-auto mt-6 max-w-2xl text-center text-sm text-[var(--muted)]">{STORY.outro}</p>
         </div>
       </section>
 
@@ -223,25 +257,6 @@ function SectionHead({ eyebrow, title, sub, align = "center" }: { eyebrow: strin
       <p className="site-eyebrow">{eyebrow}</p>
       <h2 className="mt-3 text-3xl font-black tracking-tight sm:text-4xl">{title}</h2>
       {sub && <p className="mt-4 text-[var(--muted)]">{sub}</p>}
-    </div>
-  );
-}
-
-function ModeList({ title, tag, items }: { title: string; tag: string; items: Array<[string, string]> }) {
-  return (
-    <div className="site-card site-reveal p-0">
-      <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
-        <h3 className="text-xl font-black">{title}</h3>
-        <span className="site-chip">{tag}</span>
-      </div>
-      <ul className="divide-y divide-white/5">
-        {items.map(([t, b]) => (
-          <li key={t} className="px-6 py-4">
-            <div className="font-semibold">{t}</div>
-            <p className="mt-1 text-sm leading-relaxed text-[var(--muted)]">{b}</p>
-          </li>
-        ))}
-      </ul>
     </div>
   );
 }

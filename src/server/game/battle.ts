@@ -7,9 +7,10 @@ import {
 } from "../../game/net/protocol";
 import { INTERP_DELAY_MS, SnapshotBuffer, type Pose } from "../../game/net/interp";
 import {
-  BANDIT, COMBAT_TIME_LIMIT_MS, COMBAT_WAVES, DOGFIGHT_KILLS, DOGFIGHT_TIME_LIMIT_MS, ENT_BANDIT, ENT_ID_BASE, ENT_MISSILE,
-  FLARES, GUN, HOSTILE_FORCE, JET_HP, KILL_CREDIT_MS, MISSILE, RESPAWN_MS, SCORE, WAVE_BREAK_MS, waveSize,
+  BANDIT, COMBAT_TIME_LIMIT_MS, DOGFIGHT_KILLS, DOGFIGHT_TIME_LIMIT_MS, ENT_BANDIT, ENT_ID_BASE, ENT_MISSILE,
+  FLAG_LEADER, FLARES, GUN, HOSTILE_FORCE, JET_HP, KILL_CREDIT_MS, LEADER, MISSILE, RESPAWN_MS, SCORE, WAVE_BREAK_MS, waveSize,
 } from "../../game/combat/weapons";
+import { DIFFICULTY, TEAM_KILLS, chapterFor, type Difficulty, type DifficultyDef } from "../../game/combat/campaign";
 import { arenaCenter, banditSpawn, type Ground } from "../../game/combat/arena";
 import {
   dist, dot, forwardOf, gauss, len, norm, quatFromDir, segmentMinDist, turnToward, v3, type Quat, type V3,
@@ -22,6 +23,10 @@ export interface BattleDeps {
   ground: Ground;
   start: StartLocation;
   mode: BattleMode;
+  /** Strike difficulty (default pilot). */
+  difficulty?: Difficulty;
+  /** Team dogfight: the team (0/1) of a jet owner; absent for every-jet-for-itself. */
+  teamOf?: (owner: number) => number;
   /** Broadcast to everyone in the room. */
   send(m: ServerMsg): void;
   rng?: () => number;
@@ -70,6 +75,10 @@ interface Bandit {
   damagers: Map<number, number>;
   hist: SnapshotBuffer;
   q: Quat;
+  maxHp: number;
+  g: number;
+  aim: number;
+  leader: boolean;
 }
 
 interface Missile {
@@ -104,6 +113,10 @@ export class Battle {
   readonly endsAt: number;
   finished = false;
   victory = false;
+  /** Team dogfight: the winning team, or null (no teams, or a draw). */
+  winner: number | null = null;
+  readonly teamKills: [number, number] = [0, 0];
+  private readonly diff: DifficultyDef;
   private nextId = ENT_ID_BASE;
   private last: number;
   private rnd: () => number;
@@ -112,7 +125,8 @@ export class Battle {
     this.rnd = deps.rng ?? Math.random;
     this.startAt = startAt;
     this.last = deps.now();
-    this.waves = deps.mode === "combat" ? COMBAT_WAVES : 0;
+    this.diff = DIFFICULTY[deps.difficulty ?? "pilot"];
+    this.waves = deps.mode === "combat" ? chapterFor(deps.start).waves : 0;
     this.endsAt = startAt + (deps.mode === "combat" ? COMBAT_TIME_LIMIT_MS : DOGFIGHT_TIME_LIMIT_MS);
     if (deps.mode === "combat") this.nextWaveAt = startAt + 4000;
   }
@@ -200,7 +214,8 @@ export class Battle {
     if (a === b) return false;
     const aJet = a < ENT_ID_BASE, bJet = b < ENT_ID_BASE;
     if (this.deps.mode === "combat") return aJet !== bJet;
-    return aJet && bJet;
+    if (!aJet || !bJet) return false;
+    return !this.deps.teamOf || this.deps.teamOf(a) !== this.deps.teamOf(b);
   }
 
   private targetsFor(a: number): number[] {
@@ -315,6 +330,7 @@ export class Battle {
     if (target < ENT_ID_BASE) {
       const j = this.jets.get(target);
       if (!j || !j.alive) return;
+      if (by >= ENT_ID_BASE) dmg = Math.max(1, Math.round(dmg * this.diff.damageTaken));
       j.hp = Math.max(0, j.hp - dmg);
       if (by < ENT_ID_BASE) j.damagers.set(by, now);
       this.deps.send({ t: "hit", target, by, dmg, hp: j.hp, kind });
@@ -353,8 +369,14 @@ export class Battle {
     j.damagers.clear();
     this.deps.send({ t: "kill", victim: j.owner, by, kind });
     if (this.deps.mode === "dogfight" && by !== null && by < ENT_ID_BASE) {
-      const kills = Math.max(0, ...(this.jets.get(by)?.crew ?? []).map((s) => this.stats.get(s)?.kills ?? 0));
-      if (kills >= DOGFIGHT_KILLS) this.finish(true);
+      if (this.deps.teamOf) {
+        const team = this.deps.teamOf(by);
+        this.teamKills[team]++;
+        if (this.teamKills[team] >= TEAM_KILLS) { this.winner = team; this.finish(true); }
+      } else {
+        const kills = Math.max(0, ...(this.jets.get(by)?.crew ?? []).map((s) => this.stats.get(s)?.kills ?? 0));
+        if (kills >= DOGFIGHT_KILLS) this.finish(true);
+      }
     }
   }
 
@@ -377,7 +399,11 @@ export class Battle {
     const dt = Math.min(0.2, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     if (this.finished) return;
-    if (now >= this.endsAt) { this.finish(this.deps.mode === "dogfight"); return; }
+    if (now >= this.endsAt) {
+      if (this.deps.teamOf && this.teamKills[0] !== this.teamKills[1]) this.winner = this.teamKills[0] > this.teamKills[1] ? 0 : 1;
+      this.finish(this.deps.mode === "dogfight");
+      return;
+    }
     if (!this.live(now) || dt <= 0) return;
     if (this.deps.mode === "combat") this.waves_(now);
     for (const b of this.bandits.values()) {
@@ -398,29 +424,35 @@ export class Battle {
     if (this.nextWaveAt !== null && now >= this.nextWaveAt) {
       this.nextWaveAt = null;
       this.wave++;
-      const n = waveSize(this.wave, this.jets.size);
-      for (let i = 0; i < n; i++) this.spawnBandit(i, n);
-      this.deps.send({ t: "wave", wave: this.wave, waves: this.waves, count: n });
+      const n = waveSize(this.wave, this.jets.size, this.diff);
+      const lead = this.wave === this.waves;
+      for (let i = 0; i < n; i++) this.spawnBandit(i, n + (lead ? 1 : 0), false);
+      if (lead) this.spawnBandit(n, n + 1, true);
+      this.deps.send({ t: "wave", wave: this.wave, waves: this.waves, count: n + (lead ? 1 : 0) });
       this.deps.log?.(`battle: wave ${this.wave} with ${n} bandits`);
     }
   }
 
-  private spawnBandit(i: number, n: number): void {
+  private spawnBandit(i: number, n: number, leader: boolean): void {
     const s = banditSpawn(this.deps.ground, this.deps.start, i, n, this.wave);
     const id = this.nextId++;
     const dir = v3(Math.sin(s.heading), 0, -Math.cos(s.heading));
+    const d = this.diff;
+    const hp = Math.round(BANDIT.hp * d.hp * (leader ? LEADER.hp : 1));
     const b: Bandit = {
-      id, name: `${HOSTILE_FORCE.callsigns[(id + this.wave) % HOSTILE_FORCE.callsigns.length]} ${i + 1}`,
-      pos: v3(s.x, s.y, s.z), dir, speed: BANDIT.cruise, bank: 0, heading: s.heading, hp: BANDIT.hp, alive: true, deadAt: 0,
-      target: null, retarget: 0, gunUntil: 0, nextBurst: 0, missiles: BANDIT.missiles(this.wave), nextMissile: this.deps.now() + 8000 + i * 1500,
+      id, name: leader ? chapterFor(this.deps.start).leader : `${HOSTILE_FORCE.callsigns[(id + this.wave) % HOSTILE_FORCE.callsigns.length]} ${i + 1}`,
+      pos: v3(s.x, s.y, s.z), dir, speed: BANDIT.cruise, bank: 0, heading: s.heading, hp, maxHp: hp, alive: true, deadAt: 0,
+      target: null, retarget: 0, gunUntil: 0, nextBurst: 0,
+      missiles: leader ? LEADER.missiles : BANDIT.missiles(this.wave, d), nextMissile: this.deps.now() + 8000 + i * 1500,
       evadeUntil: 0, evade: v3(), damagers: new Map(), hist: new SnapshotBuffer(), q: quatFromDir(dir, 0),
+      g: BANDIT.g(this.wave, d) + (leader ? LEADER.g : 0), aim: BANDIT.aimError(this.wave, d) * (leader ? LEADER.aim : 1), leader,
     };
     this.bandits.set(id, b);
     this.recordBandit(b, this.deps.now());
   }
 
   private recordBandit(b: Bandit, now: number): void {
-    b.hist.push(now, [b.pos.x, b.pos.y, b.pos.z, b.q[0], b.q[1], b.q[2], b.q[3], b.speed, 0.8, b.alive ? 0 : FLAG_CRASHED]);
+    b.hist.push(now, [b.pos.x, b.pos.y, b.pos.z, b.q[0], b.q[1], b.q[2], b.q[3], b.speed, 0.8, (b.alive ? 0 : FLAG_CRASHED) | (b.leader ? FLAG_LEADER : 0)]);
   }
 
   /** AI: pick a target, lead-pursue it, avoid terrain, break away from missiles, shoot. */
@@ -477,7 +509,7 @@ export class Battle {
     if (pull > 0) { want.y = Math.max(want.y, pull); norm(want); }
     if (b.pos.y > BANDIT.ceiling) { want.y = Math.min(want.y, -0.15); norm(want); }
 
-    const gLim = BANDIT.g(this.wave) * 9.81;
+    const gLim = b.g * 9.81;
     const prevHeading = b.heading;
     const angleLeft = turnToward(b.dir, want, (gLim / Math.max(120, b.speed)) * dt);
     b.heading = Math.atan2(b.dir.x, -b.dir.z);
@@ -511,7 +543,7 @@ export class Battle {
       this.deps.send({ t: "shots", jet: b.id, ts: now });
       _f.x = b.dir.x; _f.y = b.dir.y; _f.z = b.dir.z;
       _w.x = b.dir.x * b.speed; _w.y = b.dir.y * b.speed; _w.z = b.dir.z * b.speed;
-      this.shoot(b.id, b.pos, _f, _w, now, 1, BANDIT.aimError(this.wave));
+      this.shoot(b.id, b.pos, _f, _w, now, 1, b.aim);
       if (now > b.gunUntil) b.nextBurst = now + 1400 + this.rnd() * 1200;
     }
     // missiles: rarer, from further out, needs the target in front
@@ -589,8 +621,10 @@ export class Battle {
     const out: EntEntry[] = [];
     const r1 = (v: number) => Math.round(v * 10) / 10, r4 = (v: number) => Math.round(v * 10000) / 10000;
     for (const b of this.bandits.values()) {
-      const smoke = b.hp < BANDIT.hp * 0.5 ? FLAG_SMOKE : 0;
-      out.push([b.id, ENT_BANDIT, r1(b.pos.x), r1(b.pos.y), r1(b.pos.z), r4(b.q[0]), r4(b.q[1]), r4(b.q[2]), r4(b.q[3]), r1(b.speed), 0.8, (b.alive ? 0 : FLAG_CRASHED) | smoke, b.hp]);
+      const smoke = b.hp < b.maxHp * 0.5 ? FLAG_SMOKE : 0;
+      const flags = (b.alive ? 0 : FLAG_CRASHED) | smoke | (b.leader ? FLAG_LEADER : 0);
+      // hp on the wire is a percentage, so leaders and every difficulty read the same on the HUD
+      out.push([b.id, ENT_BANDIT, r1(b.pos.x), r1(b.pos.y), r1(b.pos.z), r4(b.q[0]), r4(b.q[1]), r4(b.q[2]), r4(b.q[3]), r1(b.speed), 0.8, flags, Math.ceil((b.hp / b.maxHp) * 100)]);
     }
     for (const m of this.missiles.values()) {
       const q = quatFromDir(m.dir, 0);
@@ -611,7 +645,8 @@ export class Battle {
     return players
       .map((p) => {
         const s = this.stats.get(p.slot) ?? { kills: 0, deaths: 0, score: 0 };
-        return { slot: p.slot, name: p.name, color: p.color, jet: p.jet, kills: s.kills, deaths: s.deaths, score: s.score };
+        const team = this.deps.teamOf && this.jets.has(p.jet) ? this.deps.teamOf(p.jet) : -1;
+        return { slot: p.slot, name: p.name, color: p.color, jet: p.jet, team, kills: s.kills, deaths: s.deaths, score: s.score };
       })
       .sort((a, b) => b.score - a.score || b.kills - a.kills || a.deaths - b.deaths);
   }

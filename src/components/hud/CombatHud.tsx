@@ -4,7 +4,7 @@ import type { Engine } from "@/game/engine";
 import type { Settings, Telemetry } from "@/game/types";
 import { GUN, JET_HP, MISSILE, FLARES } from "@/game/combat/weapons";
 
-const MARKERS = 16;
+const MARKERS = 20;
 
 /**
  * Combat, crew and formation layers of the HUD. Static DOM rendered once; `bindCombatHud` returns
@@ -45,6 +45,10 @@ export function CombatOverlay() {
           <path d="M-14 -14 L-6 -6 M14 -14 L6 -6 M-14 14 L-6 6 M14 14 L6 6" stroke="#fff" strokeWidth="3" />
         </svg>
       </div>
+
+      {/* battle status: wave and bandits left, team score */}
+      <div data-c="status" className="absolute left-1/2 top-[86px] -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-0.5 text-[11px] font-black tracking-widest"
+        style={{ color: "var(--hud)", background: "rgba(0,0,0,0.35)", textShadow: "0 1px 2px #000" }} />
 
       {/* lock status */}
       <div data-c="lock" className="absolute left-1/2 top-[63%] -translate-x-1/2 text-center text-sm font-black tracking-widest" style={{ textShadow: "0 1px 3px #000" }} />
@@ -115,7 +119,7 @@ const SLOT_NAME = ["", "RIGHT WING", "LEFT WING", "FAR RIGHT", "FAR LEFT"];
 export function bindCombatHud(el: HTMLElement, engine: Engine): (tm: Telemetry, dt: number, s: Settings) => void {
   const c = <T extends HTMLElement = HTMLElement>(k: string) => el.querySelector<T>(`[data-c="${k}"]`)!;
   const n = {
-    root: c("root"), dmg: c("dmg"), mwglow: c("mwglow"), bore: c("bore"), pipper: c("pipper"), hitmk: c("hitmk"), lock: c("lock"),
+    root: c("root"), dmg: c("dmg"), mwglow: c("mwglow"), bore: c("bore"), pipper: c("pipper"), hitmk: c("hitmk"), lock: c("lock"), status: c("status"),
     mw: c("mw"), mwarrow: c("mwarrow"), hptext: c("hptext"), hpbar: c("hpbar"), ammo: c("ammo"), msl: c("msl"), flr: c("flr"),
     seat: c("seat"), dead: c("dead"), deadin: c("deadin"), count: c("count"),
     crew: c("crew"), crewpilot: c("crewpilot"), crewwso: c("crewwso"), crewreq: c("crewreq"),
@@ -209,7 +213,9 @@ export function bindCombatHud(el: HTMLElement, engine: Engine): (tm: Telemetry, 
     n.seat.textContent = ct.weapons ? "WEAPONS: YOU" : "WEAPONS: CREW";
     n.dead.style.display = ct.alive ? "none" : "grid";
     if (!ct.alive) n.deadin.textContent = ct.respawnIn > 0 ? `Back in the fight in ${ct.respawnIn.toFixed(1)} s` : "Respawning…";
+    if (n.status.textContent !== ct.status) { n.status.textContent = ct.status; n.status.style.display = ct.status ? "" : "none"; }
     if (!ct.weapons) n.lock.textContent = "";
+    else if (ct.gunSolution) { n.lock.textContent = `▸ SHOOT ◂ ${ct.lock === "locked" ? "· MSL LOCK" : ""}`; n.lock.style.color = "#5dff9b"; }
     else if (ct.lock === "locked") { n.lock.textContent = `◆ LOCK · ${ct.targetName.toUpperCase()}`; n.lock.style.color = "#ff4a3d"; }
     else if (ct.lock === "seek") { n.lock.textContent = `SEEKING ${Math.round(ct.lockProgress * 100)}%`; n.lock.style.color = "var(--gold)"; }
     else if (ct.targetName) { n.lock.textContent = `TGT ${ct.targetName.toUpperCase()} · ${(ct.targetDist / 1000).toFixed(1)} km`; n.lock.style.color = "var(--hud)"; }

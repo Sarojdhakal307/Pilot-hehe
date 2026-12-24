@@ -13,8 +13,7 @@ type Search = Promise<{ [key: string]: string | string[] | undefined }>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 const SCORE_TABS: Array<[ScoreMode, string, string]> = [
-  ["score", "Score attack", "Highest single run. Fly low and fast for the multiplier."],
-  ["mission", "Mission", "Best run that went looking for all the great himals."],
+  ["mission", "Explore", "Best single Explore flight: fly low and fast for the multiplier, and find the great himals."],
 ];
 
 export default async function Leaderboard({ searchParams }: { searchParams: Search }) {
@@ -58,7 +57,7 @@ export default async function Leaderboard({ searchParams }: { searchParams: Sear
               </div>
             </div>
             <div>
-              <div className="site-eyebrow mb-2">Scores</div>
+              <div className="site-eyebrow mb-2">Explore</div>
               <div className="grid gap-1">
                 {SCORE_TABS.map(([m, label]) => (
                   <Link key={m} href={`/leaderboard?mode=${m}`} className="site-tab" aria-current={scoreMode === m ? "page" : undefined}>{label}</Link>

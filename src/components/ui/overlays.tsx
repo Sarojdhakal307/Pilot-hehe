@@ -81,6 +81,9 @@ export function Tutorial({ engine, settings, isTouch, onDone }: { engine: Engine
 /** Full-screen north-up map (M). */
 export function BigMap({ engine, settings, onClose }: { engine: Engine; settings: Settings; onClose: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const fighting = !!engine.telemetry.combat?.active;
+  // in combat the map opens on the battle area (everyone in it), with a button for the whole country
+  const [battleView, setBattleView] = useState(fighting);
   useEffect(() => {
     const c = canvas.current!;
     const img = engine.createMapImage(1100);
@@ -98,19 +101,37 @@ export function BigMap({ engine, settings, onClose }: { engine: Engine; settings
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       if (c.width !== Math.round(r.width * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
       const ctx = c.getContext("2d")!;
-      drawBigMap(ctx, img, engine.places, engine.visited, outline, engine.telemetry.x, engine.telemetry.z, engine.telemetry.heading, names, good);
+      const tm = engine.telemetry, contacts = engine.mapContacts();
+      let view: { minX: number; minZ: number; maxX: number; maxZ: number } | undefined;
+      if (battleView) {
+        let r = 20000;
+        for (const k of contacts) if (k.kind !== "missile") r = Math.max(r, Math.hypot(k.x - tm.x, k.z - tm.z) * 1.15 + 3000);
+        r = Math.min(r, 90000);
+        view = { minX: tm.x - r, maxX: tm.x + r, minZ: tm.z - r, maxZ: tm.z + r };
+      }
+      drawBigMap(ctx, img, engine.places, engine.visited, outline, tm.x, tm.z, tm.heading, names, good, contacts, view);
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [engine, settings.language]);
+  }, [engine, settings.language, battleView]);
   return (
     <div className="absolute inset-0 z-30 flex flex-col bg-black/70 p-3 safe-t safe-b safe-l safe-r fade-in" onClick={onClose} role="dialog" aria-label={t("map", settings.language)}>
       <div className="mb-2 flex items-center justify-between text-white">
-        <h2 className="text-lg font-extrabold">{t("map", settings.language)} — Nepal</h2>
-        <button type="button" className="btn min-h-0 py-1.5" onClick={onClose}>✕</button>
+        <h2 className="text-lg font-extrabold">{t("map", settings.language)} — {battleView ? "Battle area" : "Nepal"}</h2>
+        <div className="flex gap-2">
+          {fighting && (
+            <button type="button" className="btn min-h-0 py-1.5 text-sm" onClick={(e) => { e.stopPropagation(); setBattleView((b) => !b); }}>
+              {battleView ? "Show all of Nepal" : "Zoom to battle"}
+            </button>
+          )}
+          <button type="button" className="btn min-h-0 py-1.5" onClick={onClose}>✕</button>
+        </div>
       </div>
       <canvas ref={canvas} className="min-h-0 w-full flex-1 rounded-xl" />
-      <p className="mt-1 text-center text-xs text-white/70">▲ himal · ● landmark · ✓ visited · dashed line: approximate Nepal border</p>
+      <p className="mt-1 text-center text-xs text-white/70">
+        ▲ himal · ● landmark · ✓ visited · dashed line: approximate Nepal border
+        {engine.mapContacts().length > 0 && <> · <b style={{ color: "#5fb8ff" }}>➤ friend</b> · <b style={{ color: "#ff4a3d" }}>➤ enemy</b> · <b style={{ color: "#ff2bd6" }}>➤ leader</b> · <b style={{ color: "#ffa31a" }}>● missile</b></>}
+      </p>
     </div>
   );
 }

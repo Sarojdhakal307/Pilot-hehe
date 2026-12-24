@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 const LINKS: Array<[string, string]> = [
   ["/#features", "Features"],
   ["/#modes", "Modes"],
-  ["/guide", "Flight guide"],
+  ["/guide", "Help & guide"],
   ["/leaderboard", "Leaderboard"],
 ];
 

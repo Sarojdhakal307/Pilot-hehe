@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import { DEFAULT_BINDINGS, keyName } from "@/game/settings";
 import type { Action } from "@/game/types";
-import { MISSILE } from "@/game/combat/weapons";
+import { DOGFIGHT_KILLS, HOSTILE_FORCE, MISSILE } from "@/game/combat/weapons";
+import { CHAPTERS, DIFFICULTIES, DIFFICULTY, STORY, TEAMS, TEAM_KILLS } from "@/game/combat/campaign";
+import { COURSES, COURSE_IDS } from "@/game/race/courses";
 
 export const metadata: Metadata = {
-  title: "Flight guide · Himal Jet",
-  description: "Controls, a first flight walkthrough, scoring, air combat, crews, formation flying and voice chat in Himal Jet.",
+  title: "Help & flight guide · Himal Jet",
+  description: "The story, the four game modes, controls, a first flight walkthrough, scoring, air combat, crews, formation flying and voice chat in Himal Jet.",
 };
 
 const keys = (a: Action) => DEFAULT_BINDINGS[a].map(keyName);
@@ -55,6 +57,8 @@ const GROUPS: Array<{ title: string; rows: Array<[string, Action[]]> }> = [
 ];
 
 const TOC: Array<[string, string]> = [
+  ["story", "The story"],
+  ["modes", "Game modes"],
   ["controls", "Controls"],
   ["first-flight", "Your first flight"],
   ["scoring", "Scoring"],
@@ -68,10 +72,10 @@ export default function Guide() {
   return (
     <div className="site-page">
       <div className="site-wrap">
-        <p className="site-eyebrow">Flight guide</p>
+        <p className="site-eyebrow">Help & flight guide</p>
         <h1 className="mt-3 text-4xl font-black tracking-tight sm:text-5xl">From the runway to the dogfight</h1>
         <p className="mt-3 max-w-2xl text-[var(--muted)]">
-          Everything you need to fly, race and fight in Himal Jet. Every key can be changed in Settings → Controls. These are the defaults.
+          The story, what each mode is for, and everything you need to fly, race and fight. Every key can be changed in Settings → Controls. The keys shown here are the defaults.
         </p>
 
         <div className="mt-12 grid gap-12 lg:grid-cols-[13rem_1fr]">
@@ -82,6 +86,48 @@ export default function Guide() {
           </nav>
 
           <div className="site-prose min-w-0">
+            <section id="story">
+              <h2>{STORY.title}</h2>
+              <p>{STORY.intro}</p>
+              <ol className="mt-5 grid gap-3 sm:grid-cols-2">
+                {CHAPTERS.map((c) => (
+                  <li key={c.n} className="site-card">
+                    <div className="site-eyebrow">Chapter {c.n} · {c.place}</div>
+                    <h3 className="mt-1.5">{c.title}</h3>
+                    <p>{c.briefing}</p>
+                    <p className="mt-2 text-xs">{c.waves} waves · final wave led by the <b>{c.leader}</b></p>
+                  </li>
+                ))}
+              </ol>
+              <p>{STORY.outro} The {HOSTILE_FORCE.name} and the squadron are fictional.</p>
+            </section>
+
+            <section id="modes">
+              <h2>Game modes</h2>
+              <p>There are four modes. Each one works solo or with friends; pick one from the main menu.</p>
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="site-card">
+                  <h3 className="mt-0">🏔 Explore</h3>
+                  <p>Free flight over all of Nepal. You score every second you fly, and the lower you are above the ground the higher the multiplier. Golden beams lead to the great himals; find all ten for a +20,000 bonus. <b>Explore with friends</b> opens a room where you can share a jet, fly in formation and use voice.</p>
+                </div>
+                <div className="site-card">
+                  <h3 className="mt-0">🏁 Race</h3>
+                  <p>{COURSE_IDS.length} courses, from {COURSES.phewa.name} to the {COURSES.khumbu.name}. Fly a solo time trial for medals and the leaderboard, or race live: the host picks the course and everyone launches together.</p>
+                </div>
+                <div className="site-card">
+                  <h3 className="mt-0">⚔ Strike</h3>
+                  <p>The story campaign. Pick a chapter and a difficulty, then <b>Fly solo</b> to start at once, <b>Lead a squad</b> to open a room with a code, or <b>Join a squad</b> to drop into someone else&apos;s.</p>
+                  <ul>
+                    {DIFFICULTIES.map((d) => <li key={d}><b>{DIFFICULTY[d].label}:</b> {DIFFICULTY[d].blurb}</li>)}
+                  </ul>
+                </div>
+                <div className="site-card">
+                  <h3 className="mt-0">✈ Dogfight</h3>
+                  <p>Pilots against pilots. <b style={{ color: TEAMS[0].css }}>{TEAMS[0].name}</b> against <b style={{ color: TEAMS[1].css }}>{TEAMS[1].name}</b> to {TEAM_KILLS} kills (quick match plays teams), or a free-for-all to {DOGFIGHT_KILLS}. In a team room, press <b>Join</b> on the other team to switch sides before the start.</p>
+                </div>
+              </div>
+            </section>
+
             <section id="controls">
               <h2>Controls</h2>
               <div className="grid gap-4 md:grid-cols-2">
@@ -135,7 +181,7 @@ export default function Guide() {
 
             <section id="scoring">
               <h2>Scoring</h2>
-              <p>In Score attack and Mission, points flow every second you fly. Height above the <b>ground</b> drives the multiplier, not height above sea level.</p>
+              <p>In Explore, points flow every second you fly. Height above the <b>ground</b> drives the multiplier, not height above sea level.</p>
               <div className="site-card overflow-x-auto p-0">
                 <table className="w-full text-sm">
                   <tbody>
@@ -154,12 +200,21 @@ export default function Guide() {
 
             <section id="combat">
               <h2>Air combat</h2>
-              <p>Combat runs in two online modes. In <b>Co-op strike</b>, everyone fights the fictional Black Talon air force across five waves. In <b>Dogfight</b>, it’s every pilot for themselves.</p>
+              <p>Combat happens in Strike (against the {HOSTILE_FORCE.name}) and Dogfight (against other pilots). Here&apos;s how to find a target and hit it.</p>
+              <h3>Finding enemies</h3>
               <ul>
-                <li><b>Gun:</b> put the pipper (the small circle) on the target, not the target box itself, and fire short bursts. The pipper leads for bullet travel.</li>
-                <li><b>Missiles:</b> press {keys("target")[0]} to pick a target and keep it near the nose. After {MISSILE.lockTime.toFixed(1)} s the box turns solid and shows LOCK. Then press {keys("missile")[0]}.</li>
-                <li><b>Missile warning:</b> an arrow on screen points to the threat. Turn hard across its path and pop flares ({keys("flares")[0]}).</li>
-                <li><b>Shot down?</b> You respawn in 4 seconds. A kill counts for whoever hit you last, even if you hit the ground.</li>
+                <li><b>Colours:</b> enemies are <b style={{ color: "#ff4a3d" }}>red</b>, friends <b style={{ color: "#5fb8ff" }}>blue</b>, and the enemy leader is <b style={{ color: "#ff2bd6" }}>magenta</b>. Missiles show as orange dots.</li>
+                <li><b>Minimap:</b> it zooms out in combat. Enemies beyond its edge stay pinned to the rim as arrows, so turn toward the arrows.</li>
+                <li><b>Nearest enemy:</b> the line under the minimap shows which way to turn (▲ ◀ ▶ ▼) and how far it is.</li>
+                <li><b>HUD boxes:</b> every enemy has a red box on screen, or at the screen edge if it&apos;s behind you. The top of the screen shows the wave and how many are left, or the team score.</li>
+                <li><b>Full map:</b> press {keys("map")[0]} to see every jet by name.</li>
+              </ul>
+              <h3>Hitting them</h3>
+              <ul>
+                <li><b>Missiles:</b> the enemy closest to your nose is picked automatically. Keep it inside the big cone in front of you; after {MISSILE.lockTime.toFixed(1)} s the box turns into a diamond and shows LOCK. Then press {keys("missile")[0]}. Use {keys("target")[0]} to switch targets.</li>
+                <li><b>Gun:</b> the small circle (the pipper) shows where to aim. When your nose lines up with it inside gun range, the HUD shows <b style={{ color: "#5dff9b" }}>▸ SHOOT ◂</b>. Hold {keys("fire")[0]} then.</li>
+                <li><b>Missile warning:</b> an orange arrow points to an incoming missile. Turn hard across its path and drop flares ({keys("flares")[0]}).</li>
+                <li><b>Shot down?</b> You&apos;re back in 4 seconds with full ammunition. A kill counts for whoever hit you last, even if you hit the ground.</li>
               </ul>
             </section>
 
@@ -169,7 +224,7 @@ export default function Guide() {
               <p>
                 In a room lobby, press <b>Take back seat</b> on a friend’s jet. One of you is the pilot and the other the weapons officer, who runs the gun,
                 missiles and flares. In mid-air, press {keys("controls")[0]} to offer the stick, and the other person presses {keys("controls")[0]} to accept. The jet
-                carries on at exactly the same speed and attitude. In race and combat rooms, seats are fixed once the countdown starts.
+                carries on at exactly the same speed and attitude. In Race, Strike and Dogfight rooms, seats are fixed once the countdown starts.
               </p>
               <h3>Formation</h3>
               <p>

@@ -5,8 +5,9 @@
 import {
   MAX_PLAYERS, PLAYER_COLORS, ROOM_CODE_ALPHABET, SNAPSHOT_HZ, FLAG_RESPAWN, FLAG_CRASHED, PROTOCOL_VERSION, packState, crewAllowed, isBattleMode,
   type ClientMsg, type Handoff, type PlayerInfo, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomPhase,
-  type RtcData, type ServerMsg, type SnapEntry, type StateTuple, type BattleRow,
+  type RtcData, type ServerMsg, type SnapEntry, type StateTuple, type BattleRow, type RoomOptions,
 } from "../../game/net/protocol";
+import type { Difficulty } from "../../game/combat/campaign";
 import { COURSES, RaceTracker, clampLaps, gateIndexFor, respawnPoint, type BuiltCourse, type CourseId } from "../../game/race/courses";
 import type { StartLocation } from "../../game/types";
 import type { Ground } from "../../game/combat/arena";
@@ -82,6 +83,8 @@ interface Player {
   formPos: number;
   formSince: number;
   voice: boolean;
+  /** Team dogfight team (jet owners; crew members fly for their pilot's team). */
+  team: number;
 }
 
 /** Handoff built from a stored state (when the pilot can't send one: left, disconnected). */
@@ -106,7 +109,7 @@ export class Room {
   lastActivity: number;
   results: RaceResult[] | null = null;
   battle: Battle | null = null;
-  battleResults: { results: BattleRow[]; victory: boolean; waves: number } | null = null;
+  battleResults: { results: BattleRow[]; victory: boolean; waves: number; winner: number | null; teamKills: [number, number] | null } | null = null;
   private finishing = false;
   private lastStat = 0;
 
@@ -118,6 +121,8 @@ export class Room {
     public start: StartLocation,
     public isPublic: boolean,
     private deps: RoomDeps,
+    public difficulty: Difficulty = "pilot",
+    public teams = false,
   ) {
     this.phase = mode === "free" ? "free" : "lobby";
     this.lastActivity = deps.now();
@@ -130,18 +135,56 @@ export class Room {
   info(): RoomInfo {
     return {
       code: this.code, mode: this.mode, course: this.course, laps: this.laps, start: this.start, isPublic: this.isPublic,
-      phase: this.phase, hostSlot: this.hostSlot, startAt: this.startAt, endsAt: this.endsAt,
+      difficulty: this.difficulty, teams: this.teamPlay, phase: this.phase, hostSlot: this.hostSlot, startAt: this.startAt, endsAt: this.endsAt,
       players: [...this.players.values()].sort((a, b) => a.slot - b.slot).map((p): PlayerInfo => ({
         slot: p.slot, userId: p.conn.user.userId, name: p.conn.user.name, color: p.color, guest: p.conn.user.guest,
         ready: p.ready, host: p.slot === this.hostSlot, spectating: p.spectating, ping: Math.round(p.conn.ping),
         crewOf: p.crewOf, seat2: p.seat2, flyer: p.flyer, gunner: p.gunner, formWith: p.formWith, formPos: p.formPos, voice: p.voice,
+        team: this.teamPlay ? this.teamOf(p.crewOf ?? p.slot) : -1,
       })),
     };
   }
 
   listing(): RoomListing {
     const host = this.players.get(this.hostSlot);
-    return { code: this.code, mode: this.mode, course: this.course, phase: this.phase, players: this.size, host: host?.conn.user.name ?? "" };
+    return {
+      code: this.code, mode: this.mode, course: this.course, start: this.start, difficulty: this.difficulty, teams: this.teamPlay,
+      phase: this.phase, players: this.size, host: host?.conn.user.name ?? "",
+    };
+  }
+
+  /** Teams are only played in dogfights. */
+  get teamPlay(): boolean {
+    return this.mode === "dogfight" && this.teams;
+  }
+
+  /** The team of a jet owner (0 if unknown). */
+  teamOf(owner: number): number {
+    return this.players.get(owner)?.team ?? 0;
+  }
+
+  /** The team with fewer jets (ties go to team 0). */
+  private smallerTeam(except?: number): number {
+    const n = [0, 0];
+    for (const q of this.players.values()) if (q.crewOf === null && q.slot !== except) n[q.team]++;
+    return n[1] < n[0] ? 1 : 0;
+  }
+
+  /** Spread jets evenly over both teams (when teams are switched on). */
+  private balanceTeams(): void {
+    let i = 0;
+    for (const q of [...this.players.values()].sort((a, b) => a.slot - b.slot)) if (q.crewOf === null) q.team = i++ % 2;
+  }
+
+  setTeam(conn: Conn, team: number): string | null {
+    const p = this.player(conn);
+    if (!p || !this.teamPlay) return "This room doesn't play in teams.";
+    if (this.phase !== "lobby" && this.phase !== "results") return "Wait until this round is over.";
+    if (p.crewOf !== null) return "You fly for your pilot's team.";
+    p.team = team;
+    p.ready = false;
+    this.sendInfo();
+    return null;
   }
 
   broadcast(m: ServerMsg): void {
@@ -165,6 +208,7 @@ export class Room {
       slot, conn, ready: false, spectating, color, state: null, stateTs: 0, prev: null, tracker: null,
       finishMs: null, place: null, rank: 0, racing: false,
       crewOf: null, seat2: null, flyer: slot, gunner: slot, pendingRoles: null, formWith: null, formPos: 0, formSince: 0, voice: false,
+      team: this.smallerTeam(),
     };
     this.players.set(slot, p);
     if (this.size === 1) this.hostSlot = slot;
@@ -240,14 +284,17 @@ export class Room {
     this.sendInfo();
   }
 
-  configure(conn: Conn, course: CourseId, laps: number, start: StartLocation, isPublic: boolean): string | null {
+  configure(conn: Conn, o: RoomOptions): string | null {
     const p = this.player(conn);
     if (!p || p.slot !== this.hostSlot) return "Only the host can change the room.";
     if (this.mode !== "free" && this.phase !== "lobby" && this.phase !== "results") return "Wait until this round is over.";
-    this.course = course;
-    this.laps = clampLaps(COURSES[course], laps);
-    this.start = start;
-    this.isPublic = isPublic;
+    this.course = o.course;
+    this.laps = clampLaps(COURSES[o.course], o.laps);
+    this.start = o.start;
+    this.isPublic = o.isPublic;
+    this.difficulty = o.difficulty;
+    if (o.teams && !this.teams) { this.teams = true; this.balanceTeams(); }
+    else this.teams = o.teams;
     // a new course invalidates readiness
     for (const q of this.players.values()) q.ready = false;
     this.sendInfo();
@@ -270,7 +317,8 @@ export class Room {
       this.results = null;
       this.battleResults = null;
       this.battle = new Battle({
-        now: this.deps.now, ground, start: this.start, mode: this.mode as "combat" | "dogfight",
+        now: this.deps.now, ground, start: this.start, mode: this.mode as "combat" | "dogfight", difficulty: this.difficulty,
+        teamOf: this.teamPlay ? (owner) => this.teamOf(owner) : undefined,
         send: (m) => this.broadcast(m), log: this.deps.log && ((s) => this.deps.log!(`room ${this.code}: ${s}`)),
       }, this.startAt);
       this.endsAt = this.battle.endsAt;
@@ -579,7 +627,10 @@ export class Room {
       this.battle.tick();
       if (now - this.lastStat >= 1000) {
         this.lastStat = now;
-        this.broadcast({ t: "bstat", wave: this.battle.wave, waves: this.battle.waves, bandits: this.battle.banditsAlive, next: this.battle.nextWaveAt, board: this.battleRows() });
+        this.broadcast({
+          t: "bstat", wave: this.battle.wave, waves: this.battle.waves, bandits: this.battle.banditsAlive, next: this.battle.nextWaveAt, board: this.battleRows(),
+          teamKills: this.teamPlay ? [...this.battle.teamKills] : null,
+        });
       }
       if (this.battle.finished) this.finishBattle();
     }
@@ -595,12 +646,13 @@ export class Room {
     const b = this.battle;
     if (!b || this.phase !== "battle") return;
     const results = this.battleRows();
-    this.battleResults = { results, victory: b.victory, waves: b.wave };
+    const teamKills: [number, number] | null = this.teamPlay ? [...b.teamKills] : null;
+    this.battleResults = { results, victory: b.victory, waves: b.wave, winner: b.winner, teamKills };
     this.phase = "results";
     this.startAt = null;
     this.endsAt = null;
     for (const q of this.players.values()) { q.formWith = null; q.formPos = 0; }
-    this.broadcast({ t: "battle", results, mode: this.mode, victory: b.victory, waves: b.wave });
+    this.broadcast({ t: "battle", results, mode: this.mode, victory: b.victory, waves: b.wave, winner: b.winner, teamKills });
     this.sendInfo();
     this.deps.log?.(`room ${this.code}: ${this.mode} over (${b.victory ? "won" : "ended"}, wave ${b.wave})`);
   }
@@ -742,8 +794,8 @@ export class RoomManager {
     throw new Error("no free room codes");
   }
 
-  private create(mode: RoomMode, course: CourseId, laps: number, start: StartLocation, isPublic: boolean): Room {
-    const room = new Room(this.newCode(), mode, course, clampLaps(COURSES[course], laps), start, isPublic, this.deps);
+  private create(mode: RoomMode, o: RoomOptions): Room {
+    const room = new Room(this.newCode(), mode, o.course, clampLaps(COURSES[o.course], o.laps), o.start, o.isPublic, this.deps, o.difficulty, o.teams);
     this.rooms.set(room.code, room);
     return room;
   }
@@ -801,12 +853,15 @@ export class RoomManager {
         else {
           const courses: CourseId[] = ["phewa", "valley", "kaligandaki"];
           const course = courses[Math.floor(Math.random() * courses.length)];
-          this.join(conn, this.create(m.mode, course, COURSES[course].defaultLaps, "pokhara-air", true));
+          // quick dogfights are team games: more fun with a few players than everyone for themselves
+          this.join(conn, this.create(m.mode, {
+            course, laps: COURSES[course].defaultLaps, start: "pokhara-air", isPublic: true, difficulty: "pilot", teams: m.mode === "dogfight",
+          }));
         }
         break;
       }
       case "create":
-        this.join(conn, this.create(m.mode, m.course, m.laps, m.start, m.isPublic));
+        this.join(conn, this.create(m.mode, m));
         break;
       case "join": {
         const r = this.rooms.get(m.code);
@@ -824,7 +879,10 @@ export class RoomManager {
         room?.setReady(conn, m.ready);
         break;
       case "config":
-        if (room) err(room.configure(conn, m.course, m.laps, m.start, m.isPublic));
+        if (room) err(room.configure(conn, m));
+        break;
+      case "team":
+        if (room) err(room.setTeam(conn, m.team));
         break;
       case "start":
         if (room) err(room.startRace(conn));

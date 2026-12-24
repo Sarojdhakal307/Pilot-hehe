@@ -2,6 +2,7 @@
 // Shared by both sides. Positions are world metres, times are server epoch milliseconds.
 import { COURSE_IDS, type CourseId } from "../race/courses";
 import type { StartLocation } from "../types";
+import { isDifficulty, type Difficulty } from "../combat/campaign";
 
 export const PROTOCOL_VERSION = 2;
 export const SNAPSHOT_HZ = 20;
@@ -44,6 +45,8 @@ export interface PlayerInfo {
   formPos: number;
   /** Voice chat switched on. */
   voice: boolean;
+  /** Team dogfight: 0 or 1 (crew members share their pilot's team); -1 when there are no teams. */
+  team: number;
 }
 
 export interface RoomInfo {
@@ -53,6 +56,10 @@ export interface RoomInfo {
   laps: number;
   start: StartLocation;
   isPublic: boolean;
+  /** Strike difficulty. */
+  difficulty: Difficulty;
+  /** Dogfight in two teams instead of every jet for itself. */
+  teams: boolean;
   phase: RoomPhase;
   hostSlot: number;
   players: PlayerInfo[];
@@ -79,6 +86,8 @@ export interface BattleRow {
   color: number;
   /** Owner slot of the jet this player flew in. */
   jet: number;
+  /** Team dogfight team, else -1. */
+  team: number;
   kills: number;
   deaths: number;
   score: number;
@@ -88,6 +97,9 @@ export interface RoomListing {
   code: string;
   mode: RoomMode;
   course: CourseId;
+  start: StartLocation;
+  difficulty: Difficulty;
+  teams: boolean;
   phase: RoomPhase;
   players: number;
   host: string;
@@ -105,15 +117,26 @@ export type RtcData =
   | { type: "offer" | "answer"; sdp: string }
   | { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null; usernameFragment: string | null };
 
+/** Room settings chosen at creation and changeable by the host in the lobby. */
+export interface RoomOptions {
+  course: CourseId;
+  laps: number;
+  start: StartLocation;
+  isPublic: boolean;
+  difficulty: Difficulty;
+  teams: boolean;
+}
+
 export type ClientMsg =
   | { t: "ping"; c: number }
   | { t: "list" }
   | { t: "quick"; mode: RoomMode }
-  | { t: "create"; mode: RoomMode; course: CourseId; laps: number; start: StartLocation; isPublic: boolean }
+  | ({ t: "create"; mode: RoomMode } & RoomOptions)
   | { t: "join"; code: string }
   | { t: "leave" }
   | { t: "ready"; ready: boolean }
-  | { t: "config"; course: CourseId; laps: number; start: StartLocation; isPublic: boolean }
+  | ({ t: "config" } & RoomOptions)
+  | { t: "team"; team: number }
   | { t: "start" }
   | { t: "rematch" }
   | { t: "st"; ts: number; d: StateTuple }
@@ -158,8 +181,8 @@ export type ServerMsg =
   | { t: "mdone"; id: number; x: number; y: number; z: number; hit: boolean }
   | { t: "flare"; jet: number }
   | { t: "wave"; wave: number; waves: number; count: number }
-  | { t: "bstat"; wave: number; waves: number; bandits: number; next: number | null; board: BattleRow[] }
-  | { t: "battle"; results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number }
+  | { t: "bstat"; wave: number; waves: number; bandits: number; next: number | null; board: BattleRow[]; teamKills: [number, number] | null }
+  | { t: "battle"; results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number; winner: number | null; teamKills: [number, number] | null }
   // voice
   | { t: "ptt"; slot: number; on: boolean }
   | { t: "rtc"; from: number; d: RtcData };
@@ -240,10 +263,17 @@ export function parseClientMsg(raw: string): ClientMsg | null {
     case "create":
     case "config": {
       if (!isCourse(m.course) || !isNum(m.laps) || !isStart(m.start) || typeof m.isPublic !== "boolean") return null;
-      const laps = Math.min(5, Math.max(1, Math.round(m.laps)));
-      if (m.t === "config") return { t: "config", course: m.course, laps, start: m.start, isPublic: m.isPublic };
-      return isMode(m.mode) ? { t: "create", mode: m.mode, course: m.course, laps, start: m.start, isPublic: m.isPublic } : null;
+      // difficulty and teams are optional on the wire (older clients): sensible defaults
+      if (m.difficulty !== undefined && !isDifficulty(m.difficulty)) return null;
+      if (m.teams !== undefined && typeof m.teams !== "boolean") return null;
+      const o: RoomOptions = {
+        course: m.course, laps: Math.min(5, Math.max(1, Math.round(m.laps))), start: m.start, isPublic: m.isPublic,
+        difficulty: (m.difficulty as Difficulty | undefined) ?? "pilot", teams: (m.teams as boolean | undefined) ?? false,
+      };
+      if (m.t === "config") return { t: "config", ...o };
+      return isMode(m.mode) ? { t: "create", mode: m.mode, ...o } : null;
     }
+    case "team": return isInt(m.team, 0, 1) ? { t: "team", team: m.team } : null;
     case "st": {
       const d = m.d;
       if (!isNum(m.ts) || !Array.isArray(d) || d.length !== 10 || !d.every(isNum)) return null;

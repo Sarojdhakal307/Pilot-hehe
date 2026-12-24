@@ -33,7 +33,7 @@ import { RemotePlayers } from "./net/remotes";
 import type { NetClient } from "./net/client";
 import { FLAG_AB, FLAG_CRASHED, FLAG_GEAR, FLAG_GROUND, FLAG_RESPAWN, STATE_HZ, type Handoff, type StateTuple } from "./net/protocol";
 import { INTERP_DELAY_MS, type Pose } from "./net/interp";
-import type { CombatMarker, CrewTelemetry, FormationTelemetry, RaceTelemetry, RemoteTag } from "./types";
+import type { CombatMarker, MapContact, CrewTelemetry, FormationTelemetry, RaceTelemetry, RemoteTag } from "./types";
 import { CombatController, type BattleKind, type CombatHost } from "./combat/controller";
 import { CombatFx } from "./combat/effects";
 import { arenaSpawn, type Spawn } from "./combat/arena";
@@ -118,6 +118,7 @@ type State = "loading" | "attract" | "playing" | "paused" | "crashed" | "ended" 
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _euler = new THREE.Euler(0, 0, 0, "YXZ");
 const _up = new THREE.Vector3(), _right = new THREE.Vector3(), _fwd = new THREE.Vector3();
+const _cv = new THREE.Vector3();
 const _state: StateTuple = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
 const _pose: Pose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, speed: 0, throttle: 0, flags: 0 };
 const _vel = { x: 0, y: 0, z: 0 };
@@ -753,7 +754,7 @@ export class Engine {
   }
 
   private nameOf(id: number): string {
-    if (id >= ENT_ID_BASE) return HOSTILE_FORCE.callsigns[id % HOSTILE_FORCE.callsigns.length];
+    if (id >= ENT_ID_BASE) return this.combat?.banditName(id) ?? HOSTILE_FORCE.callsigns[id % HOSTILE_FORCE.callsigns.length];
     const players = this.net?.room?.players ?? [];
     const p = players.find((q) => q.slot === id);
     if (!p) return "";
@@ -1935,6 +1936,31 @@ export class Engine {
     }
     g.putImageData(img, 0, 0);
     return { canvas: c, minX: hf.minX, minZ: hf.minZ, maxX: hf.maxX, maxZ: hf.maxZ };
+  }
+
+  private contactList: MapContact[] = [];
+  /**
+   * Other aircraft for the minimap and big map: friendly jets (blue), enemy jets and bandits (red),
+   * missiles. Only while flying online; the list is reused between calls.
+   */
+  mapContacts(): MapContact[] {
+    const out = this.contactList;
+    out.length = 0;
+    const net = this.net, room = net?.room;
+    if (!net || !room || !net.connected) return out;
+    const mine = net.jetSlot;
+    for (const p of room.players) {
+      if (p.crewOf !== null || p.slot === mine) continue;
+      const pose = this.remotes.poseOf(p.slot);
+      if (!pose) continue;
+      const st = net.players.get(p.slot);
+      if (this.combat?.active && st && st.hp <= 0) continue;
+      _cv.set(0, 0, -1).applyQuaternion(pose.quat);
+      const friend = !this.combat?.active || this.combat.friendly(p.slot);
+      out.push({ id: p.slot, x: pose.pos.x, z: pose.pos.z, heading: Math.atan2(_cv.x, -_cv.z), kind: friend ? "friend" : "enemy", name: this.nameOf(p.slot), color: p.color });
+    }
+    this.combat?.contacts(out);
+    return out;
   }
 
   /** For the HUD's heading-relative arrows: the world position of a place. */

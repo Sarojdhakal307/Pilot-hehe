@@ -34,8 +34,8 @@ export interface NetEvents {
   mdone: { id: number; x: number; y: number; z: number; hit: boolean };
   flare: { jet: number };
   wave: { wave: number; waves: number; count: number };
-  bstat: { wave: number; waves: number; bandits: number; next: number | null; board: BattleRow[] };
-  battle: { results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number };
+  bstat: { wave: number; waves: number; bandits: number; next: number | null; board: BattleRow[]; teamKills: [number, number] | null };
+  battle: { results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number; winner: number | null; teamKills: [number, number] | null };
   // voice
   ptt: { slot: number; on: boolean };
   rtc: { from: number; d: RtcData };

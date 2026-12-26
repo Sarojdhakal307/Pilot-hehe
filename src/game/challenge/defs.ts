@@ -3,8 +3,8 @@
 import { MEDAL_AT, type Medal } from "../landing/landing";
 import type { FlagName } from "../flags";
 
-export type ChallengeKind = "airshow" | "formation";
-export const CHALLENGE_KINDS: ChallengeKind[] = ["airshow", "formation"];
+export type ChallengeKind = "airshow" | "formation" | "trials";
+export const CHALLENGE_KINDS: ChallengeKind[] = ["airshow", "formation", "trials"];
 export type ChallengeDifficulty = "cadet" | "pilot" | "ace";
 export const CHALLENGE_DIFFICULTIES: ChallengeDifficulty[] = ["cadet", "pilot", "ace"];
 
@@ -103,6 +103,35 @@ export const CHALLENGES: Record<ChallengeKind, ChallengeDef> = {
       "Never break away, and never fly into the lead",
     ],
     failText: { ...COMMON_FAIL, quit: "Left the formation", collision: "Flew into the lead", lost: "Lost the lead" },
+  },
+  trials: {
+    kind: "trials", name: "Sky Trials", line: "Gates with a test of skill at each", icon: "gauge", color: "#ffb347",
+    flag: "trials",
+    intro: "A course of gates, each with its own trial: through it fast, slow with the gear down, upside down, on a knife edge, dead centre or climbing. Meet the trials and beat the par time.",
+    how: (d) => [
+      "The panel shows the next gate's trial as soon as you pass the one before. Set up early.",
+      "Speed gates: dive a little and use the afterburner on the way in.",
+      "Slow and dirty: throttle back, lower the gear, then raise it again after the gate.",
+      d === "cadet" ? "Bullseye: line up from far out and fly straight at the middle." : "Knife edge and climbing gates: roll or pull in the last second, then level out.",
+      ...(d === "ace" ? ["Inverted gate: roll over before the gate and push to hold your height."] : []),
+      "A missed gate has to be flown again before the next one counts.",
+    ],
+    variants: [
+      { id: "phewa", name: "Phewa Sprint", blurb: "A short loop over Pokhara: lake, ridge, gorge and lake again.", tips: ["Low ground and short legs: plan the slow gate before you reach it.", "The loop finishes back through the first gate."] },
+      { id: "kaligandaki", name: "Kali Gandaki Gorge", blurb: "Up the world's deepest gorge, between Dhaulagiri and Annapurna.", tips: ["The walls are close: keep knife-edge passes short.", "Climbing gates come where the valley floor rises."] },
+      { id: "khumbu", name: "Khumbu Run", blurb: "Lukla to Everest: high, thin air and tight valleys.", tips: ["Thin air: the jet is slow to accelerate for speed gates.", "The last gate is over the summit: climb early."] },
+    ],
+    levels: {
+      cadet: { name: "Cadet", blurb: "A trial at every other gate, generous limits.", timeLimit: 420 },
+      pilot: { name: "Pilot", blurb: "A trial at every gate, with knife-edge and climbing gates.", timeLimit: 420 },
+      ace: { name: "Ace", blurb: "Every gate, tight limits, an inverted gate.", timeLimit: 360 },
+    },
+    objectives: () => [
+      "Fly through every gate in order",
+      "Meet the trial at each gate as you pass it",
+      "Finish inside the par time",
+    ],
+    failText: { ...COMMON_FAIL, quit: "Left the course" },
   },
 };
 

@@ -15,6 +15,8 @@ export const FLAG_DEFAULTS = {
   airshow: true,
   /** Phase 10: the Formation Challenge (finished: on). */
   formation: true,
+  /** Phase 10: Sky Trials (finished: on). */
+  trials: true,
 } as const satisfies Record<string, boolean>;
 
 export type FlagName = keyof typeof FLAG_DEFAULTS;

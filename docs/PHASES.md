@@ -870,6 +870,58 @@ Not tested:
 
 - Flown by hand, on a real phone or with a gamepad.
 
+### 4. Sky Trials ✅
+
+Flag `trials`, now on by default. Solo. The race courses already have online play. Judged trials online would need the server to check speed and attitude at each gate, so they wait.
+
+- **Courses:** the race courses Phewa Sprint, Kali Gandaki Gorge and Khumbu Run, with their own gates (`buildCourse`) and gate visuals. The gates must be flown in order, and a missed gate has to be flown again.
+- **Trials** (`src/game/challenge/trials.ts`), judged at the moment the jet crosses the ring:
+
+  | Trial | Meets it when | Cadet | Pilot | Ace |
+  |---|---|---|---|---|
+  | Speed gate | faster than | 650 km/h | 750 | 850 |
+  | Slow and dirty | gear down and slower than | 450 km/h | 420 | 400 |
+  | Bullseye | within this of the centre | 45 m | 35 | 25 |
+  | Knife-edge gate | banked past | — | 60° | 75° |
+  | Climbing gate | climbing at | — | 12° | 18° |
+  | Inverted gate | rolled past | — | — | 150° |
+
+  - Cadet has a trial at every other gate; Pilot and Ace at every gate.
+  - A met trial scores 60–100% depending on the margin.
+- **Thin air:** a slow gate is swapped for a Bullseye where the limit isn't at least 1.15 × that aircraft's stall speed at the gate's height. The Khumbu summit gate, at about 9,100 m, is the case: the stall speed there is about 460 km/h. A test checks every remaining slow gate on every course, difficulty and aircraft.
+- **Score** out of 10,000:
+  - Gates, 7,000: 30% of each gate's share for flying through it, 70% for its trial.
+  - Time, 3,000: full at par, nothing at twice par. Par is the course length at 720 km/h plus 10 s.
+  - Running out of time fails the attempt.
+- **HUD:** the next gate's trial and what it needs, gate count, time against par, current speed, a ✓ or ✗ call as each gate is crossed, the existing gate rings with the next one highlighted, and the marker to the next gate.
+- **Fixed in the shared framework:** an airshow or trials attempt that ran out of time no longer says "Challenge complete". Trials now fail on time; a part-flown airshow still scores, headed "Time's up".
+
+Measured (local production build):
+
+- **Judging in the real game.** A physics autopilot proved unreliable on these courses: it climbed over the ridges beside the line, then arrived too high and too fast and orbited the gate. So the browser check drives the jet along the line between gates at each trial's speed and attitude. That exercises the game's own gate detection, trial judging, HUD, scoring, results and save, but not how hard the courses are to fly. These are the existing race courses, which have been flown since Phase 8.
+
+  | Run | Size | Result |
+  |---|---|---|
+  | Phewa Sprint Cadet, trials met | 1280×720 | 9,915: speed, bullseye, slow and dirty all met |
+  | Kali Gandaki Ace, trials met | 844×390 | 9,156: two speed, two inverted, slow, knife edge, bullseye and climbing gates all met |
+  | Kali Gandaki Pilot, trials missed on purpose | 640×360 | 5,104: all eight judged as missed, gates and time still counted |
+
+  The rail runs are faster than par because they fly straight lines. No page errors.
+- **UX audit** (now covering the Sky Trials briefing): 0 failures and 0 warnings at all three sizes in the dark, light and high-contrast themes.
+- **Performance**, interleaved with the Formation build. **Not on an idle GPU:** something outside the tests held it at 12–16% during these runs, against 3% idle.
+
+  | | Formation | Sky Trials |
+  |---|---|---|
+  | Menu ready, High | 3.18–3.90 s | 3.33–4.32 s |
+  | Frame rate, Low / High | 60.1 / 60.0 fps | 60.0–60.1 / 60.0 fps |
+  | p99 frame time | 17.1–17.5 ms | 17.0–17.1 ms |
+  | JS | 473 KB | 475 KB |
+
+Not tested:
+
+- Flown by hand.
+- The Khumbu Run in the browser. The rail driver hits the Everest face 2 km before the summit gate, because it climbs a straight line rather than flying the valley. The run has no other new rules.
+
 ---
 
 ## Phase 11: world detail ⏳

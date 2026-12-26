@@ -3,8 +3,10 @@ import type { ChallengeKind } from "./defs";
 import type { SessionFactory } from "./session";
 import { airshowSession } from "./airshowSession";
 import { formationSession } from "./formationSession";
+import { trialsSession } from "./trialsSession";
 
 export const SESSIONS: Record<ChallengeKind, SessionFactory> = {
   airshow: airshowSession,
   formation: formationSession,
+  trials: trialsSession,
 };

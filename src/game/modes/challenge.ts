@@ -17,6 +17,8 @@ export interface ChallengeRun {
   decided: boolean;
   fail: string | null;
   timeLeftAtEnd: number;
+  /** Decided by the clock (what was done still counts, but it is not a finish). */
+  timedOut?: boolean;
 }
 
 function timeLeft(h: ModeHost, r: ChallengeRun): number {
@@ -50,10 +52,10 @@ export const CHALLENGE: ModeModule = {
     r.session.frame?.(h.challengeCtx, dt);
     if (r.endTimer >= 0) {
       r.endTimer += dt;
-      if (r.endTimer > 1.6) h.finish(r.fail ? "ended" : "completed");
+      if (r.endTimer > 1.6) h.finish(r.fail ? "ended" : r.timedOut ? "timeup" : "completed");
       return;
     }
-    if (timeLeft(h, r) <= 0) { decide(h, r, r.session.timeUp(h.challengeCtx)); return; }
+    if (timeLeft(h, r) <= 0) { r.timedOut = true; decide(h, r, r.session.timeUp(h.challengeCtx)); return; }
     const d = r.session.step(h.challengeCtx, dt);
     if (d) decide(h, r, d.fail);
   },

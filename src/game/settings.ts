@@ -74,6 +74,7 @@ export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
     colorBlind: false,
     reducedMotion: typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches,
     hudScale: 1,
+    analytics: true,
     units: { speed: "kmh", alt: "m" },
     language: "en",
     orientation: "landscape",

@@ -26,6 +26,7 @@ import { NetClient, type NetStatus } from "@/game/net/client";
 import { DEFAULT_MISSILES, isBattleMode, normalizeRoomCode, type BattleRow, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomOptions } from "@/game/net/protocol";
 import { chapterFor, type Difficulty } from "@/game/combat/campaign";
 import { VoiceSystem } from "@/game/net/voice";
+import { analytics } from "@/game/analytics/client";
 import { HOSTILE_FORCE } from "@/game/combat/weapons";
 import { COURSES, type CourseId } from "@/game/race/courses";
 import { raceKey } from "@/game/storage/storage";
@@ -65,6 +66,7 @@ export default function GameApp() {
   const [tipIndex] = useState(() => Math.floor(Math.random() * 6));
   const containerRef = useRef<HTMLDivElement>(null);
   const wake = useRef(new WakeLock());
+  const lastTier = useRef(-1);
   const lastRun = useRef<LastRun>({ kind: "run", mode: "score", start: "kathmandu" });
   // multiplayer
   const netRef = useRef<NetClient | null>(null);
@@ -120,6 +122,10 @@ export default function GameApp() {
       eng.events.on("ready", () => {
         setEngine(eng);
         setScreen("menu");
+        const st = latest.current.settings, me0 = latest.current.me;
+        analytics.start(st.analytics, { registered: !!me0?.user && !me0.user.guest, tier: eng.qualityTier });
+        analytics.track("load", { ms: Math.round(performance.now()) });
+        analytics.funnel("menu");
         // invite links: /?room=ABCD opens the multiplayer hub and joins once connected
         const code = normalizeRoomCode(new URLSearchParams(window.location.search).get("room"));
         if (code) {
@@ -128,7 +134,22 @@ export default function GameApp() {
           window.setTimeout(() => goOnlineRef.current(), 0);
         }
       }),
-      eng.events.on("contextLost", (lost) => setContextLost(lost)),
+      eng.events.on("contextLost", (lost) => { setContextLost(lost); if (lost) analytics.error("webgl", "context lost"); }),
+      // usage statistics (see game/analytics): what was played, the onboarding steps, quality changes
+      eng.events.on("runStart", ({ mode }) => {
+        const st = latest.current.settings;
+        analytics.track("mode", { mode });
+        analytics.track("aircraft", { aircraft: st.aircraft, paint: st.skin });
+        analytics.funnel("flight");
+      }),
+      eng.events.on("takeoff", () => analytics.funnel("takeoff")),
+      eng.events.on("himal", () => analytics.funnel("landmark")),
+      eng.events.on("gate", () => analytics.funnel("gate")),
+      eng.events.on("feature", ({ name }) => analytics.feature(name)),
+      eng.events.on("qualityChanged", (q) => {
+        if (q.auto && q.tier !== lastTier.current) analytics.track("quality_auto", { from: lastTier.current, to: q.tier });
+        lastTier.current = q.tier;
+      }),
     ];
     eng.init().catch((e: unknown) => {
       if ((e as Error)?.name === "AbortError") return;
@@ -147,6 +168,27 @@ export default function GameApp() {
   useEffect(() => {
     writeSave(save);
   }, [save]);
+  // usage statistics: which settings change (names only), the opt-out, and when we're flying
+  const prevSettings = useRef(settings);
+  useEffect(() => {
+    const prev = prevSettings.current;
+    prevSettings.current = settings;
+    if (prev === settings) return;
+    if (prev.analytics !== settings.analytics) analytics.setAllowed(settings.analytics);
+    for (const k of Object.keys(settings) as (keyof Settings)[]) {
+      if (k === "tutorialDone" || JSON.stringify(prev[k]) === JSON.stringify(settings[k])) continue;
+      analytics.once(`setting:${k}`, "setting", { key: k });
+      if (k === "paintMods") analytics.feature("customiser");
+    }
+  }, [settings]);
+  useEffect(() => {
+    analytics.setFlying(screen === "game");
+    if (screen === "hangar" || screen === "guide" || screen === "replay") analytics.feature(screen);
+    if (screen !== "game") return;
+    const t = window.setInterval(() => { if (engine) analytics.sampleFps(engine.telemetry.fps, engine.qualityTier); }, 1000);
+    return () => window.clearInterval(t);
+  }, [screen, engine]);
+  useEffect(() => { if (mapOpen) analytics.feature("map"); }, [mapOpen]);
   useEffect(() => {
     engine?.applySettings(settings);
     const html = document.documentElement;
@@ -353,9 +395,10 @@ export default function GameApp() {
   const setVoiceOn = useCallback((on: boolean) => {
     updateSettings((s) => ({ ...s, voice: { ...s.voice, enabled: on } }));
     void voice?.setEnabled(on); // inside the click: lets the browser ask for the microphone
+    if (on) analytics.feature("voice");
   }, [voice, updateSettings]);
   const crewActions: CrewActions = {
-    onBoard: (owner) => netRef.current?.board(owner),
+    onBoard: (owner) => { analytics.feature("crew"); netRef.current?.board(owner); },
     onUnboard: () => netRef.current?.unboard(),
     onKick: () => netRef.current?.kickCrew(),
     onSwap: () => {
@@ -388,6 +431,7 @@ export default function GameApp() {
     setNetError(null);
     if (a.kind === "create") net.send({ t: "create", mode: a.mode, ...a.opts });
     else net.quick(a.mode);
+    analytics.feature(a.kind === "create" ? "mp_create" : "mp_join");
   }, []);
   const runNet = useCallback((a: NetAction) => {
     soloStrike.current = a.kind === "create" && a.solo ? "starting" : null;
@@ -429,6 +473,7 @@ export default function GameApp() {
 
   const leaveRoom = useCallback(() => {
     netRef.current?.leave();
+    analytics.feature("mp_leave");
     racingStart.current = null;
     engine?.toMenu();
     setNetResults(null);
@@ -677,7 +722,8 @@ export default function GameApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, [engine, screen, returnTo, accountFrom]);
 
-  const finishTutorial = useCallback(() => {
+  const finishTutorial = useCallback((skipped?: boolean) => {
+    analytics.feature(skipped ? "tutorial_skip" : "tutorial_done");
     setTutorial(false);
     updateSettings((s) => ({ ...s, tutorialDone: true }));
   }, [updateSettings]);
@@ -801,7 +847,7 @@ export default function GameApp() {
           onAccount={() => { setAccountFrom("online"); setScreen("account"); }}
           onQuick={(m) => { setNetBusy(true); setNetError(null); netRef.current?.quick(m); }}
           onCreate={(mode, o) => { setNetBusy(true); setNetError(null); netRef.current?.send({ t: "create", mode, ...o }); }}
-          onJoin={(c) => { setNetBusy(true); setNetError(null); netRef.current?.join(c); }}
+          onJoin={(c) => { setNetBusy(true); setNetError(null); analytics.feature("mp_join"); netRef.current?.join(c); }}
           onRefresh={refreshRooms}
           onBack={() => { setScreen("menu"); }} />
       )}

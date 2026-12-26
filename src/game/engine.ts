@@ -246,6 +246,7 @@ export class Engine {
   private pullUpTimer = 0;
   private boomArmed = true;
   private audioGear = true;
+  private tookOff = false;
   private crashTimer = 0;
   private landedTimer = 0;
   private completeTimer = -1;
@@ -567,7 +568,7 @@ export class Engine {
   }
 
   /** immediate: build the post pipeline now (at load, where warmShaders follows). */
-  private applyTier(immediate = false): void {
+  private applyTier(immediate = false, auto = false): void {
     const tier = TIERS[this.quality.tier];
     this.terrain?.setQuality(tier.terrain);
     this.jet.setDetail(this.quality.tier);
@@ -579,7 +580,7 @@ export class Engine {
     this.switchPost(tier.postfx, tier.msaa, immediate);
     if (this.post) this.post.bloom = this.settings.bloom ? this.env.params.bloom : 0;
     this.resize();
-    this.events.emit("qualityChanged", { tier: this.quality.tier, scale: this.quality.scale });
+    this.events.emit("qualityChanged", { tier: this.quality.tier, scale: this.quality.scale, auto });
   }
 
   private resize(): void {
@@ -604,6 +605,8 @@ export class Engine {
 
   /** Switch to a mode's rules; the previous mode drops its own state. */
   private enterMode(mode: GameMode): void {
+    this.tookOff = false;
+    this.events.emit("runStart", { mode });
     const next = modeModule(mode);
     if (next !== this.run) this.run.teardown(this.modeHost);
     this.run = next;
@@ -1121,6 +1124,7 @@ export class Engine {
     }
     net.form(best);
     this.events.emit("popup", { text: `JOINING ${this.nameOf(best).toUpperCase()}`, points: 0, kind: "combo" });
+    this.events.emit("feature", { name: "formation" });
     this.audio.click();
   }
 
@@ -1457,7 +1461,9 @@ export class Engine {
     const invulnerable = this.run.invulnerable(this.modeHost);
     if (this.formSlot !== null && this.formValid && !this.ac.onGround && this.formationStep()) return;
     const sinkBefore = -this.ac.vel.y;
+    const grounded = this.ac.onGround;
     const res = this.ac.step(STEP, this.input.controls, hf, invulnerable);
+    if (grounded && !this.ac.onGround && !this.tookOff) { this.tookOff = true; this.events.emit("takeoff", undefined); }
     if (res === "crash") this.crash();
     else if (res === "bump") {
       this.rig.shake(1.5);
@@ -1633,7 +1639,7 @@ export class Engine {
     this.time += dt;
 
     const qc = this.quality.sample(dt);
-    if (qc === "tier") this.applyTier();
+    if (qc === "tier") this.applyTier(false, true);
     else if (qc === "scale") this.resize();
 
     // paused: render at a low rate to save battery

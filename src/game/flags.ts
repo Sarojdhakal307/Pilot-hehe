@@ -5,8 +5,6 @@
  */
 
 export const FLAG_DEFAULTS = {
-  /** Phase 5: usage analytics batches. */
-  analytics: false,
   /** Phase 6: pilot XP and ranks. */
   progression: false,
   /** Phase 8: free camera and photo export. */

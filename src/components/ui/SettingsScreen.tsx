@@ -172,6 +172,9 @@ export function SettingsScreen({ settings, isTouch, onChange, onBack, onEditLayo
           <Row label="Colour-blind friendly" hint="Blue/orange instead of green/red for good/warning states."><Toggle label="Colour-blind" checked={settings.colorBlind} onChange={(v) => set("colorBlind", v)} /></Row>
           <Row label="HUD text size"><Slider label="HUD text size" min={0.85} max={1.4} step={0.05} value={settings.hudScale} onChange={(v) => set("hudScale", v)} format={(v) => `${Math.round(v * 100)}%`} /></Row>
           <Row label="Reduce motion" hint="Less camera shake, gentler zoom with speed and no screen flashes."><Toggle label="Reduce motion" checked={settings.reducedMotion} onChange={(v) => set("reducedMotion", v)} /></Row>
+          <Row label="Share usage statistics" hint="Anonymous counts of which modes and features are used, load times, frame rates and errors. Never your position, chat or IP address. Off automatically if your browser sends Do Not Track. Details on the Privacy page (/privacy).">
+            <Toggle label="Share usage statistics" checked={settings.analytics} onChange={(v) => set("analytics", v)} />
+          </Row>
           <Row label="Default camera view">
             <Select<ViewMode> label="Camera view" value={settings.view} onChange={(v) => set("view", v)}
               options={[["chase-near", "Chase (near)"], ["chase-far", "Chase (far)"], ["cockpit", "Cockpit"], ["wingtip", "Wingtip"], ["topdown", "Top-down"], ["cinematic", "Cinematic"], ["freelook", "Free-look"]]} />

@@ -24,6 +24,8 @@ services:
       TRUST_PROXY: "true" # requests arrive through nginx, which sets X-Forwarded-For
       COOKIE_SECURE: "true" # the site is HTTPS only
       PG_POOL_MAX: ${PG_POOL_MAX:-10}
+      # admin dashboard (/admin): comma-separated emails of registered accounts; unset = nobody
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       # voice chat relay: the app hands out short-lived credentials for the coturn service below
       TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET in .env}
       TURN_URLS: turn:${TURN_HOST:-pilot.sarojdhakal.com}:3478?transport=udp,turn:${TURN_HOST:-pilot.sarojdhakal.com}:3478?transport=tcp

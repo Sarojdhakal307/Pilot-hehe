@@ -52,6 +52,8 @@ services:
       REDIS_URL: redis://redis:6379
       # behind a reverse proxy (nginx, Cloudflare): trust X-Forwarded-For for rate limits
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      # admin dashboard (/admin): comma-separated emails of registered accounts
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       # auto (unset) marks cookies Secure on HTTPS requests; force with true/false
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       PG_POOL_MAX: ${PG_POOL_MAX:-10}

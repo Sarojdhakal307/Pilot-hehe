@@ -43,6 +43,8 @@ export function createGameServer(): GameServer {
     log,
   });
   manager.startTicking();
+  // the admin live view (a Next.js route in another module graph) reads rooms from here
+  (globalThis as { [k: symbol]: unknown })[Symbol.for("himaljet.rooms")] = manager;
   let nextId = 1;
 
   async function identify(req: IncomingMessage): Promise<ConnUser | null> {

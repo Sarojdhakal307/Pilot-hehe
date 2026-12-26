@@ -89,6 +89,7 @@ Environment variables of the app container:
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-For` for per-IP limits (only behind your own proxy) |
 | `COOKIE_SECURE` | auto | Session cookies are `Secure` on HTTPS requests; `true`/`false` forces it |
 | `PG_POOL_MAX` | `10` | Database connections per app instance |
+| `ADMIN_EMAILS` | unset | Comma-separated emails of registered accounts that may open `/admin` (everyone else gets 403) |
 | `PORT` | `3000` | Listening port |
 
 The game server keeps rooms in memory, so run one `app` instance (rooms don't survive a restart). Each room sends 20

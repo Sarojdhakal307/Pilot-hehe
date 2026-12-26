@@ -3,6 +3,7 @@ import { cookies, headers } from "next/headers";
 import { dbConfigured, dbReady } from "./db";
 import { AuthError, SESSION_COOKIE, createSession, sessionCookieOptions, userForToken, type User } from "./auth";
 import { RateLimiter, allow, limiter } from "./ratelimit";
+import { isAdmin } from "./admin";
 
 export { RateLimiter, allow, limiter };
 
@@ -60,6 +61,24 @@ export function handle(fn: (req: Request) => Promise<Response>) {
       return fail("Something went wrong on the server.", 500);
     }
   };
+}
+
+/**
+ * The signed-in admin, or a 403 response. Every admin route calls this, on top of the gate in the
+ * custom server, so a missing gate can't open the dashboard.
+ */
+export async function requireAdmin(): Promise<{ admin: User } | { denied: Response }> {
+  const denied = fail("Forbidden.", 403);
+  if (!dbConfigured() || !(await dbReady())) return { denied };
+  const user = await currentUser();
+  return isAdmin(user) ? { admin: user! } : { denied };
+}
+
+/** Country code set by a trusted reverse proxy or CDN, if any. Never the IP itself. */
+export function countryOf(req: Request): string | null {
+  if (process.env.TRUST_PROXY !== "true") return null;
+  const c = req.headers.get("cf-ipcountry") ?? req.headers.get("x-country-code");
+  return c && /^[A-Z]{2}$/.test(c) && c !== "XX" ? c : null;
 }
 
 /** Only accept state-changing requests from our own pages (defence in depth on top of SameSite=Lax). */

@@ -38,12 +38,19 @@ async function main() {
   const { loadServerTerrain } = await import("../src/server/game/terrain");
   const { closeDb, dbConfigured, dbReady } = await import("../src/server/db");
   const { closeRedis, redis } = await import("../src/server/redis");
+  const { adminForCookie, isAdminPath } = await import("../src/server/admin");
+  const { startAnalyticsRollup } = await import("../src/server/analytics");
 
   const t0 = Date.now();
   loadServerTerrain(dir);
   console.log(`> terrain loaded in ${Date.now() - t0} ms`);
   redis(); // connect early when REDIS_URL is set (rate limits, session and leaderboard caches)
-  if (dbConfigured()) void dbReady().then((ok) => console.log(ok ? "> database ready" : "> database unavailable: online saves disabled"));
+  if (dbConfigured()) {
+    void dbReady().then((ok) => {
+      console.log(ok ? "> database ready" : "> database unavailable: online saves disabled");
+      if (ok) startAnalyticsRollup((m) => console.log(m));
+    });
+  }
   else console.log("> no DATABASE_URL: multiplayer works, accounts and leaderboards are off");
 
   const app = next({ dev, dir, hostname, port });
@@ -51,7 +58,23 @@ async function main() {
   await app.prepare();
   const nextUpgrade = app.getUpgradeHandler();
 
+  /** The path as Next will route it: decoded, slashes collapsed, lower case for the check. */
+  const routePath = (url: string | undefined): string => {
+    const raw = (url ?? "/").split("?")[0];
+    let p = raw;
+    try { p = decodeURIComponent(raw); } catch { /* keep raw */ }
+    return p.replace(/\\/g, "/").replace(/\/{2,}/g, "/").toLowerCase();
+  };
   const server = createServer((req, res) => {
+    // the admin dashboard and its API: admins only, checked before Next sees the request
+    if (isAdminPath(routePath(req.url))) {
+      void adminForCookie(req.headers.cookie).then((admin) => {
+        if (admin) { void handle(req, res); return; }
+        res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow" });
+        res.end("403 Forbidden");
+      });
+      return;
+    }
     void handle(req, res);
   });
   server.keepAliveTimeout = 65_000; // longer than typical load-balancer idle timeouts

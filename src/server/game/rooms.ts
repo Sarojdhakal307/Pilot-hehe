@@ -132,7 +132,11 @@ export class Room {
   ) {
     this.phase = mode === "free" ? "free" : "lobby";
     this.lastActivity = deps.now();
+    this.createdAt = this.lastActivity;
   }
+
+  /** When the room opened (ms, for the admin live view). */
+  readonly createdAt: number;
 
   get size(): number {
     return this.players.size;

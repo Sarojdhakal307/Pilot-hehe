@@ -74,6 +74,8 @@ export interface Settings {
   reducedMotion: boolean;
   /** HUD and label text size (0.85..1.4). */
   hudScale: number;
+  /** Send anonymous usage statistics (off also when the browser sends Do Not Track). */
+  analytics: boolean;
   units: { speed: "kmh" | "mph"; alt: "m" | "ft" };
   language: Language;
   orientation: "landscape" | "any";
@@ -307,7 +309,14 @@ export interface EngineEvents {
   hint: { text: string };
   contextLost: boolean;
   action: Action; // one-shot actions the shell handles (pause, map, guide, theme, fullscreen)
-  qualityChanged: { tier: number; scale: number };
+  /** auto: the game changed quality on its own (frame-rate guard), not the player. */
+  qualityChanged: { tier: number; scale: number; auto: boolean };
+  /** The jet left the ground for the first time this run. */
+  takeoff: void;
+  /** A run started (solo or online) in this mode. */
+  runStart: { mode: GameMode };
+  /** An in-flight feature was used (for usage statistics). */
+  feature: { name: string };
   viewChanged: ViewMode;
   themeChanged: WorldThemeId;
 }

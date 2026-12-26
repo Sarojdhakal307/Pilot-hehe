@@ -17,7 +17,7 @@ interface Step {
 }
 
 /** Interactive first-flight tutorial: each step waits until the player actually does it. */
-export function Tutorial({ engine, settings, isTouch, onDone }: { engine: Engine; settings: Settings; isTouch: boolean; onDone: () => void }) {
+export function Tutorial({ engine, settings, isTouch, onDone }: { engine: Engine; settings: Settings; isTouch: boolean; onDone: (skipped?: boolean) => void }) {
   const [step, setStep] = useState(0);
   const [celebrate, setCelebrate] = useState(false);
   const b = settings.bindings;
@@ -60,7 +60,7 @@ export function Tutorial({ engine, settings, isTouch, onDone }: { engine: Engine
       <div className="panel pointer-events-auto px-4 py-3" style={{ borderColor: celebrate ? "var(--good)" : undefined }}>
         <div className="mb-1 flex items-center justify-between text-xs font-bold uppercase tracking-wider" style={{ color: "var(--muted)" }}>
           <span>Tutorial {Math.min(step + 1, steps.length)}/{steps.length}</span>
-          <button type="button" className="pointer-events-auto rounded px-2 py-0.5 hover:underline" onClick={onDone}>{t("skip", settings.language)} ✕</button>
+          <button type="button" className="pointer-events-auto rounded px-2 py-0.5 hover:underline" onClick={() => onDone(true)}>{t("skip", settings.language)} ✕</button>
         </div>
         {finished ? (
           <p className="font-bold" style={{ color: "var(--good)" }}>Great flying! You&apos;re ready. Explore Nepal and chase a high score.</p>

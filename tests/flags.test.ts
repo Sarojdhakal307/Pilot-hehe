@@ -6,13 +6,13 @@ describe("feature flags", () => {
     for (const v of Object.values(FLAG_DEFAULTS)) expect(v).toBe(false);
   });
   it("parses on and off overrides and ignores unknown names", () => {
-    expect(parseFlagList("photoMode, -analytics,bogus,-")).toEqual({ photoMode: true, analytics: false });
+    expect(parseFlagList("photoMode, -progression,bogus,-")).toEqual({ photoMode: true, progression: false });
     expect(parseFlagList(null)).toEqual({});
   });
   it("query beats remembered beats default", () => {
-    const f = resolveFlags({ photoMode: true, analytics: true }, { analytics: false });
+    const f = resolveFlags({ photoMode: true, progression: true }, { progression: false });
     expect(f.photoMode).toBe(true);
-    expect(f.analytics).toBe(false);
     expect(f.progression).toBe(false);
+    expect(f.landingChallenge).toBe(false);
   });
 });

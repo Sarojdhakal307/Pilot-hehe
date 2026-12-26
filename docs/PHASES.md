@@ -179,7 +179,7 @@ Not done: the crash and respawn timing for races and battles still lives in the 
 
 ---
 
-## Phase 5: admin dashboard and analytics 🔜
+## Phase 5: admin dashboard and analytics ✅
 
 **Goal:** see how people actually play: who is active, which modes and features they use, where they drop off, and how the game performs on their devices. The numbers then decide what to build next.
 
@@ -239,11 +239,58 @@ Done when:
 - Non-admins get "403 Forbidden" on every admin route.
 - Turning analytics off stops all sending.
 - Old events are summarised and deleted after 30 days.
+
+What was built:
+
+- **Browser** (`src/game/analytics/`):
+  - One shared list of allowed events and fields. The server applies the same list.
+  - Events wait in memory and go in one batch about once a minute, never while flying, plus a final `sendBeacon` when the tab closes.
+  - Each browser gets a random visitor ID. It is not linked to the IP address.
+  - A new Settings → Display toggle, "Share usage statistics", turns it off. Do Not Track and Global Privacy Control turn it off automatically.
+- **Events tracked:**
+  - session start and end, and load time
+  - the funnel: menu, first flight, take-off, first landmark or gate
+  - mode, aircraft and paint at each run start
+  - features: hangar, customiser, tutorial done or skipped, room create/join/leave, voice, crew, formation, map, guide, replay
+  - the names of changed settings (never their values)
+  - seconds in each fps band per quality tier, automatic quality changes, JavaScript errors and lost WebGL contexts
+- **Server:**
+  - `POST /api/analytics` accepts known events only, at most 60 events and 16 KB per batch, about one batch a minute per player. It always answers 204, ignores batches sent with DNT/GPC, and never stores the IP (it is used only as a rate-limit key).
+  - Database migration 2 is additive. It adds `analytics_events`, `analytics_daily` and `admin_log`.
+  - An hourly rollup turns whole days older than 30 days into daily totals and deletes those events, in one transaction.
+- **Admin access:** `/admin` and `/api/admin/*` are open to registered accounts listed in the new `ADMIN_EMAILS` setting. The custom server checks every such request before Next.js sees it, and each route checks again.
+- **Dashboard (`/admin`):**
+  - Overview: players today, this week and this month; new and returning; sessions and average length; online now; a 90-day daily chart.
+  - Modes and features, the drop-off funnel, live rooms from server memory (refreshed every 10 s while open), load times and fps bands by device and tier, and errors with first and last seen.
+  - Player lookup (registered players only) with removal of leaderboard entries.
+  - The admin log records every search, player view and removal.
+  - The page is marked noindex, and `robots.txt` now disallows `/admin` and `/api/`.
+- **Privacy page** (`/privacy`): what is stored, what the statistics contain, and how to turn them off. Linked from the footer.
+
+Measured on a local test setup (a Postgres server running inside Node through PGlite, since Docker wasn't running):
+
+- **403 everywhere:** 17 admin requests each, signed out and as a registered non-admin, all got 403. That includes encoded and doubled paths (`/%61dmin`, `//admin`, `/api//admin/…`) and a moderation POST. Admins got 200. A moderation POST from another site got 403.
+- **A real test session** (load, menu, take-off, close the tab) showed on the dashboard:
+  - 1 player and 1 new player
+  - funnel: 1 loaded, 1 menu, 1 flight, 1 take-off
+  - mode "mission" and aircraft "fighter"
+  - load 4.0 s
+  - 26 s at 60 fps and 1 s at 30–60 fps on Medium
+  Nothing was sent while flying.
+- **Turning it off:** with the setting off, the browser made no analytics requests. A batch sent with `DNT: 1` was not stored.
+- **Rollup:** events from 35 and 40 days ago became 8 daily rows and were deleted. A 10-day-old event stayed. A second run changed nothing.
+- **Moderation:** removing a score deleted it and logged the admin, the player and the reason.
+- **Frame pacing:** Low 60.0–60.1 fps and High 59.0–59.9 fps. The Phase 4 build measured back to back gave Low 60.0 and High 58.4. Time to menu was 5.2–5.8 s for both builds this time (the laptop was warmer than in Phase 4), so no change. The analytics script adds about 2 KB.
+- **Tests:** 144 unit tests pass. 8 are new, for batch validation, privacy signals, the rollup cut-off and the admin check.
+
+Not tested: a real production Postgres (the SQL ran on PGlite, which is Postgres 17 compiled to WebAssembly), and the country code. nginx doesn't send a country header, so the country is stored empty for now.
+
+To turn the dashboard on in production, set `ADMIN_EMAILS` in the server's `.env` to your account's email and restart the app container. Migration 2 runs by itself at startup.
 - Gameplay frame pacing doesn't change.
 
 ---
 
-## Phase 6: pilot progression ⏳
+## Phase 6: pilot progression 🔜
 
 **Goal:** reward exploring, precise flying, racing, cooperation and campaign progress, with no pay-to-win.
 

@@ -111,6 +111,45 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX scores_board_idx ON scores (mode, score DESC);
     `,
   },
+  {
+    // Phase 5: usage analytics and the admin log. Additive only.
+    version: 2,
+    sql: `
+      -- raw events, kept 30 days, then rolled into analytics_daily (see server/analytics.ts)
+      CREATE TABLE analytics_events (
+        id          bigserial PRIMARY KEY,
+        at          timestamptz NOT NULL DEFAULT now(),
+        visitor     text NOT NULL,
+        session     text NOT NULL,
+        user_id     uuid REFERENCES users(id) ON DELETE SET NULL,
+        name        text NOT NULL,
+        props       jsonb NOT NULL DEFAULT '{}'::jsonb,
+        device      text NOT NULL,
+        country     text
+      );
+      CREATE INDEX analytics_events_at_idx ON analytics_events (at);
+      CREATE INDEX analytics_events_name_at_idx ON analytics_events (name, at);
+      CREATE INDEX analytics_events_user_idx ON analytics_events (user_id, at) WHERE user_id IS NOT NULL;
+
+      CREATE TABLE analytics_daily (
+        day     date NOT NULL,
+        metric  text NOT NULL,
+        key     text NOT NULL DEFAULT '',
+        value   bigint NOT NULL,
+        PRIMARY KEY (day, metric, key)
+      );
+
+      CREATE TABLE admin_log (
+        id        bigserial PRIMARY KEY,
+        at        timestamptz NOT NULL DEFAULT now(),
+        admin_id  uuid REFERENCES users(id) ON DELETE SET NULL,
+        action    text NOT NULL,
+        target    text,
+        detail    jsonb NOT NULL DEFAULT '{}'::jsonb
+      );
+      CREATE INDEX admin_log_at_idx ON admin_log (at DESC);
+    `,
+  },
 ];
 
 /** Applies pending migrations under an advisory lock, so several app replicas can start at once. */

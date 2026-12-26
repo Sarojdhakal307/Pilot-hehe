@@ -22,6 +22,7 @@ export default function SiteLayout({ children }: Readonly<{ children: React.Reac
             <a href="/play" className="site-footlink">Play</a>
             <Link href="/guide" className="site-footlink">Help & guide</Link>
             <Link href="/leaderboard" className="site-footlink">Leaderboard</Link>
+            <Link href="/privacy" className="site-footlink">Privacy</Link>
           </nav>
           <div className="grid content-start gap-2 text-sm text-[var(--muted)]">
             <span className="site-eyebrow">Credits</span>

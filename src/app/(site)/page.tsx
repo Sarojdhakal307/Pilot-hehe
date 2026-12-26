@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { AIRCRAFT, AIRCRAFT_IDS } from "@/game/aircraft/catalog";
+import { AIRCRAFT, AIRCRAFT_IDS, SKIN_IDS } from "@/game/aircraft/catalog";
 import Link from "next/link";
 import { Himalaya, JetGlyph } from "@/components/site/Himalaya";
 import { COURSES, COURSE_IDS } from "@/game/race/courses";
@@ -48,7 +48,7 @@ const MODES: Array<{ icon: string; title: string; tag: string; color: string; bo
 
 const FEATURES: Array<{ icon: string; title: string; body: string }> = [
   { icon: "⛰", title: "Real Nepal terrain", body: "Every ridge and valley comes from satellite elevation data. Summit heights are true to the metre. Distances are compressed so a flight takes minutes, not hours." },
-  { icon: "✈", title: "Four jets, nine paints", body: `${AIRCRAFT_IDS.map((id) => AIRCRAFT[id].name).join(", ")}: a nimble light fighter, an all-rounder, a twin-engine interceptor and a stealth jet that's hard to lock. Pick one in the Hangar and paint it.` },
+  { icon: "✈", title: `Four jets, ${SKIN_IDS.length} liveries`, body: `${AIRCRAFT_IDS.map((id) => AIRCRAFT[id].name).join(", ")}: a nimble light fighter, an all-rounder, a twin-engine interceptor and a stealth jet that's hard to lock. Paint them in camouflage, chrome, carbon, iridescent Aurora or a golden dragon, then tweak the colours.` },
   { icon: "⟁", title: "Flight that feels real", body: "Lift, drag, stalls, G-load and afterburner, each aircraft with its own performance. Shock diamonds in the exhaust, vapour cones near Mach 1, wingtip vortices in hard turns, clouds you can fly through and sun shafts over the ridges." },
   { icon: "◎", title: "Races through the gorges", body: `${COURSE_IDS.length} courses, from a gentle loop over Phewa Lake to a run up the Khumbu and over Sagarmatha. Race the clock alone or up to ${MAX_PLAYERS} pilots live.` },
   { icon: "⚔", title: "A story campaign", body: `${CHAPTERS.length} Strike chapters against the fictional Black Talon air force, from Pokhara to Everest. Play alone or with a squad, as a Recruit, Pilot or Ace.` },

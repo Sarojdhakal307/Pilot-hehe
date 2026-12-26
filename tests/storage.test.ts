@@ -80,3 +80,25 @@ describe("race bests", () => {
     expect(r.data.raceBests).toEqual({ "phewa:3": 90000 });
   });
 });
+
+describe("paint settings", () => {
+  const d = defaultSettings(false, false);
+  it("keeps valid customisations and favourites, drops unknown paints and junk", () => {
+    const s = sanitizeSettings(d, {
+      skin: "aurora",
+      paintMods: { gold: { metal: 5, c1: 0x123456 }, rainbow: { metal: 0.5 }, tiger: { evil: 1 }, chrome: "x" },
+      favPaints: ["dragon", "rainbow", 3, "dragon", "neon"],
+      hangarLight: "disco",
+    });
+    expect(s.skin).toBe("aurora");
+    expect(s.paintMods).toEqual({ gold: { metal: 1, c1: 0x123456 } });
+    expect(s.favPaints).toEqual(["dragon", "neon"]);
+    expect(s.hangarLight).toBe(d.hangarLight);
+  });
+  it("starts with no customisations for old saves", () => {
+    const s = sanitizeSettings(d, { skin: "gold" });
+    expect(s.skin).toBe("gold");
+    expect(s.paintMods).toEqual({});
+    expect(s.favPaints).toEqual([]);
+  });
+});

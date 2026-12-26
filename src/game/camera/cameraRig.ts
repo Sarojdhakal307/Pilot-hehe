@@ -38,6 +38,12 @@ export class CameraRig {
   /** Hangar view: a slow close orbit around the jet. */
   private showcase = false;
   private showAngle = 0.6;
+  private showDist = 26;
+  private showHeight = 5;
+  /** Seconds before the hangar orbit resumes turning by itself after the player drags it. */
+  private showHold = 0;
+  /** Hangar: turn slowly around the jet on its own. */
+  showAuto = true;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(62, aspect, 1, 140000);
@@ -76,6 +82,25 @@ export class CameraRig {
     this.impulse = Math.min(3, this.impulse + amount);
   }
 
+  /** Hangar: drag to orbit (pixels), pauses the automatic turn for a moment. */
+  showcaseOrbit(dx: number, dy: number): void {
+    this.showAngle -= dx * 0.008;
+    this.showHeight = clamp(this.showHeight + dy * 0.05, -6, 18);
+    this.showHold = 3;
+  }
+
+  /** Hangar: zoom by a factor (<1 closer). */
+  showcaseZoom(f: number): void {
+    this.showDist = clamp(this.showDist * f, 13, 70);
+  }
+
+  /** Hangar: back to the default framing. */
+  showcaseReset(): void {
+    this.showDist = 26;
+    this.showHeight = 5;
+    this.showHold = 0;
+  }
+
   dragLook(dx: number, dy: number): void {
     this.look.yaw -= dx * 0.005;
     this.look.pitch = clamp(this.look.pitch + dy * 0.004, -1.2, 1.3);
@@ -95,11 +120,12 @@ export class CameraRig {
 
     if (this.showcase) {
       // three-quarter views from all round, slightly above, framed to fill the left of the screen
-      this.showAngle += dt * 0.32;
-      const r = 26;
+      this.showHold = Math.max(0, this.showHold - dt);
+      if (this.showAuto && this.showHold <= 0) this.showAngle += dt * 0.32;
+      const r = this.showDist;
       _fwd.setY(0).normalize();
       const ang = Math.atan2(_fwd.x, _fwd.z) + this.showAngle;
-      this.targetPos.set(t.pos.x + Math.sin(ang) * r, t.pos.y + 5 + Math.sin(this.showAngle * 0.7) * 2.5, t.pos.z + Math.cos(ang) * r);
+      this.targetPos.set(t.pos.x + Math.sin(ang) * r, t.pos.y + this.showHeight * (r / 26) + Math.sin(this.showAngle * 0.7) * 2.5, t.pos.z + Math.cos(ang) * r);
       _v2.copy(t.pos);
       this.lookAt(this.targetPos, _v2, WORLD_UP);
       fov = 42;

@@ -4,7 +4,7 @@ import type { Action } from "@/game/types";
 import { DOGFIGHT_KILLS, HOSTILE_FORCE, MISSILE } from "@/game/combat/weapons";
 import { CHAPTERS, DIFFICULTIES, DIFFICULTY, STORY, TEAMS, TEAM_KILLS } from "@/game/combat/campaign";
 import { COURSES, COURSE_IDS } from "@/game/race/courses";
-import { AIRCRAFT, AIRCRAFT_IDS, SKIN_IDS, SKINS } from "@/game/aircraft/catalog";
+import { AIRCRAFT, AIRCRAFT_IDS, COLLECTIONS, SKIN_IDS, SKINS } from "@/game/aircraft/catalog";
 import { MISSILE_CHOICES } from "@/game/net/protocol";
 
 export const metadata: Metadata = {
@@ -139,7 +139,14 @@ export default function Guide() {
                   <li key={id}><b>{AIRCRAFT[id].name}</b> ({AIRCRAFT[id].role.toLowerCase()}): {AIRCRAFT[id].blurb}</li>
                 ))}
               </ul>
-              <p>Paint schemes: {SKIN_IDS.map((id) => SKINS[id].name).join(", ")}.</p>
+              {COLLECTIONS.map(([c, label]) => (
+                <p key={c}><b>{label} paints:</b> {SKIN_IDS.filter((id) => SKINS[id].collection === c).map((id) => SKINS[id].name).join(", ")}.</p>
+              ))}
+              <p>
+                Star the paints you like to find them under Favourites. <b>Customise this paint</b> changes its three colours, pattern size, metallic, roughness, clearcoat,
+                weathering and glow; it saves automatically, Reset puts the original back, and your room sees your version. Light buttons show the jet in daylight,
+                golden hour, overcast or at night. Drag the background to orbit and scroll to zoom.
+              </p>
             </section>
 
             <section id="controls">

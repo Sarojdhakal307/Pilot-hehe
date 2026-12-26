@@ -9,7 +9,7 @@ import { ENT_BANDIT, ENT_ID_BASE, ENT_MISSILE, FLAG_LEADER, FLARES, GUN, HOSTILE
 import { DOGFIGHT_KILLS } from "./weapons";
 import { TEAMS, TEAM_KILLS, chapterFor } from "./campaign";
 import type { CombatMarker, CombatTelemetry, MapContact, MissileTrack } from "../types";
-import { AIRCRAFT, Pattern, type SkinDef } from "../aircraft/catalog";
+import { AIRCRAFT, ENEMY_PAINTS } from "../aircraft/catalog";
 
 export type BattleKind = "combat" | "dogfight";
 export type { CombatMarker, CombatTelemetry };
@@ -37,8 +37,8 @@ const _v = new THREE.Vector3(), _w = new THREE.Vector3(), _f = new THREE.Vector3
 const _vel = { x: 0, y: 0, z: 0 };
 const NO_SURFACES = { aileron: 0, elevator: 0, rudder: 0 };
 const MAX_MARKERS = 20;
-const TALON_SKIN: SkinDef = { id: "midnight", name: "Black Talon", pattern: Pattern.Splinter, colors: [0x3a3f46, 0x23272c, 0x4d535b], metalness: 0.35, roughness: 0.5 };
-const TALON_LEADER_SKIN: SkinDef = { id: "midnight", name: "Talon leader", pattern: Pattern.Solid, colors: [0x1b1d21, 0x1b1d21, 0x1b1d21], metalness: 0.6, roughness: 0.25 };
+const TALON_SKIN = ENEMY_PAINTS.talon;
+const TALON_LEADER_SKIN = ENEMY_PAINTS.leader;
 /** Friendly jets get a HUD marker inside this range (enemies always do). */
 const FRIEND_MARKER_RANGE = 12000;
 

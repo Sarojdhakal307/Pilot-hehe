@@ -22,7 +22,7 @@ import { Aircraft } from "./physics/flight";
 import { msToKmh, speedOfSound } from "./physics/aero";
 import { JetModel } from "./aircraft/jetModel";
 import { EnvProbe } from "./effects/envmap";
-import { AIRCRAFT, type AircraftId, type SkinId } from "./aircraft/catalog";
+import { AIRCRAFT, paintKey, type AircraftId, type PaintMod, type SkinId } from "./aircraft/catalog";
 import { CameraRig } from "./camera/cameraRig";
 import { Input } from "./input/input";
 import { AudioSystem } from "./audio/audio";
@@ -266,8 +266,8 @@ export class Engine {
   constructor(opts: EngineOptions) {
     this.opts = opts;
     this.settings = opts.settings;
-    this.setLook(opts.settings.aircraft, opts.settings.skin, Engine.OWN_ACCENT);
     this.quality = new QualityManager(opts.settings.quality, opts.isMobile);
+    this.setLook(opts.settings.aircraft, opts.settings.skin, Engine.OWN_ACCENT, opts.settings.paintMods[opts.settings.skin]);
     this.rig = new CameraRig(1);
     this.remotes = new RemotePlayers((at) => {
       this.remoteExplosion?.trigger(at);
@@ -460,9 +460,10 @@ export class Engine {
       this.post.blur = 0;
       this.post.setGrade(s.grade);
     }
-    if (s.worldTheme !== this.env.theme) this.env.setTheme(s.worldTheme);
-    if (s.aircraft !== prev.aircraft || s.skin !== prev.skin) {
-      this.net?.setPlane(s.aircraft, s.skin);
+    const theme = this.previewTheme ?? s.worldTheme;
+    if (theme !== this.env.theme) this.env.setTheme(theme);
+    if (s.aircraft !== prev.aircraft || paintKey(s.skin, s.paintMods[s.skin]) !== paintKey(prev.skin, prev.paintMods[prev.skin])) {
+      this.net?.setPlane(s.aircraft, s.skin, this.ownMod());
       this.syncSeat();
     }
     if (s.view !== this.rig.mode && (this.state === "playing" || this.state === "paused")) this.rig.setMode(s.view, this.ac.pos);
@@ -471,6 +472,8 @@ export class Engine {
   private applyTier(): void {
     const tier = TIERS[this.quality.tier];
     this.terrain?.setQuality(tier.terrain);
+    this.jet.setDetail(this.quality.tier);
+    this.remotes?.setDetail(this.quality.tier);
     this.trees?.setCapacity(tier.trees);
     if (this.plumes) this.plumes.mesh.visible = tier.plumes;
     this.rig.camera.far = tier.far;
@@ -795,15 +798,39 @@ export class Engine {
   // ---------------------------------------------------------------- crews
 
   /** Hangar: orbit the camera around our jet (menu background only). */
+  /** Hangar camera: drag to orbit, zoom, reset and automatic turning. */
+  showcaseOrbit(dx: number, dy: number): void { this.rig.showcaseOrbit(dx, dy); }
+  showcaseZoom(f: number): void { this.rig.showcaseZoom(f); }
+  showcaseReset(): void { this.rig.showcaseReset(); }
+  setShowcaseAuto(on: boolean): void { this.rig.showAuto = on; }
+
+  /**
+   * Hangar preview lighting: a world theme shown while the hangar is open, or null to return to
+   * the player's own world theme.
+   */
+  /** A lighting preview the hangar holds over the world theme (null: show the world theme). */
+  private previewTheme: WorldThemeId | null = null;
+  setPreviewTheme(theme: WorldThemeId | null): void {
+    this.previewTheme = theme;
+    const want = theme ?? this.settings.worldTheme;
+    if (want !== this.env.theme) this.env.setTheme(want);
+  }
+
   setShowcase(on: boolean): void {
     this.rig.setShowcase(on, this.renderPos);
   }
 
+  /** Our tweaks on the paint we picked, if any. */
+  private ownMod(): PaintMod | undefined {
+    return this.settings.paintMods[this.settings.skin];
+  }
+
   /** Builds the jet we fly (or ride in) for an aircraft type and paint, and flies it with that type's performance. */
-  private setLook(aircraft: AircraftId, skin: SkinId, accent: number): void {
-    if (this.jet.aircraft !== aircraft || this.jet.skinKey !== skin) {
+  private setLook(aircraft: AircraftId, skin: SkinId, accent: number, mod?: PaintMod): void {
+    if (this.jet.aircraft !== aircraft || this.jet.skinKey !== paintKey(skin, mod)) {
       const old = this.jet;
-      const next = new JetModel({ aircraft, skin, accent });
+      const next = new JetModel({ aircraft, skin, accent, mod });
+      next.setDetail(this.quality.tier);
       next.group.visible = old.group.visible;
       next.group.position.copy(old.group.position);
       next.group.quaternion.copy(old.group.quaternion);
@@ -823,7 +850,7 @@ export class Engine {
     if (!net || !me || !jet) {
       seat.aboard = false; seat.flying = true; seat.weapons = true; seat.owner = -1;
       this.crewRequest = null;
-      this.setLook(this.settings.aircraft, this.settings.skin, Engine.OWN_ACCENT);
+      this.setLook(this.settings.aircraft, this.settings.skin, Engine.OWN_ACCENT, this.ownMod());
     } else {
       seat.aboard = jet.seat2 !== null;
       seat.owner = jet.slot;
@@ -831,8 +858,8 @@ export class Engine {
       seat.weapons = jet.gunner === net.slot;
       if (!seat.aboard) this.crewRequest = null;
       // the shared jet wears its owner's colours; a jet of our own keeps the national livery
-      if (jet.slot === net.slot) this.setLook(this.settings.aircraft, this.settings.skin, Engine.OWN_ACCENT);
-      else this.setLook(jet.aircraft, jet.skin, jet.color);
+      if (jet.slot === net.slot) this.setLook(this.settings.aircraft, this.settings.skin, Engine.OWN_ACCENT, this.ownMod());
+      else this.setLook(jet.aircraft, jet.skin, jet.color, jet.mod);
       const name = (s: number) => net.room?.players.find((q) => q.slot === s)?.name ?? "";
       this.crewTm.pilot = name(jet.flyer);
       this.crewTm.wso = name(jet.gunner);
@@ -1046,7 +1073,7 @@ export class Engine {
     if (this.net === net) return;
     this.detachNet();
     this.net = net;
-    net.setPlane(this.settings.aircraft, this.settings.skin);
+    net.setPlane(this.settings.aircraft, this.settings.skin, this.ownMod());
     const sync = () => {
       if (net.room) this.remotes.setPlayers(net.room.players, net.jetSlot);
       else this.remotes.clear();

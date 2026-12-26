@@ -134,38 +134,11 @@ export function isAircraft(v: unknown): v is AircraftId {
   return typeof v === "string" && (AIRCRAFT_IDS as string[]).includes(v);
 }
 
-/** Paint pattern drawn by the skin shader. */
-export const Pattern = { Solid: 0, TwoTone: 1, Camo: 2, Splinter: 3, Tiger: 4, Digital: 5 } as const;
-export type Pattern = (typeof Pattern)[keyof typeof Pattern];
-
-export type SkinId = "himal" | "nepal" | "woodland" | "snow" | "desert" | "midnight" | "tiger" | "pixel" | "gold";
-export const SKIN_IDS: SkinId[] = ["himal", "nepal", "woodland", "snow", "desert", "midnight", "tiger", "pixel", "gold"];
-
-export interface SkinDef {
-  id: SkinId;
-  name: string;
-  pattern: Pattern;
-  /** Base, second and third colour. */
-  colors: [number, number, number];
-  metalness: number;
-  roughness: number;
-}
-
-export const SKINS: Record<SkinId, SkinDef> = {
-  himal: { id: "himal", name: "Himal grey", pattern: Pattern.TwoTone, colors: [0x7f8a94, 0xaab4bc, 0x5d666e], metalness: 0.45, roughness: 0.42 },
-  nepal: { id: "nepal", name: "Nepal colours", pattern: Pattern.TwoTone, colors: [0xb3122d, 0x0b3a8f, 0xe8e8e8], metalness: 0.3, roughness: 0.38 },
-  woodland: { id: "woodland", name: "Woodland", pattern: Pattern.Camo, colors: [0x55603a, 0x3a3524, 0x7a7350], metalness: 0.15, roughness: 0.75 },
-  snow: { id: "snow", name: "Snow splinter", pattern: Pattern.Splinter, colors: [0xdfe4ea, 0xa3acb6, 0x6b7580], metalness: 0.2, roughness: 0.6 },
-  desert: { id: "desert", name: "Desert", pattern: Pattern.Camo, colors: [0xc2a878, 0x8f6f45, 0xe0cfa4], metalness: 0.15, roughness: 0.7 },
-  midnight: { id: "midnight", name: "Midnight", pattern: Pattern.Solid, colors: [0x15181c, 0x15181c, 0x15181c], metalness: 0.6, roughness: 0.22 },
-  tiger: { id: "tiger", name: "Tiger", pattern: Pattern.Tiger, colors: [0xe07b18, 0x161412, 0xf2e6d0], metalness: 0.25, roughness: 0.45 },
-  pixel: { id: "pixel", name: "Digital blue", pattern: Pattern.Digital, colors: [0x2c4a6e, 0x1a2a40, 0x6b8bb0], metalness: 0.2, roughness: 0.6 },
-  gold: { id: "gold", name: "Champion gold", pattern: Pattern.Solid, colors: [0xd4a63a, 0xd4a63a, 0xd4a63a], metalness: 0.95, roughness: 0.22 },
-};
-
-export function isSkin(v: unknown): v is SkinId {
-  return typeof v === "string" && (SKIN_IDS as string[]).includes(v);
-}
+// Paints live in their own registry; re-exported here for existing imports.
+export {
+  Pattern, SKIN_IDS, SKINS, ENEMY_PAINTS, COLLECTIONS, isSkin, skinDef, sanitizeMod, applyMod, paintKey, randomMod, luminance, MOD_LIMITS,
+  type SkinId, type SkinDef, type PaintMod, type PaintCollection,
+} from "./paints";
 
 /** Damage after the target aircraft's armour. */
 export function damageFor(aircraft: AircraftId, dmg: number): number {

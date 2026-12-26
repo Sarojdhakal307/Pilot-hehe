@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { JetModel } from "../aircraft/jetModel";
+import { paintKey } from "../aircraft/catalog";
 import { INTERP_DELAY_MS, type Pose } from "./interp";
 import { FLAG_AB, FLAG_CRASHED, FLAG_GEAR, type PlayerInfo } from "./protocol";
 import type { NetClient } from "./client";
@@ -25,7 +26,7 @@ interface RemoteJet {
 const DRAW_DISTANCE = 5000;
 
 const NO_SURFACES = { aileron: 0, elevator: 0, rudder: 0 };
-const lookOf = (p: PlayerInfo) => `${p.color}|${p.aircraft}|${p.skin}`;
+const lookOf = (p: PlayerInfo) => `${p.color}|${p.aircraft}|${paintKey(p.skin, p.mod)}`;
 const _v = new THREE.Vector3(), _q = new THREE.Quaternion();
 
 /**
@@ -36,8 +37,15 @@ export class RemotePlayers {
   readonly group = new THREE.Group();
   readonly tags: RemoteTag[] = [];
   private jets = new Map<number, RemoteJet>();
+  private detail = 2;
 
   constructor(private onCrash: (at: THREE.Vector3) => void) {}
+
+  /** Paint detail for the quality tier (see JetModel.setDetail). */
+  setDetail(level: number): void {
+    this.detail = level;
+    for (const r of this.jets.values()) r.jet.setDetail(level);
+  }
 
   /**
    * Sync the set of jets with the room's players (call when the room changes). Only jet owners have
@@ -56,7 +64,8 @@ export class RemotePlayers {
     }
     for (const p of want.values()) {
       if (this.jets.has(p.slot)) continue;
-      const jet = new JetModel({ aircraft: p.aircraft, skin: p.skin, accent: p.color });
+      const jet = new JetModel({ aircraft: p.aircraft, skin: p.skin, mod: p.mod, accent: p.color });
+      jet.setDetail(this.detail);
       jet.group.visible = false;
       this.group.add(jet.group);
       this.jets.set(p.slot, {

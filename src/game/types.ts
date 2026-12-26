@@ -1,4 +1,4 @@
-import type { AircraftId, SkinId } from "./aircraft/catalog";
+import type { AircraftId, PaintMod, SkinId } from "./aircraft/catalog";
 // Shared types between the engine (src/game) and the React shell. No React or Three imports here.
 
 export type GameMode = "mission" | "score" | "free" | "race" | "combat" | "dogfight";
@@ -79,7 +79,17 @@ export interface Settings {
   /** Hangar: the aircraft type and paint scheme to fly. */
   aircraft: AircraftId;
   skin: SkinId;
+  /** Hangar: the player's own tweaks per paint (the curated paints themselves never change). */
+  paintMods: Partial<Record<SkinId, PaintMod>>;
+  /** Hangar: starred paints. */
+  favPaints: SkinId[];
+  /** Hangar: preview lighting. */
+  hangarLight: HangarLight;
 }
+
+/** Hangar preview lighting: "world" keeps the current world theme. */
+export type HangarLight = "world" | "daylight" | "golden" | "overcast" | "night";
+export const HANGAR_LIGHTS: readonly HangarLight[] = ["world", "daylight", "golden", "overcast", "night"];
 
 export interface FlightRecord {
   id: string;

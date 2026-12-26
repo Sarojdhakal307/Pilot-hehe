@@ -3,9 +3,10 @@
 import { COURSE_IDS, type CourseId } from "../race/courses";
 import type { StartLocation } from "../types";
 import { isDifficulty, type Difficulty } from "../combat/campaign";
-import { isAircraft, isSkin, type AircraftId, type SkinId } from "../aircraft/catalog";
+import { isAircraft, isSkin, sanitizeMod, type AircraftId, type PaintMod, type SkinId } from "../aircraft/catalog";
 
-export const PROTOCOL_VERSION = 2;
+/** v3: 24 paints and paint overrides (older clients would not know the new paint ids). */
+export const PROTOCOL_VERSION = 3;
 export const SNAPSHOT_HZ = 20;
 export const STATE_HZ = 20;
 export const MAX_PLAYERS = 8;
@@ -51,6 +52,8 @@ export interface PlayerInfo {
   /** The aircraft type and paint scheme this player flies (a crew member rides in the owner's). */
   aircraft: AircraftId;
   skin: SkinId;
+  /** The player's clamped tweaks on top of the paint, if any. */
+  mod?: PaintMod;
 }
 
 export interface RoomInfo {
@@ -151,7 +154,7 @@ export type ClientMsg =
   | { t: "ready"; ready: boolean }
   | ({ t: "config" } & RoomOptions)
   | { t: "team"; team: number }
-  | { t: "plane"; aircraft: AircraftId; skin: SkinId }
+  | { t: "plane"; aircraft: AircraftId; skin: SkinId; mod?: PaintMod }
   | { t: "start" }
   | { t: "rematch" }
   | { t: "st"; ts: number; d: StateTuple }
@@ -291,7 +294,11 @@ export function parseClientMsg(raw: string): ClientMsg | null {
       return isMode(m.mode) ? { t: "create", mode: m.mode, ...o } : null;
     }
     case "team": return isInt(m.team, 0, 1) ? { t: "team", team: m.team } : null;
-    case "plane": return isAircraft(m.aircraft) && isSkin(m.skin) ? { t: "plane", aircraft: m.aircraft, skin: m.skin } : null;
+    case "plane": {
+      if (!isAircraft(m.aircraft) || !isSkin(m.skin)) return null;
+      const mod = sanitizeMod(m.mod);
+      return mod ? { t: "plane", aircraft: m.aircraft, skin: m.skin, mod } : { t: "plane", aircraft: m.aircraft, skin: m.skin };
+    }
     case "st": {
       const d = m.d;
       if (!isNum(m.ts) || !Array.isArray(d) || d.length !== 10 || !d.every(isNum)) return null;

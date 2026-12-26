@@ -1,6 +1,6 @@
 import type { Action, Settings } from "./types";
-import { VIEW_MODES, WORLD_THEMES, GRADE_IDS } from "./types";
-import { AIRCRAFT_IDS, SKIN_IDS } from "./aircraft/catalog";
+import { VIEW_MODES, WORLD_THEMES, GRADE_IDS, HANGAR_LIGHTS } from "./types";
+import { AIRCRAFT_IDS, SKIN_IDS, isSkin, sanitizeMod, type PaintMod, type SkinId } from "./aircraft/catalog";
 
 export const DEFAULT_BINDINGS: Record<Action, string[]> = {
   pitchUp: ["KeyW", "ArrowDown"],
@@ -81,6 +81,9 @@ export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
     tutorialDone: false,
     aircraft: "fighter",
     skin: "himal",
+    paintMods: {},
+    favPaints: [],
+    hangarLight: "world",
     ...(isLowEnd ? { bloom: false } : {}),
   };
 }
@@ -118,15 +121,31 @@ const ENUMS: Partial<Record<keyof Settings, readonly string[]>> = {
   aircraft: AIRCRAFT_IDS,
   skin: SKIN_IDS,
   grade: GRADE_IDS,
+  hangarLight: HANGAR_LIGHTS,
 };
 
 /** sanitize() plus enum checks, so an unknown stored value falls back to its default. */
+/** Keeps only known paint ids with valid, clamped overrides. */
+export function sanitizePaintMods(v: unknown): Partial<Record<SkinId, PaintMod>> {
+  const out: Partial<Record<SkinId, PaintMod>> = {};
+  if (!v || typeof v !== "object") return out;
+  for (const [k, m] of Object.entries(v as Record<string, unknown>)) {
+    const mod = isSkin(k) ? sanitizeMod(m) : undefined;
+    if (mod) out[k as SkinId] = mod;
+  }
+  return out;
+}
+
 export function sanitizeSettings(defaults: Settings, stored: unknown): Settings {
   const s = sanitize(defaults, stored);
   const rec = s as unknown as Record<string, unknown>;
   for (const [k, allowed] of Object.entries(ENUMS)) {
     if (!allowed!.includes(rec[k] as string)) rec[k] = (defaults as unknown as Record<string, unknown>)[k];
   }
+  // paint data has dynamic keys, which the generic merge drops: validate it here
+  const st = (stored && typeof stored === "object" ? stored : {}) as Record<string, unknown>;
+  s.paintMods = sanitizePaintMods(st.paintMods);
+  s.favPaints = Array.isArray(st.favPaints) ? [...new Set(st.favPaints.filter(isSkin))] : [];
   // W/S were swapped in the defaults: move players still on the old default pair to the new one.
   const b = s.bindings;
   if (b.pitchUp?.join() === "KeyS,ArrowDown" && b.pitchDown?.join() === "KeyW,ArrowUp") {

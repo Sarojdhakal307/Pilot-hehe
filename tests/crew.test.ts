@@ -302,6 +302,11 @@ describe("hangar: aircraft and paint", () => {
     const me = roomOf(b).players.find((p) => p.slot === 0)!;
     expect(me.aircraft).toBe("stealth");
     expect(me.skin).toBe("tiger");
+    expect(me.mod).toBeUndefined();
+    mgr.handle(a, { t: "plane", aircraft: "fighter", skin: "neon", mod: { c1: 0xff00ff, glow: 2 } });
+    const again = roomOf(b).players.find((p) => p.slot === 0)!;
+    expect(again.skin).toBe("neon");
+    expect(again.mod).toEqual({ c1: 0xff00ff, glow: 2 });
   });
 
   it("lets the host set the missile load in the lobby", () => {
@@ -315,6 +320,10 @@ describe("hangar: aircraft and paint", () => {
     expect(parseClientMsg(JSON.stringify({ t: "plane", aircraft: "stealth", skin: "gold" }))).toEqual({ t: "plane", aircraft: "stealth", skin: "gold" });
     expect(parseClientMsg(JSON.stringify({ t: "plane", aircraft: "f22", skin: "gold" }))).toBeNull();
     expect(parseClientMsg(JSON.stringify({ t: "plane", aircraft: "light", skin: "rainbow" }))).toBeNull();
+    expect(parseClientMsg(JSON.stringify({ t: "plane", aircraft: "light", skin: "dragon", mod: { metal: 9, c2: "red", hack: 1 } })))
+      .toEqual({ t: "plane", aircraft: "light", skin: "dragon", mod: { metal: 1 } });
+    expect(parseClientMsg(JSON.stringify({ t: "plane", aircraft: "light", skin: "dragon", mod: { junk: 1 } })))
+      .toEqual({ t: "plane", aircraft: "light", skin: "dragon" });
     const base = { t: "create", mode: "dogfight", course: "phewa", laps: 1, start: "lukla", isPublic: true };
     expect((parseClientMsg(JSON.stringify(base)) as { missiles: number }).missiles).toBe(4);
     expect(parseClientMsg(JSON.stringify({ ...base, missiles: 3 }))).toBeNull();

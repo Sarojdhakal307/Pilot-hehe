@@ -817,8 +817,8 @@ export default function GameApp() {
           onFly={flyFreeRoom} onHangar={() => { setHangarFrom("lobby"); setScreen("hangar"); }} />
       )}
       {screen === "hangar" && (
-        <HangarScreen settings={settings} onShowcase={showcase}
-          onChange={(aircraft, skin) => updateSettings((x) => ({ ...x, aircraft, skin }))}
+        <HangarScreen settings={settings} engine={engine} onShowcase={showcase}
+          onUpdate={(patch) => updateSettings((x) => ({ ...x, ...patch }))}
           onBack={() => setScreen(hangarFrom === "lobby" && room ? "lobby" : "menu")} />
       )}
       {screen === "netresults" && room && battleResults && (

@@ -7,7 +7,7 @@ import {
   type ClientMsg, type Handoff, type PlayerInfo, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomPhase,
   type RtcData, type ServerMsg, type SnapEntry, type StateTuple, type BattleRow, type RoomOptions, DEFAULT_MISSILES,
 } from "../../game/net/protocol";
-import type { AircraftId, SkinId } from "../../game/aircraft/catalog";
+import type { AircraftId, PaintMod, SkinId } from "../../game/aircraft/catalog";
 import type { Difficulty } from "../../game/combat/campaign";
 import { COURSES, RaceTracker, clampLaps, gateIndexFor, respawnPoint, type BuiltCourse, type CourseId } from "../../game/race/courses";
 import type { StartLocation } from "../../game/types";
@@ -43,7 +43,7 @@ export interface Conn {
   /** Token buckets for message rate limits. */
   budget: Budget;
   /** Aircraft type and paint scheme (sent by the client; the fighter in grey until then). */
-  plane?: { aircraft: AircraftId; skin: SkinId };
+  plane?: { aircraft: AircraftId; skin: SkinId; mod?: PaintMod };
 }
 
 export function freshBudget(now: number): Budget {
@@ -146,6 +146,7 @@ export class Room {
         crewOf: p.crewOf, seat2: p.seat2, flyer: p.flyer, gunner: p.gunner, formWith: p.formWith, formPos: p.formPos, voice: p.voice,
         team: this.teamPlay ? this.teamOf(p.crewOf ?? p.slot) : -1,
         aircraft: p.conn.plane?.aircraft ?? "fighter", skin: p.conn.plane?.skin ?? "himal",
+        ...(p.conn.plane?.mod ? { mod: p.conn.plane.mod } : {}),
       })),
     };
   }
@@ -892,7 +893,8 @@ export class RoomManager {
         if (room) err(room.setTeam(conn, m.team));
         break;
       case "plane":
-        conn.plane = { aircraft: m.aircraft, skin: m.skin };
+        // the parser has already validated the ids and clamped the overrides
+        conn.plane = m.mod ? { aircraft: m.aircraft, skin: m.skin, mod: m.mod } : { aircraft: m.aircraft, skin: m.skin };
         room?.sendInfo();
         break;
       case "start":

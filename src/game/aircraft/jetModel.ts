@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { AIRCRAFT, SKINS, type AircraftId, type AircraftShape, type SkinDef, type SkinId } from "./catalog";
+import { AIRCRAFT, applyMod, luminance, paintKey, skinDef, type AircraftId, type AircraftShape, type PaintMod, type SkinDef, type SkinId } from "./catalog";
 
 /** Flat polygon (x, z) pairs extruded into a thin slab lying in the XZ plane. */
 function slab(points: Array<[number, number]>, thickness: number): THREE.BufferGeometry {
@@ -176,25 +176,54 @@ function chordAt(W: Array<[number, number]>, x: number): [number, number] | null
   return lo < hi ? [lo, hi] : null;
 }
 
+/** Shader uniforms of one jet's paint (kept so the jet can animate and re-tier it). */
+interface PaintUniforms {
+  uTime: { value: number };
+  uDetail: { value: number };
+}
+
 /**
- * Paint: a MeshStandardMaterial whose albedo comes from a pattern evaluated in model space (no UVs
- * needed on code-built geometry): solid, countershaded two-tone, camouflage, splinter, tiger stripes
- * or digital, with panel lines and light weathering on top.
+ * Paint: one MeshPhysicalMaterial whose look is computed per pixel in the aircraft's own model
+ * space (code-built geometry has no UV layout, and model space keeps the livery glued to the jet as
+ * it moves). Layers, in order: base pattern (camouflage, graphics, carbon, brushed metal...),
+ * panel lines and rivets, wear and bare metal, dust/salt/dirt, exhaust soot, then the finish:
+ * clearcoat, view-dependent thin-film colour, gold-leaf metal masks and glowing accents.
  */
-function paintMaterial(skin: SkinDef, sootZ: number): THREE.MeshPhysicalMaterial {
+function paintMaterial(skin: SkinDef, sootZ: number): { mat: THREE.MeshPhysicalMaterial; uniforms: PaintUniforms } {
   // glossy schemes get a lacquer clearcoat over the base; matte camouflage barely any
   const gloss = 1 - Math.min(1, Math.max(0, (skin.roughness - 0.25) / 0.5));
   const mat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff, metalness: skin.metalness, roughness: skin.roughness,
-    clearcoat: 0.08 + gloss * 0.6, clearcoatRoughness: 0.08 + (1 - gloss) * 0.3,
+    clearcoat: skin.clearcoat ?? 0.08 + gloss * 0.6, clearcoatRoughness: skin.clearcoatRoughness ?? 0.08 + (1 - gloss) * 0.3,
   });
+  const grime = skin.grime ?? [0, 0];
   const uniforms = {
     uSootZ: { value: sootZ },
     uPattern: { value: skin.pattern as number },
+    uScale: { value: skin.scale ?? 1 },
+    uSeed: { value: ((skin.seed ?? 0) * 0.6180339) % 1 },
+    uWear: { value: skin.wear ?? 0.5 },
+    uIrid: { value: skin.iridescence ?? 0 },
+    uGrime: { value: new THREE.Color(grime[0]) },
+    uGrimeK: { value: grime[1] },
+    uGlowC: { value: new THREE.Color(skin.glow?.[0] ?? 0) },
+    uGlow: { value: skin.glow?.[1] ?? 0 },
+    uTime: { value: 0 },
+    uDetail: { value: 2 },
     uC1: { value: new THREE.Color(skin.colors[0]) },
     uC2: { value: new THREE.Color(skin.colors[1]) },
     uC3: { value: new THREE.Color(skin.colors[2]) },
   };
+  if (skin.sheen) {
+    mat.sheen = skin.sheen;
+    mat.sheenRoughness = 0.4;
+    mat.sheenColor = new THREE.Color(skin.colors[1]);
+  }
+  if (skin.iridescence) {
+    mat.iridescence = skin.iridescence;
+    mat.iridescenceIOR = 1.35;
+    mat.iridescenceThicknessRange = [120, 420];
+  }
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader
@@ -206,9 +235,23 @@ varying vec3 vPaintPos;
 varying vec3 vPaintN;
 uniform float uPattern;
 uniform float uSootZ;
+uniform float uScale;
+uniform float uSeed;
+uniform float uWear;
+uniform float uIrid;
+uniform vec3 uGrime;
+uniform float uGrimeK;
+uniform vec3 uGlowC;
+uniform float uGlow;
+uniform float uTime;
+uniform float uDetail;
 uniform vec3 uC1;
 uniform vec3 uC2;
 uniform vec3 uC3;
+// set by paint() for the material stages that follow
+float pMetalMask = 0.0;
+float pRoughMul = 1.0;
+vec3 pGlowV = vec3(0.0);
 float pHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float pNoise(vec3 x) {
   vec3 i = floor(x), f = fract(x);
@@ -221,52 +264,195 @@ float pLine(float v) {
   float d = abs(fract(v) - 0.5);
   return (1.0 - smoothstep(w * 0.5, w * 1.5, 0.5 - d)) * (1.0 - smoothstep(0.04, 0.16, w));
 }
-vec3 paint(vec3 P, vec3 N) {
-  vec3 col = uC1;
+// an anti-aliased thin line where v crosses c (width in v units, never thinner than a pixel)
+float pThin(float v, float c, float w) {
+  float aw = max(w, fwidth(v) * 1.2);
+  return 1.0 - smoothstep(aw * 0.5, aw, abs(v - c));
+}
+float pTri(float x) { return 1.0 - abs(fract(x) * 2.0 - 1.0); }
+vec3 paint(vec3 P0, vec3 N) {
+  int pat = int(uPattern + 0.5);
   float under = smoothstep(0.2, -0.35, N.y);
-  if (uPattern < 0.5) {
-    col = uC1;
-  } else if (uPattern < 1.5) {
+  bool flatS = abs(N.y) > 0.55;
+  // camouflage space (seeded, not mirrored) and graphic space (mirrored about the centreline)
+  vec3 Pn = P0 / uScale + vec3(uSeed * 41.0, uSeed * 13.0, uSeed * 29.0);
+  vec3 Pm = vec3(abs(P0.x), P0.y, P0.z) / uScale;
+  vec3 col = uC1;
+  if (pat == 0) {
+    // solid, with a faint drift toward the second colour (charcoal highlights, gold microsurface)
+    col = mix(uC1, uC2, pNoise(Pn * 0.6) * 0.35);
+  } else if (pat == 1) {
     col = mix(uC1, uC2, under);
-  } else if (uPattern < 2.5) {
-    float n = pNoise(P * 0.34) * 0.65 + pNoise(P * 0.95 + 7.0) * 0.35;
+  } else if (pat == 2) {
+    float n = pNoise(Pn * 0.34) * 0.65 + pNoise(Pn * 0.95 + 7.0) * 0.35;
     col = n < 0.43 ? uC2 : (n > 0.6 ? uC3 : uC1);
-  } else if (uPattern < 3.5) {
-    float a = floor(dot(P.xz, vec2(0.8, 0.6)) * 0.42 + P.y * 0.3);
-    float b = floor(dot(P.xz, vec2(-0.55, 0.83)) * 0.5);
+    col *= 0.94 + 0.12 * pNoise(Pn * 0.15 + 3.0); // uneven fading
+  } else if (pat == 3) {
+    float a = floor(dot(Pn.xz, vec2(0.8, 0.6)) * 0.42 + Pn.y * 0.3);
+    float b = floor(dot(Pn.xz, vec2(-0.55, 0.83)) * 0.5);
     float h = pHash(vec3(a, b, 3.0));
     col = h < 0.34 ? uC1 : (h < 0.68 ? uC2 : uC3);
     col = mix(col, uC1, under * 0.6);
-  } else if (uPattern < 4.5) {
-    float s = sin(P.z * 2.3 + pNoise(P * 0.8) * 5.0 + abs(P.x) * 0.9);
+  } else if (pat == 4) {
+    float s = sin(Pm.z * 2.3 + pNoise(Pm * 0.8) * 5.0 + Pm.x * 0.9);
     col = s > 0.55 ? uC2 : uC1;
     col = mix(col, uC3, under);
-  } else {
-    vec3 Q = floor(P * 2.4) / 2.4;
+  } else if (pat == 5) {
+    vec3 Q = floor(Pn * 2.4) / 2.4;
     float n = pNoise(Q * 0.45) * 0.75 + pHash(Q * 3.1) * 0.25;
     col = n < 0.42 ? uC2 : (n > 0.62 ? uC3 : uC1);
+  } else if (pat == 6) {
+    // naval: long flowing bands swept back along the airframe
+    float w = Pm.z * 0.3 + Pm.y * 0.9 + Pm.x * 0.22 + pNoise(Pn * 0.22) * 3.2;
+    float b = fract(w * 0.5);
+    col = b < 0.4 ? uC1 : (b < 0.72 ? uC3 : uC2);
+    col = mix(col, uC2, under * 0.7);
+  } else if (pat == 7) {
+    // aggressive chevrons pointing forward, edged with a thin bright line
+    float ch = fract((Pm.z + Pm.x * 0.85) * 0.16 + 0.3 + uSeed);
+    col = mix(uC1, uC2, step(ch, 0.24));
+    col = mix(col, uC3, pThin(ch, 0.26, 0.012));
+    col = mix(col, uC2, under * 0.85);
+  } else if (pat == 8) {
+    // urban: brick-offset rectangles, some split again
+    vec2 q = (flatS ? Pn.xz : Pn.zy) * vec2(0.42, 0.28);
+    q.y += floor(q.x) * 0.5;
+    vec2 c = floor(q), f = fract(q);
+    float h = pHash(vec3(c, 5.0));
+    if (h > 0.55 && f.x > 0.5) h = pHash(vec3(c, 9.0));
+    col = h < 0.45 ? uC1 : (h < 0.8 ? uC2 : uC3);
+  } else if (pat == 9) {
+    // carbon twill: alternating tows whose fibres run across each other, fading to an even
+    // graphite where the weave is smaller than a pixel
+    vec2 q = (flatS ? P0.xz : P0.zy) * 9.0 / uScale;
+    vec2 c = floor(q), f = fract(q);
+    float tw = step(2.0, mod(c.x + c.y, 4.0));
+    float fiber = tw > 0.5 ? sin(f.y * 3.1416) : sin(f.x * 3.1416);
+    float aa = 1.0 - smoothstep(0.25, 0.7, length(fwidth(q)));
+    col = mix(uC1, uC2, mix(0.45, fiber * (tw > 0.5 ? 0.95 : 0.6), aa));
+    pRoughMul = mix(1.0, 0.55 + 0.9 * (1.0 - fiber), aa);
+  } else if (pat == 10) {
+    // brushed titanium, heat-tinted in bands toward the tail
+    float br = pNoise(vec3(P0.x * 40.0, P0.y * 40.0, P0.z * 0.6)) * 0.6 + pNoise(vec3(P0.x * 90.0, P0.y * 90.0, P0.z * 1.3)) * 0.4;
+    col = uC1 * (0.85 + 0.3 * br);
+    float heat = smoothstep(uSootZ - 8.0, uSootZ - 0.5, P0.z);
+    float band = fract(P0.z * 0.35 + pNoise(Pn * 0.5) * 0.8);
+    vec3 violet = vec3(0.42, 0.26, 0.52);
+    vec3 tint = band < 0.333 ? mix(uC3, violet, band * 3.0) : (band < 0.666 ? mix(violet, uC2, (band - 0.333) * 3.0) : mix(uC2, uC3, (band - 0.666) * 3.0));
+    col = mix(col, tint * (0.8 + 0.3 * br), heat * 0.85);
+    pRoughMul = 0.8 + 0.5 * br;
+  } else if (pat == 11) {
+    // circuit: thin light traces on dark graphite, broken into segments, pulsing gently
+    col = mix(uC1, uC2, under * 0.6);
+    vec2 q = (flatS ? Pm.xz : Pm.zy) * 0.7;
+    float g1 = step(0.4, pHash(vec3(floor(q.x * 0.5), floor(q.y), 2.0)));
+    float g2 = step(0.55, pHash(vec3(floor(q.x), floor(q.y * 0.5), 7.0)));
+    float L = max(pThin(fract(q.y), 0.5, 0.035) * g1, pThin(fract(q.x), 0.5, 0.035) * g2);
+    L *= 1.0 - under * 0.7;
+    col = mix(col, uC3 * 0.35, L);
+    float pulse = 0.65 + 0.35 * sin(uTime * 2.0 - P0.z * 0.8);
+    pGlowV = uGlowC * uGlow * L * pulse;
+  } else if (pat == 12) {
+    // Himalayan ridgelines: slate rock with glacier-blue snowfields under a snow-white sky.
+    // Along the body sides they rise from the belly; on the wings they rise from the trailing edge.
+    vec2 uv = flatS ? vec2(Pm.x * 1.1, (uSootZ / uScale - Pm.z) - 2.6) : vec2(Pm.z, Pm.y + 1.05);
+    float x = uv.x * 0.45 + uSeed * 5.0;
+    float ridge = pow(pTri(x), 1.4) * 1.1 + pTri(x * 2.3 + 0.4) * 0.38 + pNoise(vec3(uv.x * 1.7, 0.0, 1.0)) * 0.22;
+    float h = uv.y;
+    float rock = 1.0 - smoothstep(ridge - 0.02, ridge + 0.02, h);
+    float snow = smoothstep(ridge * 0.62 - 0.03, ridge * 0.62 + 0.03, h + pNoise(vec3(uv * 6.0, 2.0)) * 0.12);
+    vec3 mtn = mix(uC3, mix(uC2, uC1, 0.35), snow);
+    col = mix(uC1, mtn, rock);
+    col = mix(col, uC3 * 0.7, pThin(h, ridge, 0.02) * 0.8);
+    col = mix(col, mix(uC1, uC3, 0.25), under);
+  } else if (pat == 13) {
+    // golden dragon: a scaled body winding along each side, filigree swirls on the wings
+    float gold = 0.0;
+    if (!flatS) {
+      float path = sin(Pm.z * 0.32 + uSeed * 6.0) * 0.45 + 0.05;
+      float d = Pm.y - path;
+      float band = 1.0 - smoothstep(0.31, 0.35, abs(d));
+      vec2 sq = vec2(Pm.z * 3.2, d * 3.2);
+      sq.x += mod(floor(sq.y), 2.0) * 0.5;
+      float sc = smoothstep(0.38, 0.48, length(fract(sq) - vec2(0.5, 0.0)));
+      col = mix(col, uC3 * 0.5, band * 0.7);
+      gold = max(band * sc * 0.9, pThin(abs(d), 0.34, 0.025));
+    } else if (N.y > 0.0) {
+      float f = pNoise(Pm * 0.45) * 8.0;
+      gold = pThin(fract(f), 0.5, 0.06) * step(0.5, pNoise(Pm * 0.2 + 3.0));
+    }
+    col = mix(col, uC2, gold);
+    pMetalMask = gold;
+  } else if (pat == 14) {
+    // phoenix flames licking back from the front of the body and the wing roots
+    float t = flatS ? (Pm.z + 2.5 - Pm.x * 0.35) : (Pm.z + 6.5);
+    float v = flatS ? Pm.x : Pm.y;
+    float tongue = 3.0 + 2.2 * abs(sin(v * 2.6 + 1.3 + uSeed * 4.0)) + pNoise(vec3(v * 3.0, Pm.z * 0.3, 0.0)) * 1.3;
+    float flame = (1.0 - smoothstep(tongue - 0.12, tongue, t)) * smoothstep(-3.0, -2.0, t);
+    float grad = clamp(t / tongue, 0.0, 1.0);
+    vec3 orange = vec3(1.0, 0.45, 0.08);
+    vec3 fc = grad < 0.45 ? mix(uC2, orange, grad / 0.45) : mix(orange, uC3, (grad - 0.45) / 0.55);
+    col = mix(uC1, fc, flame * (1.0 - under * 0.6));
+    col = mix(col, uC1 * 0.6, pThin(t, tongue - 0.06, 0.05) * 0.8);
+    pGlowV = uGlowC * uGlow * flame * pow(1.0 - grad, 2.0) * (1.0 - under);
+    pMetalMask = flame * (1.0 - grad) * 0.6;
+  } else if (pat == 15) {
+    // jungle: dense, domain-warped organic shapes
+    vec3 q = Pn * 0.55;
+    q += vec3(pNoise(q * 0.8), pNoise(q * 0.8 + 5.2), pNoise(q * 0.8 + 9.7)) * 2.2;
+    float n = pNoise(q * 1.3) * 0.7 + pNoise(q * 3.1) * 0.3;
+    col = n < 0.4 ? uC2 : (n < 0.52 ? uC1 : (n < 0.64 ? uC3 : mix(uC1, uC2, 0.5) * 0.8));
+  } else if (pat == 16) {
+    // arctic shards: big triangles in high contrast, with a frosty sparkle
+    vec2 q = vec2(dot(Pn.xz, vec2(0.83, 0.55)) + Pn.y * 0.4, dot(Pn.xz, vec2(-0.5, 0.86)) - Pn.y * 0.3) * 0.2;
+    vec2 c = floor(q), f = fract(q);
+    float h = pHash(vec3(c, step(f.x, f.y) + 11.0));
+    col = h < 0.5 ? uC1 : (h < 0.78 ? uC2 : uC3);
+    pRoughMul = 1.0 - 0.35 * step(0.94, pHash(floor(P0 * 40.0))) * uDetail * 0.5;
+  } else {
+    // tonal stealth panels: each panel a slightly different charcoal
+    float cell = pHash(vec3(floor(P0.z * 0.52), floor(P0.x * 0.47 + 0.25), floor(P0.y * 0.6)));
+    col = mix(mix(uC3, uC2, cell), uC1, 0.5);
+    pRoughMul = 0.9 + 0.2 * cell;
   }
-  // panel lines, rivet rows beside them, and a little weathering
-  float lines = max(pLine(P.z * 0.52), pLine(P.x * 0.47 + 0.25));
+  // panel lines, rivet rows beside them, and a little mottling
+  float lines = max(pLine(P0.z * 0.52), pLine(P0.x * 0.47 + 0.25));
   col *= 1.0 - 0.28 * lines;
-  float riv = pLine(P.z * 0.52 + 0.06) * (1.0 - smoothstep(0.08, 0.2, abs(fract(P.x * 5.0) - 0.5)));
-  col *= 1.0 - 0.18 * riv;
-  col *= 0.93 + 0.14 * pNoise(P * 1.6);
+  if (uDetail > 0.5) {
+    float riv = pLine(P0.z * 0.52 + 0.06) * (1.0 - smoothstep(0.08, 0.2, abs(fract(P0.x * 5.0) - 0.5)));
+    col *= 1.0 - 0.18 * riv;
+  }
+  col *= 0.93 + 0.14 * pNoise(P0 * 1.6);
+  // dust, salt or dirt settling on the upper surfaces and in streaks along the airflow
+  if (uGrimeK > 0.0) {
+    float g = smoothstep(-0.1, 0.8, N.y) * (0.45 + 0.55 * pNoise(vec3(P0.x * 2.0, P0.y * 2.0, P0.z * 0.35)));
+    col = mix(col, uGrime, clamp(g * uGrimeK, 0.0, 1.0));
+  }
   // exhaust soot creeping forward from the nozzles, streaked by the airflow
-  float soot = smoothstep(uSootZ - 2.6, uSootZ + 0.2, P.z) * (0.55 + 0.45 * pNoise(vec3(P.x * 3.0, P.y * 3.0, P.z * 0.4)));
+  float soot = smoothstep(uSootZ - 2.6, uSootZ + 0.2, P0.z) * (0.55 + 0.45 * pNoise(vec3(P0.x * 3.0, P0.y * 3.0, P0.z * 0.4)));
   col *= 1.0 - 0.55 * soot;
   return col;
 }
-// wear: roughness varies across panels, and fine streaks along the airflow are rubbed to bare metal
+// wear: fine streaks along the airflow rubbed to bare metal, more on worn paints
 float paintWear(vec3 P) {
-  return smoothstep(0.78, 0.86, pNoise(vec3(P.x * 7.0, P.y * 7.0, P.z * 0.45)) * 0.7 + pNoise(P * 0.8) * 0.3);
+  return smoothstep(0.78, 0.86, pNoise(vec3(P.x * 7.0, P.y * 7.0, P.z * 0.45)) * 0.7 + pNoise(P * 0.8) * 0.3) * clamp(uWear * 2.0, 0.0, 1.5);
+}
+// thin-film colour: the palette slides with the viewing angle (aurora, pearl)
+vec3 paintIrid(vec3 base, vec3 N, vec3 V) {
+  float ft = 1.0 - abs(dot(N, V));
+  float ph = fract(ft * 2.2 + dot(vPaintPos, vec3(0.04, 0.06, 0.03)));
+  vec3 pal = ph < 0.333 ? mix(uC1, uC2, ph * 3.0) : (ph < 0.666 ? mix(uC2, uC3, (ph - 0.333) * 3.0) : mix(uC3, uC1, (ph - 0.666) * 3.0));
+  float lum = max(dot(base, vec3(0.333)), 0.05);
+  return mix(base, pal * (lum / max(dot(pal, vec3(0.333)), 0.05)), uIrid * (0.35 + 0.65 * ft));
 }`)
-      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= paint(vPaintPos, normalize(vPaintN));\nfloat pWear = paintWear(vPaintPos);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.63, 0.65), pWear * 0.5);")
-      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor * (0.78 + 0.44 * pNoise(vPaintPos * 2.1)) - pWear * 0.18, 0.05, 1.0);")
-      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.9, pWear * 0.6);");
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= paint(vPaintPos, normalize(vPaintN));\nfloat pWear = paintWear(vPaintPos);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.63, 0.65), min(pWear, 1.0) * 0.5);")
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor * (0.78 + 0.44 * pNoise(vPaintPos * 2.1)) * pRoughMul - pWear * 0.18, 0.04, 1.0);\nroughnessFactor = mix(roughnessFactor, 0.24, pMetalMask);")
+      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 1.0, pMetalMask);\nmetalnessFactor = mix(metalnessFactor, 0.9, min(pWear, 1.0) * 0.6);")
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nif (uIrid > 0.001) diffuseColor.rgb = paintIrid(diffuseColor.rgb, normal, normalize(vViewPosition));")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += pGlowV;");
   };
-  mat.customProgramCacheKey = () => "jet-paint";
-  return mat;
+  mat.customProgramCacheKey = () => "jet-paint-v2";
+  return { mat, uniforms };
 }
 
 /**
@@ -311,6 +497,8 @@ export interface JetLook {
   accent?: number;
   /** National markings on the fin (not on the hostile force). */
   flag?: boolean;
+  /** The player's validated overrides on a registry paint. */
+  mod?: PaintMod;
 }
 
 /**
@@ -339,6 +527,11 @@ export class JetModel {
   private navMats: THREE.MeshBasicMaterial[] = [];
   private disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
   private textures: THREE.Texture[] = [];
+  private paintU!: PaintUniforms;
+  private paintMat!: THREE.MeshPhysicalMaterial;
+  private irid = 0;
+  private skin!: SkinDef;
+  private sheen = 0;
   private vaporCone: THREE.Mesh | null = null;
   private vaporWing: THREE.Mesh | null = null;
   private coneUniforms = { uTime: { value: 0 }, uAmount: { value: 0 }, uKind: { value: 0 }, uLight: { value: new THREE.Color(1, 1, 1) } };
@@ -348,16 +541,26 @@ export class JetModel {
   constructor(look: JetLook | number = {}) {
     const o: JetLook = typeof look === "number" ? { accent: look } : look;
     this.aircraft = o.aircraft ?? "fighter";
-    const skin: SkinDef = typeof o.skin === "object" ? o.skin : SKINS[o.skin ?? "himal"];
-    this.skinKey = typeof o.skin === "object" ? `custom:${skin.colors.join(",")}` : skin.id;
+    // a registry paint (unknown ids fall back to Himal grey) with the player's overrides, or a
+    // one-off definition such as the enemy force's
+    const custom = typeof o.skin === "object";
+    const base: SkinDef = typeof o.skin === "object" ? o.skin : skinDef(o.skin ?? "himal");
+    const skin = custom ? base : applyMod(base, o.mod);
+    this.skinKey = custom ? `custom:${skin.colors.join(",")}` : paintKey(base.id, o.mod);
+    this.skin = skin;
+    this.irid = skin.iridescence ?? 0;
+    this.sheen = skin.sheen ?? 0;
     const def = AIRCRAFT[this.aircraft], S: AircraftShape = def.shape;
     const g = this.group;
     g.name = "jet";
 
-    const paint = paintMaterial(skin, S.nozzleZ - 0.4);
+    const { mat: paint, uniforms: paintU } = paintMaterial(skin, S.nozzleZ - 0.4);
+    this.paintU = paintU;
+    this.paintMat = paint;
     const dark = new THREE.MeshStandardMaterial({ color: 0x24282d, metalness: 0.55, roughness: 0.45 });
     this.accentMat = new THREE.MeshStandardMaterial({ color: o.accent ?? 0xc8102e, metalness: 0.25, roughness: 0.4 });
-    const blue = new THREE.MeshStandardMaterial({ color: 0x003893, metalness: 0.2, roughness: 0.45 });
+    const blue = new THREE.MeshStandardMaterial({ color: skin.rudder ?? 0x003893, metalness: 0.2, roughness: 0.45 });
+    this.setLivery(o.accent ?? 0xc8102e);
     // canopy: a dark tinted shell (gold-film on the stealth jet) under a clear lacquer, so the sky
     // and sun slide across it with a strong Fresnel sheen at grazing angles
     const glass = new THREE.MeshPhysicalMaterial({
@@ -502,7 +705,7 @@ export class JetModel {
       const rg = new THREE.Group();
       rg.position.set(side * (S.finX + Math.sin(S.finCant) * finTop * 0.2), 0.7, finTE - 0.3);
       rg.rotation.z = -side * S.finCant;
-      add(rud, skin.id === "nepal" ? blue : paint, rg);
+      add(rud, skin.rudder !== undefined ? blue : paint, rg);
       this.rudders.push(rg);
       g.add(rg);
     }
@@ -628,6 +831,7 @@ export class JetModel {
     this.gearR.rotation.z = up * 1.6;
 
     this.flameUniforms.uTime.value = time;
+    this.paintU.uTime.value = time;
     const power = afterburner ? 1 : 0;
     this.flameUniforms.uPower.value += (power - this.flameUniforms.uPower.value) * 0.15;
     this.innerUniforms.uPower.value = Math.max(this.flameUniforms.uPower.value, throttle > 0.6 ? (throttle - 0.6) * 0.8 : 0);
@@ -652,6 +856,17 @@ export class JetModel {
     this.navMats[0].color.setRGB(k, 0.1, 0.1);
     this.navMats[1].color.setRGB(0.1, k, 0.2);
     this.navMats[2].color.setScalar(blink * (0.6 + night));
+  }
+
+  /**
+   * Material detail for the quality tier (0 low .. 3+ ultra). Changes only how richly the paint is
+   * rendered (rivets, thin-film specular, sheen), never which paint it is.
+   */
+  setDetail(level: number): void {
+    this.paintU.uDetail.value = level >= 1 ? 2 : 0;
+    const rich = level >= 2;
+    this.paintMat.iridescence = rich ? this.irid : 0;
+    this.paintMat.sheen = rich ? this.sheen : 0;
   }
 
   /** Vapour cone and wing condensation meshes (hidden until setVapor gives them an amount). */
@@ -730,6 +945,14 @@ export class JetModel {
   /** Repaints the accent colour (the shared jet takes its owner's colour). */
   setLivery(color: number): void {
     this.accentMat.color.setHex(color);
+    // keep the player colour readable on every paint: on mirror/gold finishes, on paint of about
+    // the same brightness, and next to glowing accents it turns matte and glows faintly
+    const s = this.skin;
+    const similar = Math.abs(luminance(color) - luminance(s.colors[0])) < 0.06;
+    const boost = s.metalness > 0.8 || similar || !!s.glow;
+    this.accentMat.metalness = boost ? 0.05 : 0.25;
+    this.accentMat.roughness = boost ? 0.55 : 0.4;
+    this.accentMat.emissive.setHex(color).multiplyScalar(boost ? 0.35 : 0);
   }
 
   dispose(): void {

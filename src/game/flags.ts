@@ -5,8 +5,8 @@
  */
 
 export const FLAG_DEFAULTS = {
-  /** Phase 7: pilot XP and ranks. */
-  progression: false,
+  /** Phase 7: pilot XP, ranks, achievements, passport and rewards (finished: on). */
+  progression: true,
   /** Phase 9: free camera and photo export. */
   photoMode: false,
   /** Phase 10: the Landing Challenge mode. */

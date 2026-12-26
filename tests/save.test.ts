@@ -25,11 +25,11 @@ describe("save format v2", () => {
     raceBests: { "phewa:3": 90000 },
   };
 
-  it("is version 2", () => expect(SCHEMA_VERSION).toBe(2));
+  it("is version 3", () => expect(SCHEMA_VERSION).toBe(3));
 
   it("migrates a v1 save: keeps everything and rebuilds per-mode bests and the profile", () => {
     const s = parseSave(d, JSON.stringify(v1), NOW);
-    expect(s.v).toBe(2);
+    expect(s.v).toBe(3);
     expect(s.settings.quality).toBe("high");
     expect(s.settings.volume.master).toBe(0.4);
     expect(s.stats).toEqual(v1.stats);
@@ -41,7 +41,7 @@ describe("save format v2", () => {
 
   it("migrates an unversioned save through every step", () => {
     const s = parseSave(d, JSON.stringify({ settings: {}, history: [flight("x", "score", 1200, Date.UTC(2026, 1, 1))] }), NOW);
-    expect(s.v).toBe(2);
+    expect(s.v).toBe(3);
     expect(s.modeBests).toEqual({ score: 1200 });
     expect(s.profile?.created).toBe(Date.UTC(2026, 1, 1));
   });

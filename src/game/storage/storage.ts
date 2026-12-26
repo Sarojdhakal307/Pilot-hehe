@@ -1,8 +1,10 @@
 import type { FlightRecord, Settings, Stats } from "../types";
 import { sanitize, sanitizeSettings } from "../settings";
+import { applyFlight, emptyProgress, rebuildProgress, sanitizeProgress, type Progress, type ProgressResult } from "../progression/progress";
+import type { AchievementContext } from "../progression/achievements";
 
 /** Bump when the stored shape changes, and add a step to migrate(). */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 const KEY = "himaljet:data";
 const MAX_HISTORY = 200;
 
@@ -17,6 +19,8 @@ export interface SaveData {
   modeBests?: Record<string, number>;
   /** v2: when this pilot first played (ms), for progression and "flying since". */
   profile?: PilotProfile;
+  /** v3: XP, achievements, passport, records and cosmetics (progression/progress.ts). */
+  progress: Progress;
 }
 
 export interface PilotProfile {
@@ -85,6 +89,12 @@ export function migrate(raw: Record<string, unknown>, now = Date.now()): Record<
     raw.profile = { created: first };
     raw.v = 2;
   }
+  if (v < 3) {
+    // v3 adds pilot progress. parseSave() rebuilds it from the sanitised history and totals,
+    // because that needs the cleaned data; here the version stamp is enough.
+    delete raw.progress;
+    raw.v = 3;
+  }
   return raw;
 }
 
@@ -96,33 +106,48 @@ function validRecord(r: unknown): r is FlightRecord {
 }
 
 export function freshSave(defaults: Settings, now = Date.now()): SaveData {
-  return { v: SCHEMA_VERSION, settings: defaults, stats: { ...EMPTY_STATS, himalsDiscovered: [] }, history: [], raceBests: {}, modeBests: {}, profile: { created: now } };
-}
-
-/** Stored text → current save: migrate, then sanitise every field. Throws on unreadable JSON. */
-export function parseSave(defaults: Settings, text: string, now = Date.now()): SaveData {
-  const parsed: unknown = JSON.parse(text);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not a save");
-  const raw = migrate(parsed as Record<string, unknown>, now);
   return {
-    v: SCHEMA_VERSION,
-    settings: sanitizeSettings(defaults, raw.settings),
-    stats: sanitize({ ...EMPTY_STATS, himalsDiscovered: [] as string[] }, raw.stats),
-    history: Array.isArray(raw.history) ? raw.history.filter(validRecord).slice(-MAX_HISTORY) : [],
-    raceBests: sanitizeBests(raw.raceBests),
-    modeBests: sanitizeModeBests(raw.modeBests),
-    profile: sanitizeProfile(raw.profile, now),
+    v: SCHEMA_VERSION, settings: defaults, stats: { ...EMPTY_STATS, himalsDiscovered: [] }, history: [], raceBests: {}, modeBests: {}, profile: { created: now },
+    progress: emptyProgress(),
   };
 }
 
-export function loadSave(defaults: Settings): SaveData {
+const NO_CTX: AchievementContext = { strike: {} };
+
+/**
+ * Stored text → current save: migrate, then sanitise every field. Throws on unreadable JSON.
+ * `ctx` is outside data some achievements need (Strike chapters), used when progress is rebuilt.
+ */
+export function parseSave(defaults: Settings, text: string, now = Date.now(), ctx: AchievementContext = NO_CTX): SaveData {
+  const parsed: unknown = JSON.parse(text);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("not a save");
+  const raw = migrate(parsed as Record<string, unknown>, now);
+  const stats = sanitize({ ...EMPTY_STATS, himalsDiscovered: [] as string[] }, raw.stats);
+  const history = Array.isArray(raw.history) ? raw.history.filter(validRecord).slice(-MAX_HISTORY) : [];
+  const raceBests = sanitizeBests(raw.raceBests);
+  const profile = sanitizeProfile(raw.profile, now);
+  return {
+    v: SCHEMA_VERSION,
+    settings: sanitizeSettings(defaults, raw.settings),
+    stats,
+    history,
+    raceBests,
+    modeBests: sanitizeModeBests(raw.modeBests),
+    profile,
+    progress: raw.progress && typeof raw.progress === "object"
+      ? sanitizeProgress(raw.progress)
+      : rebuildProgress(stats, history, raceBests, profile.created, ctx),
+  };
+}
+
+export function loadSave(defaults: Settings, ctx: AchievementContext = NO_CTX): SaveData {
   const fresh = freshSave(defaults);
   const s = storageAvailable();
   if (!s) return fresh;
   const text = s.getItem(KEY);
   if (!text) return fresh;
   try {
-    return parseSave(defaults, text);
+    return parseSave(defaults, text, Date.now(), ctx);
   } catch {
     // keep the unreadable data aside for debugging, then start clean
     try { s.setItem(`${KEY}:corrupt`, text); } catch { /* ignore */ }
@@ -142,8 +167,11 @@ export function writeSave(data: SaveData): void {
   }
 }
 
-/** Applies a finished flight to stats + history. Returns the new data and whether it is a new best. */
-export function recordFlight(data: SaveData, rec: FlightRecord, ranked: boolean): { data: SaveData; newBest: boolean } {
+/**
+ * Applies a finished flight to stats, history and pilot progress. Returns the new data, whether
+ * it is a new best, and what the flight earned.
+ */
+export function recordFlight(data: SaveData, rec: FlightRecord, ranked: boolean, ctx: AchievementContext = NO_CTX): { data: SaveData; newBest: boolean; progress: ProgressResult } {
   const bests = { ...(data.raceBests ?? {}) };
   let raceBest = false;
   if (rec.race && rec.race.timeMs !== null) {
@@ -159,8 +187,10 @@ export function recordFlight(data: SaveData, rec: FlightRecord, ranked: boolean)
   const newBest = scoreBest || raceBest;
   const discovered = new Set(data.stats.himalsDiscovered);
   rec.himals.forEach((h) => discovered.add(h));
+  const progress = applyFlight(data.progress, rec, ctx, raceBest);
   return {
     newBest,
+    progress,
     data: {
       ...data,
       stats: {
@@ -172,6 +202,7 @@ export function recordFlight(data: SaveData, rec: FlightRecord, ranked: boolean)
       history: [...data.history, rec].slice(-MAX_HISTORY),
       raceBests: bests,
       modeBests,
+      progress: progress.progress,
     },
   };
 }

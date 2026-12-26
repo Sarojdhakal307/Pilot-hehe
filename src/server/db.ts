@@ -150,6 +150,38 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
       CREATE INDEX admin_log_at_idx ON admin_log (at DESC);
     `,
   },
+  {
+    // Phase 7: verified pilot progress (online play the server refereed). Additive only.
+    version: 3,
+    sql: `
+      CREATE TABLE pilot_progress (
+        user_id      uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        xp           integer NOT NULL DEFAULT 0,
+        races        integer NOT NULL DEFAULT 0,
+        race_wins    integer NOT NULL DEFAULT 0,
+        podiums      integer NOT NULL DEFAULT 0,
+        battles      integer NOT NULL DEFAULT 0,
+        battle_wins  integer NOT NULL DEFAULT 0,
+        kills        integer NOT NULL DEFAULT 0,
+        title        text NOT NULL DEFAULT 'rookie',
+        updated_at   timestamptz NOT NULL DEFAULT now()
+      );
+
+      -- credit online races already on record, with the same numbers as progression/xp.ts
+      -- (finish 100, 3 per gate; with 2+ racers: win 120, podium 60, 15 per pilot beaten)
+      INSERT INTO pilot_progress (user_id, xp, races, race_wins, podiums)
+      SELECT rr.user_id,
+             sum((CASE WHEN rr.time_ms IS NOT NULL THEN 100 ELSE 0 END) + 3 * greatest(rr.gates, 0)
+               + (CASE WHEN r.players >= 2 AND rr.place = 1 THEN 120 WHEN r.players >= 2 AND rr.place <= 3 THEN 60 ELSE 0 END)
+               + (CASE WHEN r.players >= 2 AND rr.place IS NOT NULL THEN 15 * greatest(r.players - rr.place, 0) ELSE 0 END)),
+             count(*),
+             count(*) FILTER (WHERE r.players >= 2 AND rr.place = 1),
+             count(*) FILTER (WHERE r.players >= 2 AND rr.place <= 3)
+        FROM race_results rr JOIN races r ON r.id = rr.race_id
+       WHERE rr.online
+       GROUP BY rr.user_id;
+    `,
+  },
 ];
 
 /** Applies pending migrations under an advisory lock, so several app replicas can start at once. */

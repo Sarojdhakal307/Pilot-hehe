@@ -9,6 +9,7 @@ import { loadServerTerrain, serverCourse } from "./terrain";
 import { SESSION_COOKIE, readCookie, userForToken } from "../auth";
 import { dbConfigured, dbReady } from "../db";
 import { personalBests, saveOnlineRace } from "../results";
+import { creditBattle, creditRace, pilotBriefs } from "../progress";
 import { allow } from "../ratelimit";
 
 export const WS_PATH = "/ws";
@@ -40,6 +41,8 @@ export function createGameServer(): GameServer {
     ground: () => loadServerTerrain(),
     saveRace: async (...args) => { if (await dbReady()) await saveOnlineRace(...args); },
     bests: async (...args) => ((await dbReady()) ? personalBests(...args) : new Map()),
+    creditRace: async (...args) => ((await dbReady()) ? creditRace(...args) : new Map()),
+    creditBattle: async (...args) => ((await dbReady()) ? creditBattle(...args) : new Map()),
     log,
   });
   manager.startTicking();
@@ -51,7 +54,9 @@ export function createGameServer(): GameServer {
     const token = readCookie(req.headers.cookie, SESSION_COOKIE);
     if (dbConfigured() && (await dbReady())) {
       const user = await userForToken(token);
-      return user ? { userId: user.id, name: user.name, color: user.color, guest: user.guest, persistent: true } : null;
+      if (!user) return null;
+      const brief = (await pilotBriefs([user.id]).catch(() => new Map<string, { level: number; title: string }>())).get(user.id);
+      return { userId: user.id, name: user.name, color: user.color, guest: user.guest, persistent: true, level: brief?.level ?? 1, title: brief?.title };
     }
     // no database: ephemeral guests named in the query string (local/LAN play without Postgres)
     const url = new URL(req.url ?? "/", "http://x");

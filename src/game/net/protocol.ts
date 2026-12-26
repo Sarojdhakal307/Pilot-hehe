@@ -5,8 +5,8 @@ import type { StartLocation } from "../types";
 import { isDifficulty, type Difficulty } from "../combat/campaign";
 import { isAircraft, isSkin, sanitizeMod, type AircraftId, type PaintMod, type SkinId } from "../aircraft/catalog";
 
-/** v3: 24 paints and paint overrides (older clients would not know the new paint ids). */
-export const PROTOCOL_VERSION = 3;
+/** v3: 24 paints and paint overrides. v4: earned paints, pilot level and title (older clients would not know them). */
+export const PROTOCOL_VERSION = 4;
 export const SNAPSHOT_HZ = 20;
 export const STATE_HZ = 20;
 export const MAX_PLAYERS = 8;
@@ -54,6 +54,9 @@ export interface PlayerInfo {
   skin: SkinId;
   /** The player's clamped tweaks on top of the paint, if any. */
   mod?: PaintMod;
+  /** Verified pilot level and callsign title (from online play the server refereed), if any. */
+  level?: number;
+  title?: string;
 }
 
 export interface RoomInfo {

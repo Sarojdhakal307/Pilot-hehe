@@ -394,7 +394,7 @@ Still to do:
 
 ---
 
-## Phase 7: pilot progression ⏳
+## Phase 7: pilot progression ✅
 
 **Goal:** reward exploring, precise flying, racing, cooperation and campaign progress, with no pay-to-win.
 
@@ -418,6 +418,74 @@ Done when:
 
 - Guest progress and registered-player progress both migrate.
 - The server rejects faked progress.
+
+What was built:
+
+- **Two kinds of progress:**
+  - *Local progress* is worked out in the browser from every flight, race and battle, and saved with the rest of the save (save format v3). It drives the pilot's own level, achievements, passport, records and rewards.
+  - *Verified progress* is XP the game server credits itself, only for online races and battles it refereed. Other players only ever see verified progress: the rank badge and title in the lobby, and earned paints in rooms.
+  - When a signed-in pilot opens the game, verified XP can raise local XP (so a new browser starts from it) but never lowers it.
+- **XP** (`src/game/progression/xp.ts`, shared by browser and server):
+  - Flights: air time (capped at 300 XP per flight), new places (150 for a himal, 75 for a landmark), revisits, landing, smooth touchdown (under 1.5 m/s sink), completed missions, a low pass, and score.
+  - Races: finish, gates and a personal best. Online races add a place bonus and pilots beaten.
+  - Battles: sortie, kills (capped at 25) and the win, scaled by Strike difficulty.
+  - Flights under 15 seconds earn nothing, so restarting can't farm XP.
+- **Levels and ranks:** 60 levels with slowly rising costs, and ten air-force ranks from Cadet to Air Marshal. The insignia is drawn as a shoulder board with gold stripes.
+- **28 achievements** in six groups: exploring, precision, racing, combat, crew and co-op, career. Locked ones show progress towards them.
+- **Passport:** a stamp with the date for each of the 14 places (10 himals, 4 landmarks). Starting on a runway counts once the jet is airborne.
+- **Records and flight hours:** longest flight, top speed, lowest pass without crashing, highest above ground, softest touchdown, landings, races, battles and most kills in one battle.
+- **Cosmetic rewards** (none change how a jet flies):
+  - Callsign titles, unlocked by level.
+  - Profile banners, unlocked by level or achievement.
+  - Up to three badges (earned achievements) on the profile card.
+  - Three earned paints (Alpenglow, Glacier, Summit) at levels 8, 16 and 25, in a new "Earned" hangar collection. Locked paints show the level they need.
+- **Screens:**
+  - A rank chip (insignia, level, XP bar) in the menu's top-right corner opens the new Pilot screen: Overview, Achievements, Passport and Rewards.
+  - The results screen shows XP earned line by line, level-ups and new achievements.
+  - Level-ups, promotions and achievements also pop up as toasts.
+- **Server** (`src/server/progress.ts`):
+  - A new `pilot_progress` table (migration 3, additive). Online races already on record are credited once, using the same numbers as `xp.ts`.
+  - Rooms credit XP when a race or battle ends, only for signed-in players. Racers who aren't signed in still count towards the place bonus.
+  - `/api/me` returns the verified summary. `POST /api/progress` sets the title other players see, and refuses titles the verified level hasn't earned. Posted XP or levels are ignored.
+  - In rooms, a player's verified level and title are loaded once on connect (one query). An earned paint without the verified level is shown to others as Himal grey, with a note to the player.
+  - When a guest logs into an existing account, the guest's verified progress is added to the account's.
+  - The protocol version is now 4 (new paint ids, level and title).
+- **Migration:**
+  - v2 saves rebuild local progress from what they kept: flight history, totals, himals found and race bests.
+  - Air time and flights older than the kept history still count.
+  - The `progression` flag is now on by default (`?flags=-progression` turns it off).
+
+Measured (local production build, GPU idle):
+
+- **Tests:** 168 unit tests pass (was 144). New tests cover levels, XP, achievements, the v2 to v3 migration, sanitising faked saves, refusing locked cosmetics, room credit and the earned-paint check.
+- **Server checks against a real Postgres engine (PGlite):** 15 of 15 passed.
+  - Migration 3 credits an old online race with exactly the XP `xp.ts` gives, and doesn't credit solo time trials.
+  - Race and battle credit add up correctly.
+  - Locked and junk titles are refused, and a stored title above the level isn't shown.
+  - A guest's progress is added when the guest merges into an account.
+- **API from outside:**
+  - `/api/me` carries the verified summary.
+  - A faked title gets 422, and posted XP and levels are ignored.
+  - Signed out gets 401; a cross-origin POST gets 403.
+- **Old save in the browser:** a v2 save with no progress data loaded at level 2, with 3 achievements and Sagarmatha and Lhotse stamped. No page errors.
+- **Automated layout and contrast checks** (`uxcheck`), now also covering the Pilot screen, its tabs and the results screen with XP:
+  - 0 failures and 0 warnings at 1280×720, 844×390 and 640×360.
+  - Same result in the default, light and high-contrast themes (light and high contrast with colour-blind mode on).
+  - The first run found the rank chip pushing the menu footer off-screen and over the bright sky. The chip moved to the top corner.
+- **Load and frame pacing**, Phase 7 build against the Phase 6 build measured right after:
+
+  | | Phase 6 | Phase 7 |
+  |---|---|---|
+  | Menu ready, Low / High | 3.28 / 2.68 s | 3.23 / 2.67 s |
+  | Frame rate, Low / High | 60.0 / 60.0 fps | 60.0 / 60.0 fps |
+  | p99 frame time | 17.0 ms | 17.1 ms |
+  | JS / CSS | 429 / 15 KB | 439 / 16 KB |
+
+Not tested:
+
+- No 8-player room was re-measured. The changes add no traffic during flight: one database query when a player connects, one write per player when a round ends, and two optional fields in room info.
+- Earned paints and titles were checked in room unit tests, not in a live room with several browsers.
+- No real phones.
 
 ---
 

@@ -13,6 +13,8 @@ import { COURSES, RaceTracker, clampLaps, gateIndexFor, respawnPoint, type Built
 import type { StartLocation } from "../../game/types";
 import type { Ground } from "../../game/combat/arena";
 import { Battle } from "./battle";
+import { levelFor } from "../../game/progression/levels";
+import { paintUnlocked, titleUnlocked } from "../../game/progression/cosmetics";
 
 export const COUNTDOWN_MS = 5000;
 /** After the first finisher, the others get this long to finish. */
@@ -29,6 +31,9 @@ export interface ConnUser {
   guest: boolean;
   /** False for ephemeral players when the server has no database. */
   persistent: boolean;
+  /** Verified pilot level (online play the server refereed) and shown title. 0 / absent = none. */
+  level?: number;
+  title?: string;
 }
 
 export interface Budget { state: number; other: number; chat: number; weapon: number; rtc: number; at: number }
@@ -60,7 +65,15 @@ export interface RoomDeps {
   /** Persist finished online races (optional: no database means no persistence). */
   saveRace?(course: CourseId, laps: number, code: string, startedAt: number, rows: Array<{ userId: string; timeMs: number | null; place: number | null; gates: number }>): Promise<void>;
   bests?(userIds: string[], course: CourseId, laps: number): Promise<Map<string, number>>;
+  /** Credit verified XP for a refereed race or battle; resolves to each pilot's new total XP. */
+  creditRace?(rows: Array<{ userId: string; timeMs: number | null; place: number | null; gates: number }>, racers: number): Promise<Map<string, number>>;
+  creditBattle?(mode: "combat" | "dogfight", difficulty: Difficulty, rows: Array<{ userId: string; kills: number; won: boolean }>): Promise<Map<string, number>>;
   log?(msg: string): void;
+}
+
+/** The paint other players see: an earned paint needs the verified level, else Himal grey. */
+export function shownPlane(user: ConnUser, plane: { aircraft: AircraftId; skin: SkinId; mod?: PaintMod }): { aircraft: AircraftId; skin: SkinId; mod?: PaintMod } {
+  return paintUnlocked(plane.skin, user.level ?? 0) ? plane : { aircraft: plane.aircraft, skin: "himal" };
 }
 
 interface Player {
@@ -153,6 +166,8 @@ export class Room {
         team: this.teamPlay ? this.teamOf(p.crewOf ?? p.slot) : -1,
         aircraft: p.conn.plane?.aircraft ?? "fighter", skin: p.conn.plane?.skin ?? "himal",
         ...(p.conn.plane?.mod ? { mod: p.conn.plane.mod } : {}),
+        ...(p.conn.user.level ? { level: p.conn.user.level } : {}),
+        ...(p.conn.user.title && titleUnlocked(p.conn.user.title, p.conn.user.level ?? 0) ? { title: p.conn.user.title } : {}),
       })),
     };
   }
@@ -673,7 +688,38 @@ export class Room {
     for (const q of this.players.values()) { q.formWith = null; q.formPos = 0; }
     this.broadcast({ t: "battle", results, mode: this.mode, victory: b.victory, waves: b.wave, winner: b.winner, teamKills });
     this.sendInfo();
+    this.creditBattle(results, b.victory, b.winner, teamKills);
     this.deps.log?.(`room ${this.code}: ${this.mode} over (${b.victory ? "won" : "ended"}, wave ${b.wave})`);
+  }
+
+  /** Verified XP for everyone signed in who flew the battle. */
+  private creditBattle(results: BattleRow[], victory: boolean, winner: number | null, teamKills: [number, number] | null): void {
+    if (!this.deps.creditBattle) return;
+    const mode = this.mode as "combat" | "dogfight";
+    const top = results[0];
+    const rows: Array<{ userId: string; kills: number; won: boolean }> = [];
+    for (const r of results) {
+      const p = this.players.get(r.slot);
+      if (!p || !p.conn.user.persistent) continue;
+      const won = mode === "combat" ? victory
+        : teamKills ? winner !== null && r.team === winner
+        : !!top && top.score > 0 && (top.slot === r.slot || top.jet === r.jet);
+      rows.push({ userId: p.conn.user.userId, kills: r.kills, won });
+    }
+    if (rows.length) this.applyCredit(this.deps.creditBattle(mode, this.difficulty, rows));
+  }
+
+  private applyCredit(done: Promise<Map<string, number>>): void {
+    done.then((xp) => {
+      let changed = false;
+      for (const p of this.players.values()) {
+        const total = xp.get(p.conn.user.userId);
+        if (total === undefined) continue;
+        const level = levelFor(total).level;
+        if (level !== p.conn.user.level) { p.conn.user.level = level; changed = true; }
+      }
+      if (changed) this.sendInfo();
+    }).catch((e: Error) => this.deps.log?.(`room ${this.code}: credit failed: ${e.message}`));
   }
 
   private rank(): void {
@@ -739,6 +785,7 @@ export class Room {
     if (this.deps.saveRace && persistent.length) {
       const rows = persistent.map((p) => ({ userId: p.conn.user.userId, timeMs: p.finishMs, place: p.place, gates: p.tracker!.k }));
       this.deps.saveRace(course, laps, this.code, startedAt, rows).catch((e: Error) => this.deps.log?.(`room ${this.code}: save failed: ${e.message}`));
+      if (this.deps.creditRace) this.applyCredit(this.deps.creditRace(rows, racers.length));
     }
   }
 
@@ -905,7 +952,8 @@ export class RoomManager {
         break;
       case "plane":
         // the parser has already validated the ids and clamped the overrides
-        conn.plane = m.mod ? { aircraft: m.aircraft, skin: m.skin, mod: m.mod } : { aircraft: m.aircraft, skin: m.skin };
+        conn.plane = shownPlane(conn.user, m.mod ? { aircraft: m.aircraft, skin: m.skin, mod: m.mod } : { aircraft: m.aircraft, skin: m.skin });
+        if (conn.plane.skin !== m.skin) err("Other pilots see Himal grey: earned paints need that level from online play.");
         room?.sendInfo();
         break;
       case "start":

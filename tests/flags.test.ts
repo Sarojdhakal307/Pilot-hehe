@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { FLAG_DEFAULTS, parseFlagList, resolveFlags } from "../src/game/flags";
 
 describe("feature flags", () => {
-  it("unfinished features are off by default", () => {
-    for (const v of Object.values(FLAG_DEFAULTS)) expect(v).toBe(false);
+  it("unfinished features are off by default; finished ones are on", () => {
+    const finished = new Set(["progression"]);
+    for (const [k, v] of Object.entries(FLAG_DEFAULTS)) expect(v).toBe(finished.has(k));
   });
   it("parses on and off overrides and ignores unknown names", () => {
     expect(parseFlagList("photoMode, -progression,bogus,-")).toEqual({ photoMode: true, progression: false });

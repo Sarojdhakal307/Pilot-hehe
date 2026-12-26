@@ -16,11 +16,25 @@ export interface ApiStats {
   bestScore: number;
 }
 
+/** Verified progress: online play the game server refereed. */
+export interface ApiProgress {
+  xp: number;
+  level: number;
+  title: string;
+  races: number;
+  raceWins: number;
+  podiums: number;
+  battles: number;
+  battleWins: number;
+  kills: number;
+}
+
 export interface Me {
   /** False when the server runs without a database: multiplayer still works, accounts don't. */
   online: boolean;
   user: ApiUser | null;
   stats: ApiStats | null;
+  progress?: ApiProgress | null;
 }
 
 export interface BoardRow {
@@ -73,6 +87,7 @@ export const api = {
   scoreBoard: (mode: string) => call<{ rows: BoardRow[] }>(`/api/leaderboard?board=score&mode=${encodeURIComponent(mode)}`),
   postTime: (course: string, laps: number, timeMs: number) => post<{ ok: true }>("/api/times", { course, laps, timeMs }),
   postScore: (body: { mode: string; score: number; duration: number; maxSpeed: number; himals: number }) => post<{ ok: true }>("/api/scores", body),
+  setTitle: (title: string) => post<{ progress: ApiProgress }>("/api/progress", { title }),
 };
 
 export const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;

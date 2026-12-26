@@ -13,6 +13,8 @@ import { Medal, medalFor } from "./race";
 import { Icon, type IconName } from "./icons";
 import { skinBackground } from "./hangar";
 import { MODE_META, START_NAME, type MenuMode } from "./meta";
+import { RankChip, XpSummary } from "./pilot";
+import type { Progress, ProgressResult } from "@/game/progression/progress";
 
 export type { MenuMode };
 
@@ -21,9 +23,11 @@ const MENU_MODES = Object.keys(MODE_META) as MenuMode[];
 
 const hexColor = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 
-export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, onSettings, onOnline, onBoards, onAccount, onHangar, account }: {
+export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, onSettings, onOnline, onBoards, onAccount, onHangar, account, progress, onPilot }: {
   settings: Settings; stats: Stats; onFly: () => void; onMode: (m: MenuMode) => void; onGuide: () => void; onHistory: () => void; onSettings: () => void; onHangar: () => void;
   onOnline: () => void; onBoards: () => void; onAccount: () => void;
+  /** Pilot progress, when progression is switched on. */
+  progress?: Progress; onPilot?: () => void;
   /** Signed-in name and colour, if any. */
   account: { name: string; color: number; guest: boolean } | null;
 }) {
@@ -50,7 +54,9 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
       <div className="mm-top">
         {/* a full page load, so the game releases WebGL, audio and its socket */}
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-        <a href="/" className="mm-home"><Icon name="back" size={16} /> Himal Jet home</a>
+        <a href="/" className="mm-home" aria-label="Himal Jet home"><Icon name="back" size={16} /> <span className="mm-homelabel">Himal Jet home</span></a>
+        <div className="flex min-w-0 items-center gap-2">
+        {progress && onPilot && <RankChip progress={progress} onClick={onPilot} />}
         <button type="button" className="mm-chip" onClick={onAccount} aria-label={account ? `Account: ${account.name}` : t("account", L)}>
           {account ? (
             <span className="mm-avatar" style={{ background: hexColor(account.color) }} aria-hidden>{account.name.slice(0, 1).toUpperCase()}</span>
@@ -62,6 +68,7 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
             <span className="block text-[0.68rem] text-white/80">{account ? (account.guest ? "Guest pilot" : "Pilot profile") : "Save times online"}</span>
           </span>
         </button>
+        </div>
       </div>
 
       <div className="mm-body mm-enter">
@@ -185,10 +192,12 @@ export function PauseMenu({ settings, onResume, onRestart, onEnd, onSettings, on
   );
 }
 
-export function GameOver({ summary, settings, best, onAgain, onReplay, onMenu, canReplay, raceBest, medals }: {
+export function GameOver({ summary, settings, best, onAgain, onReplay, onMenu, canReplay, raceBest, medals, xp }: {
   summary: RunSummary; settings: Settings; best: number; onAgain: () => void; onReplay: () => void; onMenu: () => void; canReplay: boolean;
   /** Solo race: the stored best for this course (after this run) and the medal times. */
   raceBest?: number; medals?: { gold: number; silver: number; bronze: number };
+  /** What this flight earned, when progression is switched on. */
+  xp?: ProgressResult | null;
 }) {
   const L = settings.language;
   const race = summary.race;
@@ -245,6 +254,7 @@ export function GameOver({ summary, settings, best, onAgain, onReplay, onMenu, c
       {summary.himals.length > 0 && (
         <p className="field-label mt-3">{summary.himals.map((id) => HIMALS.find((h) => h.id === id)?.name).join(" · ")}</p>
       )}
+      {xp && <XpSummary result={xp} />}
     </ScreenFrame>
   );
 }

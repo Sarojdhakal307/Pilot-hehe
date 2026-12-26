@@ -8,6 +8,7 @@ import {
   type PaintCollection, type PaintMod, type SkinDef, type SkinId,
 } from "@/game/aircraft/catalog";
 import { Slider } from "./common";
+import { PAINT_LEVEL, paintUnlocked } from "@/game/progression/cosmetics";
 import { Icon } from "./icons";
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
@@ -67,11 +68,13 @@ const chip = (on: boolean): CSSProperties => ({
  * The game keeps rendering behind the panel with the camera orbiting the real jet, so the preview
  * is exactly what other pilots will see in flight. Drag the background to orbit, scroll to zoom.
  */
-export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase }: {
+export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase, level = null }: {
   settings: Settings;
   engine: Engine | null;
   onUpdate: (patch: Partial<Settings>) => void;
   onBack: () => void;
+  /** Pilot level for earned paints; null hides them (progression switched off). */
+  level?: number | null;
   /** Turns the orbiting showcase camera on while the hangar is open. */
   onShowcase: (on: boolean) => void;
 }) {
@@ -148,7 +151,9 @@ export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase }:
     const f = settings.favPaints.includes(id) ? settings.favPaints.filter((x) => x !== id) : [...settings.favPaints, id];
     onUpdate({ favPaints: f });
   };
-  const shown = SKIN_IDS.filter((id) => filter === "all" || (filter === "fav" ? settings.favPaints.includes(id) : SKINS[id].collection === filter));
+  const offered = SKIN_IDS.filter((id) => level !== null || PAINT_LEVEL[id] === undefined);
+  const shown = offered.filter((id) => filter === "all" || (filter === "fav" ? settings.favPaints.includes(id) : SKINS[id].collection === filter));
+  const lockedAt = (id: SkinId) => (level !== null && !paintUnlocked(id, level) ? PAINT_LEVEL[id] ?? null : null);
   const look = applyMod(base, mod);
 
   return (
@@ -213,9 +218,9 @@ export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase }:
           </div>
 
           {/* paints */}
-          <h3 className="field-label mb-2 mt-4 uppercase tracking-wider">Paint · {SKIN_IDS.length} liveries</h3>
+          <h3 className="field-label mb-2 mt-4 uppercase tracking-wider">Paint · {offered.length} liveries</h3>
           <div className="scroll-x mb-2 flex gap-1 overflow-x-auto pb-1" role="tablist" aria-label="Paint collection" style={{ touchAction: "pan-x" }}>
-            {([["all", "All"], ...COLLECTIONS, ["fav", `★ Favourites${settings.favPaints.length ? ` (${settings.favPaints.length})` : ""}`]] as Array<[Filter, string]>).map(([k, label]) => (
+            {([["all", "All"], ...COLLECTIONS.filter(([c]) => level !== null || c !== "reward"), ["fav", `★ Favourites${settings.favPaints.length ? ` (${settings.favPaints.length})` : ""}`]] as Array<[Filter, string]>).map(([k, label]) => (
               <button key={k} type="button" role="tab" aria-selected={filter === k} className="tab whitespace-nowrap" onClick={() => setFilter(k)}>{label}</button>
             ))}
           </div>
@@ -225,12 +230,14 @@ export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase }:
             <div className="grid grid-cols-3 gap-2">
               {shown.map((id) => {
                 const s = applyMod(SKINS[id], settings.paintMods[id]), on = id === skin, starred = settings.favPaints.includes(id);
+                const need = lockedAt(id);
                 return (
                   <div key={id} className="relative">
-                    <button type="button" aria-pressed={on} onClick={() => onUpdate({ skin: id })}
-                      className="btn h-auto w-full flex-col gap-1 px-1.5 py-2 text-xs" style={{ borderColor: on ? "var(--accent)" : undefined, boxShadow: on ? "0 0 0 1px var(--accent)" : undefined }}>
-                      <span className="block h-9 w-full rounded-md" style={{ background: skinBackground(s), boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.25)" }} />
-                      <span className="w-full truncate font-bold">{SKINS[id].name}</span>
+                    <button type="button" aria-pressed={on} disabled={need !== null} onClick={() => onUpdate({ skin: id })}
+                      aria-label={need !== null ? `${SKINS[id].name}: unlocks at pilot level ${need}` : undefined}
+                      className="btn h-auto w-full flex-col gap-1 px-1.5 py-2 text-xs" style={{ borderColor: on ? "var(--accent)" : undefined, boxShadow: on ? "0 0 0 1px var(--accent)" : undefined, ...(need !== null ? { opacity: 0.6, cursor: "not-allowed" } : {}) }}>
+                      <span className="block h-9 w-full rounded-md" style={{ background: skinBackground(s), boxShadow: "inset 0 0 0 1px rgba(255,255,255,0.25)", filter: need !== null ? "grayscale(0.7) brightness(0.7)" : undefined }} />
+                      <span className="w-full truncate font-bold">{need !== null ? `Level ${need}` : SKINS[id].name}</span>
                       {settings.paintMods[id] && <span className="absolute left-2 top-2 rounded bg-black/60 px-1 text-[9px] font-bold">CUSTOM</span>}
                     </button>
                     <button type="button" aria-label={starred ? `Remove ${SKINS[id].name} from favourites` : `Add ${SKINS[id].name} to favourites`} aria-pressed={starred}
@@ -300,7 +307,7 @@ export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase }:
           </p>
         </div>
         <div className="flex gap-2 border-t px-4 py-3" style={{ borderColor: "var(--border)" }}>
-          <button type="button" className="btn h-11 px-3 text-sm" onClick={() => onUpdate({ skin: SKIN_IDS[Math.floor(Math.random() * SKIN_IDS.length)] })} aria-label="Random paint"><Icon name="dice" size={18} /></button>
+          <button type="button" className="btn h-11 px-3 text-sm" onClick={() => { const pool = offered.filter((id) => lockedAt(id) === null); onUpdate({ skin: pool[Math.floor(Math.random() * pool.length)] }); }} aria-label="Random paint"><Icon name="dice" size={18} /></button>
           <button type="button" className="btn btn-primary h-11 flex-1" onClick={onBack}><Icon name="check" size={17} /> Fly the {a.name}</button>
         </div>
       </div>

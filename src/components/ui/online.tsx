@@ -16,6 +16,8 @@ import { CoursePicker, Medal } from "./race";
 import { Icon, type IconName } from "./icons";
 import { formatRaceTime } from "../hud/Hud";
 import { hex, type Me } from "../net/api";
+import { RankInsignia } from "./pilot";
+import { titleById } from "@/game/progression/cosmetics";
 
 export interface ChatLine { id: number; slot: number; name: string; text: string; color: number; system?: boolean }
 
@@ -389,8 +391,10 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
       <div className={`flex items-center gap-2 ${back ? "pl-5" : ""}`}>
         {back && <span className="field-label">↳</span>}
         <Swatch color={p.color} size={back ? 11 : 14} />
+        {p.level ? <RankInsignia level={p.level} size={back ? 16 : 20} title={`Level ${p.level} (online, verified)`} /> : null}
         <span className="min-w-0 flex-1 truncate font-semibold">
           {p.name}{p.guest ? <span className="field-label"> · guest</span> : null}
+          {p.title && titleById.has(p.title) ? <span className="field-label"> · {titleById.get(p.title)!.name}</span> : null}
           {roleOf(p) && <span className="ml-1.5 text-[11px] font-bold" style={{ color: "var(--accent-2)" }}>{roleOf(p)}</span>}
         </span>
         {p.voice && <span title="On voice" aria-label="On voice" className="text-xs">🎙</span>}

@@ -86,6 +86,8 @@ export const RACE: ModeModule = {
 
   results(h, rec) {
     rec.himals = [];
+    delete rec.places;
+    delete rec.landingSink;
     const r = h.race;
     if (!r) return;
     rec.race = {

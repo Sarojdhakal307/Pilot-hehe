@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sanitize, sanitizeSettings, defaultSettings } from "../src/game/settings";
 import { recordFlight, EMPTY_STATS, type SaveData } from "../src/game/storage/storage";
 import type { FlightRecord } from "../src/game/types";
+import { emptyProgress } from "../src/game/progression/progress";
 
 describe("settings sanitising", () => {
   const d = defaultSettings(false, false);
@@ -39,7 +40,7 @@ describe("settings sanitising", () => {
 });
 
 describe("recordFlight", () => {
-  const base: SaveData = { v: 1, settings: defaultSettings(false, false), stats: { ...EMPTY_STATS, himalsDiscovered: ["everest"] }, history: [], raceBests: {} };
+  const base: SaveData = { v: 1, settings: defaultSettings(false, false), stats: { ...EMPTY_STATS, himalsDiscovered: ["everest"] }, history: [], raceBests: {}, progress: emptyProgress() };
   const rec = (score: number, mode: FlightRecord["mode"] = "score"): FlightRecord => ({
     id: String(score), date: 1, mode, score, duration: 60, maxSpeed: 900, minAgl: 40, maxAgl: 900, himals: ["everest", "lhotse"], outcome: "crashed",
   });
@@ -60,7 +61,7 @@ describe("recordFlight", () => {
 });
 
 describe("race bests", () => {
-  const base: SaveData = { v: 1, settings: defaultSettings(false, false), stats: { ...EMPTY_STATS, himalsDiscovered: [] }, history: [], raceBests: { "phewa:3": 90000 } };
+  const base: SaveData = { v: 1, settings: defaultSettings(false, false), stats: { ...EMPTY_STATS, himalsDiscovered: [] }, history: [], raceBests: { "phewa:3": 90000 }, progress: emptyProgress() };
   const race = (timeMs: number | null): FlightRecord => ({
     id: "r", date: 1, mode: "race", score: 0, duration: 90, maxSpeed: 1000, minAgl: 50, maxAgl: 400, himals: [], outcome: "completed",
     race: { course: "phewa", laps: 3, timeMs, gates: 19, total: 19, online: false },

@@ -4,15 +4,15 @@ import {
 } from "../src/game/aircraft/paints";
 
 describe("paint registry", () => {
-  it("has 24 unique paints, the original nine first and in order", () => {
-    expect(SKIN_IDS.length).toBe(24);
-    expect(new Set(SKIN_IDS).size).toBe(24);
+  it("has 27 unique paints, the original nine first and in order", () => {
+    expect(SKIN_IDS.length).toBe(27);
+    expect(new Set(SKIN_IDS).size).toBe(27);
     expect(SKIN_IDS.slice(0, 9)).toEqual(["himal", "nepal", "woodland", "snow", "desert", "midnight", "tiger", "pixel", "gold"]);
   });
   it("describes every paint fully and files it in exactly one collection", () => {
     const counts: Record<string, number> = {};
     for (const id of SKIN_IDS) counts[SKINS[id].collection ?? "?"] = (counts[SKINS[id].collection ?? "?"] ?? 0) + 1;
-    expect(counts).toEqual(Object.fromEntries(COLLECTIONS.map(([c]) => [c, { classic: 9, military: 6, premium: 6, signature: 3 }[c]])));
+    expect(counts).toEqual(Object.fromEntries(COLLECTIONS.map(([c]) => [c, { classic: 9, military: 6, premium: 6, signature: 3, reward: 3 }[c]])));
     for (const id of SKIN_IDS) {
       const d = SKINS[id];
       expect(d.id).toBe(id);

@@ -205,6 +205,16 @@ export async function mergeGuestInto(guestId: string, userId: string): Promise<v
     if (!rows[0]?.is_guest) return;
     await c.query("UPDATE race_results SET user_id = $2 WHERE user_id = $1", [guestId, userId]);
     await c.query("UPDATE scores SET user_id = $2 WHERE user_id = $1", [guestId, userId]);
+    // verified progress: add the guest's onto the account's (the account keeps its own title)
+    await c.query(
+      `INSERT INTO pilot_progress AS p (user_id, xp, races, race_wins, podiums, battles, battle_wins, kills)
+       SELECT $2, xp, races, race_wins, podiums, battles, battle_wins, kills FROM pilot_progress WHERE user_id = $1
+       ON CONFLICT (user_id) DO UPDATE SET
+         xp = least(p.xp + EXCLUDED.xp, 50000000), races = p.races + EXCLUDED.races, race_wins = p.race_wins + EXCLUDED.race_wins,
+         podiums = p.podiums + EXCLUDED.podiums, battles = p.battles + EXCLUDED.battles, battle_wins = p.battle_wins + EXCLUDED.battle_wins,
+         kills = p.kills + EXCLUDED.kills, updated_at = now()`,
+      [guestId, userId],
+    );
     await c.query("DELETE FROM users WHERE id = $1", [guestId]);
   });
 }

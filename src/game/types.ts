@@ -119,6 +119,10 @@ export interface FlightRecord {
   minAgl: number; // m
   maxAgl: number; // m
   himals: string[];
+  /** Every place flown past (himals and landmarks), for the pilot's passport. Absent in old saves. */
+  places?: string[];
+  /** Sink rate at the last touchdown (m/s), when the flight ended landed. */
+  landingSink?: number;
   outcome: "crashed" | "landed" | "completed" | "ended" | "timeup";
   /** Race runs: course, laps and finish time (ms, null when not finished). */
   race?: { course: string; laps: number; timeMs: number | null; gates: number; total: number; online: boolean };

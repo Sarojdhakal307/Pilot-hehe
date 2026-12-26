@@ -31,9 +31,17 @@ import { analytics } from "@/game/analytics/client";
 import { HOSTILE_FORCE } from "@/game/combat/weapons";
 import { COURSES, type CourseId } from "@/game/race/courses";
 import { raceKey } from "@/game/storage/storage";
+import { flag } from "@/game/flags";
+import { applyBattle, applyRacePlace, equip, mergeVerified, type Progress, type ProgressResult } from "@/game/progression/progress";
+import type { AchievementContext } from "@/game/progression/achievements";
+import { levelFor, rankFor } from "@/game/progression/levels";
+import { PilotScreen } from "./ui/pilot";
 
 type Screen = "loading" | "menu" | "modes" | "settings" | "guide" | "history" | "game" | "pause" | "gameover" | "replay" | "layout" | "error"
-  | "race" | "online" | "lobby" | "netresults" | "account" | "boards" | "strike" | "dogfight" | "hangar";
+  | "race" | "online" | "lobby" | "netresults" | "account" | "boards" | "strike" | "dogfight" | "hangar" | "pilot";
+
+const PROGRESSION = flag("progression");
+const achievementCtx = (): AchievementContext => ({ strike: loadStrikeProgress() });
 
 /** Something to do on the game server once connected (the player may first have to pick a name). */
 type NetAction = { kind: "create"; mode: RoomMode; opts: RoomOptions; solo: boolean } | { kind: "quick"; mode: RoomMode };
@@ -49,7 +57,9 @@ const TERRAIN_URL = "/terrain/nepal-v1.bin";
  */
 export default function GameApp() {
   const [device] = useState(detectDevice);
-  const [save, setSave] = useState<SaveData>(() => loadSave(defaultSettings(device.touch, device.lowEnd)));
+  const [save, setSave] = useState<SaveData>(() => loadSave(defaultSettings(device.touch, device.lowEnd), achievementCtx()));
+  /** What the last flight earned (results screen). */
+  const [lastXp, setLastXp] = useState<ProgressResult | null>(null);
   const settings = save.settings;
   const [screen, setScreen] = useState<Screen>("loading");
   const [returnTo, setReturnTo] = useState<Screen>("menu");
@@ -111,6 +121,25 @@ export default function GameApp() {
     setToasts((list) => [...list.slice(-2), { id, text, kind }]);
     window.setTimeout(() => setToasts((list) => list.filter((x) => x.id !== id)), kind === "hint" ? 5200 : 4200);
   }, []);
+
+  /** Announces a level-up and new achievements (when progression is on). */
+  const celebrate = useCallback((r: ProgressResult) => {
+    if (!PROGRESSION) return;
+    if (r.levelAfter > r.levelBefore) {
+      const promoted = rankFor(r.levelAfter).i > rankFor(r.levelBefore).i;
+      toast(promoted ? `Promoted: ${rankFor(r.levelAfter).name} · level ${r.levelAfter}` : `Level ${r.levelAfter}`, "himal");
+    }
+    for (const a of r.earned.slice(0, 2)) toast(`Achievement: ${a.name}`, "himal");
+  }, [toast]);
+
+  /** Applies progress from an event outside a flight (race place, battle) to the save straight away. */
+  const addProgress = useCallback((fn: (p: Progress) => ProgressResult): ProgressResult => {
+    const r = fn(latest.current.save.progress);
+    latest.current.save = { ...latest.current.save, progress: r.progress };
+    setSave((prev) => ({ ...prev, progress: r.progress }));
+    celebrate(r);
+    return r;
+  }, [celebrate]);
 
   // ---------------------------------------------------------------- engine lifecycle (once)
   useEffect(() => {
@@ -267,17 +296,46 @@ export default function GameApp() {
     setScreen(s);
   }, [engine]);
 
+  // ---------------------------------------------------------------- pilot progression
+  /** Signed-in pilots pick up online progress the server refereed (a new browser starts from it). */
+  const adoptMe = useCallback((m: Me) => {
+    setMe(m);
+    const xp = m.user && m.progress ? m.progress.xp : null;
+    if (xp !== null) setSave((prev) => ({ ...prev, progress: mergeVerified(prev.progress, xp) }));
+  }, []);
+
+  const equipCosmetic = useCallback((change: Partial<Progress["equipped"]>) => {
+    const cur = latest.current.save.progress;
+    const next = equip(cur, change);
+    if (next === cur) return;
+    latest.current.save = { ...latest.current.save, progress: next };
+    setSave((prev) => ({ ...prev, progress: next }));
+    // the title other pilots see is checked by the server against the level it refereed
+    if (change.title && latest.current.me?.user) {
+      api.setTitle(change.title)
+        .then((r) => setMe((m) => (m ? { ...m, progress: r.progress } : m)))
+        .catch((e: unknown) => {
+          if (e instanceof ApiError && e.status === 422) toast("Saved here. Other pilots see this title once your online level reaches it.", "hint");
+        });
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    if (!PROGRESSION || !engine) return;
+    api.me().then(adoptMe).catch(() => { /* offline or no database: local progress only */ });
+  }, [engine, adoptMe]);
+
   // ---------------------------------------------------------------- multiplayer
   const refreshMe = useCallback(async (): Promise<Me | null> => {
     try {
       const m = await api.me();
-      setMe(m);
+      adoptMe(m);
       return m;
     } catch (e) {
       setNetError(e instanceof ApiError ? e.message : "Can't reach the server.");
       return null;
     }
-  }, []);
+  }, [adoptMe]);
 
   const getNet = useCallback((): NetClient => {
     if (netRef.current) return netRef.current;
@@ -333,12 +391,27 @@ export default function GameApp() {
     });
     net.events.on("results", (r) => {
       setNetResults({ results: r.results, course: r.course });
+      const mine = r.results.find((x) => x.slot === net.slot);
+      if (mine) addProgress((p) => applyRacePlace(p, mine.place, r.results.length, achievementCtx()));
     });
     // battles: results, kill feed and wave calls
     net.events.on("battle", (b) => {
       setBattleResults({ results: b.results, mode: b.mode, victory: b.victory, waves: b.waves, winner: b.winner, teamKills: b.teamKills });
       const r = net.room;
       if (b.mode === "combat" && b.victory && r) setStrikeProgress(saveStrikeWin(r.start, r.difficulty));
+      const mine = b.results.find((x) => x.slot === net.slot);
+      if (mine && r && (b.mode === "combat" || b.mode === "dogfight")) {
+        const me = r.players.find((x) => x.slot === net.slot);
+        const top = [...b.results].sort((x, y) => y.score - x.score)[0];
+        const won = b.mode === "combat" ? b.victory
+          : b.teamKills ? b.winner !== null && mine.team === b.winner
+          : !!top && top.score > 0 && (top.slot === mine.slot || top.jet === mine.jet);
+        const jets = new Set(r.players.map((x) => x.crewOf ?? x.slot));
+        addProgress((p) => applyBattle(p, {
+          mode: b.mode as "combat" | "dogfight", kills: mine.kills, won, difficulty: r.difficulty,
+          coop: jets.size >= 2, crewed: !!me && (me.crewOf !== null || me.seat2 !== null),
+        }, achievementCtx()));
+      }
     });
     const nameOf = (id: number | null) => {
       if (id === null) return "Terrain";
@@ -373,7 +446,7 @@ export default function GameApp() {
     });
     net.events.on("crew", () => setCrewReq(null));
     return net;
-  }, [refreshMe, toast]);
+  }, [refreshMe, toast, addProgress]);
 
   // the engine renders remote jets once a connection exists
   useEffect(() => {
@@ -636,9 +709,12 @@ export default function GameApp() {
       engine.events.on("runEnd", (sum) => {
         const { save: cur, me: who } = latest.current;
         const ranked = sum.mode !== "free";
-        const { data, newBest } = recordFlight(cur, sum, ranked);
+        const { data, newBest, progress: gained } = recordFlight(cur, sum, ranked, achievementCtx());
+        latest.current.save = data;
         setSave(data);
         setSummary({ ...sum, newBest });
+        setLastXp(gained);
+        celebrate(gained);
         // global leaderboards (signed-in or guest accounts); online races are saved by the game server
         if (who?.online && who.user) {
           if (sum.race && !sum.race.online && sum.race.timeMs !== null) void api.postTime(sum.race.course, sum.race.laps, sum.race.timeMs).catch(() => {});
@@ -679,7 +755,7 @@ export default function GameApp() {
       }),
     ];
     return () => offs.forEach((off) => off());
-  }, [engine, onAction, toast]);
+  }, [engine, onAction, toast, celebrate]);
 
   // pause when the tab is hidden or loses focus; keep audio and wake lock in sync
   useEffect(() => {
@@ -714,7 +790,7 @@ export default function GameApp() {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "Escape" || engine.input.capturing) return;
       if (screen === "settings" || screen === "guide") setScreen(returnTo);
-      else if (screen === "history" || screen === "modes" || screen === "race" || screen === "boards" || screen === "online" || screen === "strike" || screen === "dogfight") setScreen("menu");
+      else if (screen === "history" || screen === "modes" || screen === "race" || screen === "boards" || screen === "online" || screen === "strike" || screen === "dogfight" || screen === "pilot") setScreen("menu");
       else if (screen === "account") setScreen(accountFrom);
       else if (screen === "layout") setScreen("settings");
       else if (screen === "replay") { engine.stopReplay(); setScreen("gameover"); }
@@ -783,7 +859,15 @@ export default function GameApp() {
           onOnline={() => void goOnline()}
           onBoards={() => { void refreshMe(); setScreen("boards"); }}
           onAccount={() => { void refreshMe(); setAccountFrom("menu"); setScreen("account"); }}
-          account={me?.user ? { name: me.user.name, color: me.user.color, guest: me.user.guest } : null} />
+          account={me?.user ? { name: me.user.name, color: me.user.color, guest: me.user.guest } : null}
+          progress={PROGRESSION ? save.progress : undefined}
+          onPilot={() => { engine?.audio.click(); analytics.feature("pilot"); setScreen("pilot"); }} />
+      )}
+      {screen === "pilot" && (
+        <PilotScreen settings={settings} progress={save.progress} ctx={achievementCtx()}
+          account={me?.user ? { name: me.user.name, guest: me.user.guest } : null}
+          verified={me?.user && me.progress ? { level: me.progress.level, xp: me.progress.xp, title: me.progress.title } : null}
+          onEquip={equipCosmetic} onBack={() => setScreen("menu")} />
       )}
       {screen === "modes" && (
         <ExploreSelect settings={settings} stats={save.stats} onBack={() => setScreen("menu")}
@@ -836,7 +920,7 @@ export default function GameApp() {
           medals={summary.race ? engine.course(summary.race.course as CourseId, summary.race.laps)?.medals : undefined}
           onAgain={inRoom ? leaveRoom : runAgain}
           onReplay={() => { if (engine.startReplay()) setScreen("replay"); else setCanReplay(false); }}
-          onMenu={toMenu} />
+          onMenu={toMenu} xp={PROGRESSION ? lastXp : null} />
       )}
       {screen === "replay" && engine && (
         <div className="absolute bottom-6 left-1/2 z-30 -translate-x-1/2 safe-b">
@@ -869,7 +953,7 @@ export default function GameApp() {
           onFly={flyFreeRoom} onHangar={() => { setHangarFrom("lobby"); setScreen("hangar"); }} />
       )}
       {screen === "hangar" && (
-        <HangarScreen settings={settings} engine={engine} onShowcase={showcase}
+        <HangarScreen settings={settings} engine={engine} onShowcase={showcase} level={PROGRESSION ? levelFor(save.progress.xp).level : null}
           onUpdate={(patch) => updateSettings((x) => ({ ...x, ...patch }))}
           onBack={() => setScreen(hangarFrom === "lobby" && room ? "lobby" : "menu")} />
       )}

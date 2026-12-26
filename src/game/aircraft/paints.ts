@@ -17,8 +17,8 @@ export const Pattern = {
 } as const;
 export type Pattern = (typeof Pattern)[keyof typeof Pattern];
 
-export type PaintCollection = "classic" | "military" | "premium" | "signature";
-export const COLLECTIONS: Array<[PaintCollection, string]> = [["classic", "Classic"], ["military", "Military"], ["premium", "Premium"], ["signature", "Signature"]];
+export type PaintCollection = "classic" | "military" | "premium" | "signature" | "reward";
+export const COLLECTIONS: Array<[PaintCollection, string]> = [["classic", "Classic"], ["military", "Military"], ["premium", "Premium"], ["signature", "Signature"], ["reward", "Earned"]];
 
 export const SKIN_IDS = [
   // classic (the original nine, in their original order)
@@ -29,6 +29,8 @@ export const SKIN_IDS = [
   "chrome", "carbon", "aurora", "titanium", "neon", "pearl",
   // signature
   "eagle", "dragon", "phoenix",
+  // reward (earned with pilot levels; see progression/cosmetics.ts)
+  "alpenglow", "glacier", "summit",
 ] as const;
 export type SkinId = (typeof SKIN_IDS)[number];
 
@@ -140,6 +142,16 @@ export const SKINS: Record<SkinId, SkinDef> = {
   dragon: D({ id: "dragon", name: "Golden dragon", collection: "signature", finish: "Black lacquer + gold", pattern: Pattern.Dragon,
     colors: [0x0d0d0f, 0xd4a63a, 0x8a6a1e], metalness: 0.3, roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.04, wear: 0.1, seed: 23,
     description: "Gloss black with a scaled golden dragon winding along the body and gold filigree on the wings." }),
+  // ---- reward
+  alpenglow: D({ id: "alpenglow", name: "Alpenglow", collection: "reward", finish: "Satin lacquer", pattern: Pattern.Mountains,
+    colors: [0xf3d6c8, 0xd9586a, 0x5a3a52], metalness: 0.25, roughness: 0.36, clearcoat: 0.7, clearcoatRoughness: 0.06, wear: 0.12, seed: 25,
+    description: "The pink of snow at sunset: rose ridgelines over warm white, plum shadows underneath." }),
+  glacier: D({ id: "glacier", name: "Glacier", collection: "reward", finish: "Frosted satin", pattern: Pattern.Shards,
+    colors: [0xd6ecf5, 0x5fa6c9, 0x24506b], metalness: 0.3, roughness: 0.48, clearcoat: 0.4, wear: 0.18, sheen: 0.3, seed: 26,
+    description: "Cracked blue ice: pale serac white split by deep crevasse blue." }),
+  summit: D({ id: "summit", name: "Summit", collection: "reward", finish: "Gloss + gold leaf", pattern: Pattern.TwoTone,
+    colors: [0xf4f4f1, 0x1d2330, 0xc9a248], metalness: 0.4, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.04, wear: 0.06, rudder: 0xc9a248, seed: 27,
+    description: "Snow white over midnight blue with a gold-leaf tail, for pilots who have flown the whole range." }),
   phoenix: D({ id: "phoenix", name: "Phoenix", collection: "signature", finish: "Satin metallic", pattern: Pattern.Flames,
     colors: [0x26282c, 0xffc53a, 0xd81e1e], metalness: 0.4, roughness: 0.38, clearcoat: 0.5, wear: 0.2, glow: [0xff8a2a, 0.6], seed: 24,
     description: "Charcoal swept with gold, orange and crimson flames that glow faintly at their roots." }),

@@ -218,3 +218,53 @@ describe("broadcasts", () => {
     expect(last(plain, "chat")!.text).toBe("hello");
   });
 });
+
+describe("verified progress", () => {
+  it("credits refereed race XP to signed-in racers and updates their shown level", async () => {
+    now = 1_000_000;
+    const credited: Array<{ rows: Array<{ userId: string }>; racers: number }> = [];
+    const mgr = new RoomManager({
+      now: () => now, course: serverCourse, saveRace: async () => {}, bests: async () => new Map(),
+      creditRace: async (rows, racers) => { credited.push({ rows, racers }); return new Map(rows.map((r) => [r.userId, 5000])); },
+    });
+    const a = fakeConn("Ama"), anon = fakeConn("Anon", false);
+    mgr.connect(a); mgr.connect(anon);
+    mgr.handle(a, { t: "create", mode: "race", course: "phewa", laps: 1, start: "pokhara-air", isPublic: false, difficulty: "pilot", teams: false, missiles: 4 });
+    mgr.handle(anon, { t: "join", code: roomOf(a).code });
+    mgr.handle(anon, { t: "ready", ready: true });
+    mgr.handle(a, { t: "start" });
+    now += COUNTDOWN_MS;
+    mgr.tick();
+    const course = serverCourse("phewa", 1);
+    for (const p of flightPath(course)) { now += 50; mgr.handle(a, { t: "st", ts: now, d: tuple(p) }); }
+    now += 46_000;
+    mgr.tick();
+    await new Promise((res) => setTimeout(res, 0));
+    await new Promise((res) => setTimeout(res, 0));
+    expect(credited).toHaveLength(1);
+    expect(credited[0].rows.map((r) => r.userId)).toEqual(["u-Ama"]); // only persistent pilots
+    expect(credited[0].racers).toBe(2); // but everyone who raced counts for the place bonus
+    expect(roomOf(a).players.find((p) => p.name === "Ama")!.level).toBeGreaterThan(1);
+  });
+
+  it("shows earned paints only when the verified level has earned them", () => {
+    now = 1_000_000;
+    const mgr = makeManager();
+    const low = fakeConn("Low"), high = fakeConn("High");
+    high.user.level = 30;
+    high.user.title = "summit-hunter";
+    low.user.title = "summit-hunter"; // not earned at level 0
+    mgr.connect(low); mgr.connect(high);
+    mgr.handle(low, { t: "create", mode: "free", course: "phewa", laps: 1, start: "kathmandu", isPublic: false, difficulty: "pilot", teams: false, missiles: 4 });
+    mgr.handle(high, { t: "join", code: roomOf(low).code });
+    mgr.handle(low, { t: "plane", aircraft: "fighter", skin: "summit" });
+    mgr.handle(high, { t: "plane", aircraft: "fighter", skin: "summit" });
+    expect(last(low, "error")!.message).toMatch(/earned paints/i);
+    const info = roomOf(high);
+    const byName = (n: string) => info.players.find((p) => p.name === n)!;
+    expect(byName("Low").skin).toBe("himal");
+    expect(byName("High").skin).toBe("summit");
+    expect(byName("High").title).toBe("summit-hunter");
+    expect(byName("Low").title).toBeUndefined();
+  });
+});

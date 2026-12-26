@@ -255,6 +255,8 @@ export class Engine {
   private stallHintAt = -99;
   private hapticAt = -99;
   private touchedDown = false;
+  /** Sink rate (m/s) at the latest touchdown. */
+  private lastSink = 0;
   private runEnded = false;
 
   // attract mode
@@ -1349,6 +1351,9 @@ export class Engine {
       himals: PLACES.filter((p, i) => this.visited[i] && p.kind === "himal").map((p) => p.id),
       outcome,
     };
+    // the passport only stamps places reached in the air (sitting on the start runway doesn't count)
+    if (this.ac.everAirborne) rec.places = PLACES.filter((_p, i) => this.visited[i]).map((p) => p.id);
+    if (outcome === "landed") rec.landingSink = Math.round(this.lastSink * 100) / 100;
     this.run.results(this.modeHost, rec);
     this.events.emit("runEnd", { ...rec, newBest: false });
   }
@@ -1473,6 +1478,7 @@ export class Engine {
       this.haptic(120);
     } else if (res === "touchdown") {
       this.touchedDown = true;
+      this.lastSink = Math.max(0, sinkBefore);
       this.rig.shake(0.4);
       this.audio.touchdown(touchdownIntensity(sinkBefore));
     }

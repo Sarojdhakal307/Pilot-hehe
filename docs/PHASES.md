@@ -92,7 +92,7 @@ Not changed: the touch stick already had a dead zone, an expo curve and a sensit
 
 ---
 
-## Phase 3: audio 🔜
+## Phase 3: audio ✅
 
 **Goal:** sound that follows throttle and flight, all synthesised in the browser with no audio files.
 
@@ -116,9 +116,27 @@ Done when:
 - Audio adds no stutter.
 - Every slider works.
 
+What was built:
+
+- **Engine:** the turbine now spools up in about two seconds and down a little faster. Three layers follow the spooled RPM: a low rumble, a new mid-band core roar, and the turbine whine. The afterburner layer is unchanged.
+- **Buffet:** a low rattle starts as the wing nears its stall angle and grows past it. It needs airflow, so it is silent on the ground.
+- **Ground:** tyre rumble rises with speed on the runway. Touchdowns play a tyre chirp and a thump, louder for a harder landing. Gear travel plays a motor whine, then a clunk that is heavier going down. The automatic gear retract after take-off is now heard too.
+- **Weather:** no weather in the game has rain, so there is no rain sound. Snowy weather gets a gusting wind bed. Flying inside cloud adds a soft hiss. In snow cloud, distant thunder rolls about every 20–50 seconds (thundersnow).
+- **Warnings:** missile, stall and pull-up warnings now have their own channel. Everything else drops to 45% while one sounds. Warnings stay at 60% or more even with the effects slider at zero; only Mute silences them.
+- **Sliders:** the master, engine, effects and music sliders already existed. Every new sound sits on the engine or effects slider.
+
+Measured:
+
+- **Sound reacts to input:** live audio values read in the browser. Engine RPM went from 0.24 to 0.28 in the first 0.4 s of throttle and reached 1.0 about 2.5 s later. Tyre rumble went from 0 at rest to 0.18 at 150 km/h, and back to 0 once airborne. Buffet went from 0 to 0.08 at 15° angle of attack. The snow gust bed played only in snowy weather. Other sounds dropped to 0.45 during a warning.
+- **Frame pacing:** Low 60.1 fps, High 59.6 fps. No long tasks in 20 s of flight, the same as the Phase 2 figures. All synthesis runs on the browser's audio thread.
+- **Errors:** none on desktop or in the 844×390 mobile check.
+- **Tests:** 119 unit tests pass. 7 are new, for the pure flight-to-sound mapping.
+
+Not tested: hearing it on real phones and speakers (the checks read values, they don't listen). Not tested: the in-cloud hiss and thunder, which only run at cloud height.
+
 ---
 
-## Phase 4: code foundations ⏳
+## Phase 4: code foundations 🔜
 
 **Goal:** new modes can be added without making `engine.ts` (about 2,100 lines) harder to maintain.
 

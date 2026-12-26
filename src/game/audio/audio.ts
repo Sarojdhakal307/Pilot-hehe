@@ -1,5 +1,6 @@
 import type { Settings } from "../types";
 import { clamp } from "../core/math";
+import { alertLevel, duckLevel, spoolRpm, targetRpm, weatherMix } from "./mix";
 
 export interface AudioFrame {
   active: boolean; // engine running and in flight view
@@ -8,6 +9,14 @@ export interface AudioFrame {
   afterburner: boolean;
   agl: number;
   gForce: number;
+  /** Airframe buffet near the stall, 0..1 (see buffetAmount). */
+  buffet: number;
+  /** Tyre rumble on the runway, 0..1 (see rollAmount). */
+  roll: number;
+  /** Falling snow in the current weather, 0..1. */
+  snowfall: number;
+  /** 0..1 while the camera is inside a cloud. */
+  inCloud: number;
 }
 
 /** D major pentatonic (Bhupali: Sa Re Ga Pa Dha), Hz. */
@@ -23,6 +32,10 @@ export class AudioSystem {
   private engineBus!: GainNode;
   private fxBus!: GainNode;
   private musicBus!: GainNode;
+  /** Everything except warnings passes through here, so warnings can duck the rest. */
+  private duck!: GainNode;
+  /** Warnings: not ducked, and never quieter than alertLevel(). */
+  private alertBus!: GainNode;
   private noise!: AudioBuffer;
   private brown!: AudioBuffer;
   private roarGain!: GainNode;
@@ -34,6 +47,20 @@ export class AudioSystem {
   private windGain!: GainNode;
   private windFilter!: BiquadFilterNode;
   private whooshGain!: GainNode;
+  private coreGain!: GainNode;
+  private coreFilter!: BiquadFilterNode;
+  private buffetGain!: GainNode;
+  private buffetDepth!: GainNode;
+  private buffetLfo!: OscillatorNode;
+  private rollGain!: GainNode;
+  private rollFilter!: BiquadFilterNode;
+  private gustGain!: GainNode;
+  private gustFilter!: BiquadFilterNode;
+  private hissGain!: GainNode;
+  private rpm = 0;
+  private lastT = 0;
+  private nextGust = 0;
+  private nextThunder = 0;
   private sources: AudioScheduledSourceNode[] = [];
   private warnOn = false;
   private nextBeep = 0;
@@ -77,7 +104,11 @@ export class AudioSystem {
     const ctx = this.ctx!;
     this.master = ctx.createGain();
     this.master.connect(ctx.destination);
-    const mk = () => { const g = ctx.createGain(); g.connect(this.master); return g; };
+    this.duck = ctx.createGain();
+    this.duck.connect(this.master);
+    this.alertBus = ctx.createGain();
+    this.alertBus.connect(this.master);
+    const mk = () => { const g = ctx.createGain(); g.connect(this.duck); return g; };
     this.engineBus = mk();
     this.fxBus = mk();
     this.musicBus = mk();
@@ -139,6 +170,48 @@ export class AudioSystem {
     this.whooshGain = ctx.createGain();
     this.whooshGain.gain.value = 0;
     loop(this.noise).connect(wh).connect(this.whooshGain).connect(this.fxBus);
+    // engine core: the mid-band compressor roar between the low rumble and the whine
+    this.coreFilter = ctx.createBiquadFilter();
+    this.coreFilter.type = "bandpass";
+    this.coreFilter.Q.value = 1.1;
+    this.coreGain = ctx.createGain();
+    this.coreGain.gain.value = 0;
+    loop(this.noise).connect(this.coreFilter).connect(this.coreGain).connect(this.engineBus);
+    // buffet: low rumble whose level is shaken by a fast LFO (the airframe rattling)
+    const bf = ctx.createBiquadFilter();
+    bf.type = "lowpass";
+    bf.frequency.value = 180;
+    this.buffetGain = ctx.createGain();
+    this.buffetGain.gain.value = 0;
+    this.buffetLfo = ctx.createOscillator();
+    this.buffetLfo.type = "triangle";
+    this.buffetLfo.frequency.value = 9;
+    this.buffetDepth = ctx.createGain();
+    this.buffetDepth.gain.value = 0;
+    this.buffetLfo.connect(this.buffetDepth).connect(this.buffetGain.gain);
+    loop(this.brown).connect(bf).connect(this.buffetGain).connect(this.fxBus);
+    this.sources.push(this.buffetLfo);
+    // tyre rumble on the runway
+    this.rollFilter = ctx.createBiquadFilter();
+    this.rollFilter.type = "bandpass";
+    this.rollFilter.Q.value = 0.9;
+    this.rollGain = ctx.createGain();
+    this.rollGain.gain.value = 0;
+    loop(this.brown).connect(this.rollFilter).connect(this.rollGain).connect(this.fxBus);
+    // weather: gusting wind in falling snow, and a soft hiss inside cloud
+    this.gustFilter = ctx.createBiquadFilter();
+    this.gustFilter.type = "bandpass";
+    this.gustFilter.Q.value = 1.4;
+    this.gustFilter.frequency.value = 500;
+    this.gustGain = ctx.createGain();
+    this.gustGain.gain.value = 0;
+    loop(this.noise).connect(this.gustFilter).connect(this.gustGain).connect(this.fxBus);
+    const hf = ctx.createBiquadFilter();
+    hf.type = "highpass";
+    hf.frequency.value = 3200;
+    this.hissGain = ctx.createGain();
+    this.hissGain.gain.value = 0;
+    loop(this.noise).connect(hf).connect(this.hissGain).connect(this.fxBus);
     // shared echo for music
     this.delay = ctx.createDelay(2);
     this.delay.delayTime.value = 0.42;
@@ -171,6 +244,7 @@ export class AudioSystem {
     this.engineBus.gain.setTargetAtTime(v.engine, t, 0.05);
     this.fxBus.gain.setTargetAtTime(v.effects, t, 0.05);
     this.musicBus.gain.setTargetAtTime(v.music, t, 0.3);
+    this.alertBus.gain.setTargetAtTime(alertLevel(v.effects), t, 0.05);
   }
 
   setHidden(hidden: boolean): void {
@@ -188,29 +262,61 @@ export class AudioSystem {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== "running") return;
     const t = ctx.currentTime;
-    const rpm = f.active ? 0.25 + 0.75 * f.throttle : 0;
+    const dt = Math.min(0.25, Math.max(0, t - this.lastT));
+    this.lastT = t;
+    // the turbine spools up and down with lag; every engine layer follows the spooled RPM
+    this.rpm = spoolRpm(this.rpm, targetRpm(f.active, f.throttle, f.afterburner), dt);
+    const rpm = this.rpm;
+    const on = rpm > 0.02 ? Math.min(1, rpm / 0.25) : 0;
     const speed = clamp(f.speedKmh / 1400, 0, 1.4);
+    const speedMs = f.speedKmh / 3.6;
     const tc = 0.08;
     this.roarFilter.frequency.setTargetAtTime(200 + rpm * 900 + (f.afterburner ? 600 : 0), t, tc);
-    this.roarGain.gain.setTargetAtTime(f.active ? 0.18 + rpm * 0.32 : 0, t, tc);
-    this.whine.frequency.setTargetAtTime(380 + rpm * 1500, t, 0.2);
-    this.whineFilter.frequency.setTargetAtTime(1800 + rpm * 2600, t, 0.2);
-    this.whineGain.gain.setTargetAtTime(f.active ? 0.012 + rpm * 0.028 : 0, t, tc);
+    this.roarGain.gain.setTargetAtTime(on * (0.18 + rpm * 0.32), t, tc);
+    this.coreFilter.frequency.setTargetAtTime(500 + rpm * 900, t, tc);
+    this.coreGain.gain.setTargetAtTime(on * rpm * rpm * 0.1, t, tc);
+    this.whine.frequency.setTargetAtTime(380 + rpm * 1500, t, 0.05);
+    this.whineFilter.frequency.setTargetAtTime(1800 + rpm * 2600, t, 0.05);
+    this.whineGain.gain.setTargetAtTime(on * (0.012 + rpm * 0.028), t, tc);
     this.abGain.gain.setTargetAtTime(f.active && f.afterburner ? 0.38 : 0, t, 0.15);
     this.windFilter.frequency.setTargetAtTime(300 + speed * 1300 + Math.max(0, f.gForce - 2) * 120, t, tc);
     this.windGain.gain.setTargetAtTime(f.active ? speed * speed * 0.22 : 0, t, tc);
     const low = f.active && f.agl < 120 ? (1 - f.agl / 120) * speed : 0;
     this.whooshGain.gain.setTargetAtTime(low * 0.16, t, 0.12);
+    const buffet = f.active ? clamp(f.buffet, 0, 1) : 0;
+    this.buffetGain.gain.setTargetAtTime(buffet * 0.22, t, 0.06);
+    this.buffetDepth.gain.setTargetAtTime(buffet * 0.2, t, 0.06);
+    this.buffetLfo.frequency.setTargetAtTime(7 + buffet * 6, t, 0.2);
+    const roll = clamp(f.roll, 0, 1);
+    this.rollGain.gain.setTargetAtTime(roll * 0.35, t, 0.05);
+    this.rollFilter.frequency.setTargetAtTime(90 + roll * 260, t, 0.05);
+    const w = weatherMix(f.snowfall, f.inCloud, speedMs);
+    if (t >= this.nextGust) {
+      // a new gust every couple of seconds: level and pitch wander so the bed never loops audibly
+      this.nextGust = t + 1.2 + Math.random() * 2.2;
+      const g = 0.4 + Math.random() * 0.9;
+      this.gustGain.gain.setTargetAtTime(w.gust * g, t, 0.7);
+      this.gustFilter.frequency.setTargetAtTime(320 + Math.random() * 520, t, 0.9);
+    } else if (w.gust < 0.001) this.gustGain.gain.setTargetAtTime(0, t, 0.4);
+    this.hissGain.gain.setTargetAtTime(w.hiss, t, 0.3);
+    // thundersnow: rare distant rumbles while flying through snow cloud
+    if (f.snowfall > 0.3 && f.inCloud > 0.5) {
+      if (this.nextThunder === 0) this.nextThunder = t + 8 + Math.random() * 15;
+      else if (t >= this.nextThunder) { this.thunder(0.5 + Math.random() * 0.5); this.nextThunder = t + 20 + Math.random() * 30; }
+    } else this.nextThunder = 0;
+    // warnings duck everything else so they always cut through
+    const alerting = this.warnOn || this.warnLevel > 0;
+    this.duck.gain.setTargetAtTime(duckLevel(alerting), t, alerting ? 0.03 : 0.4);
 
     if (this.warnLevel > 0 && t >= this.nextWarn) {
       // radar warning: faster and higher as the missile closes
-      this.tone(this.warnHigh ? 1720 : 1320, 0.07, 0.16 + this.warnLevel * 0.1, "square", t);
+      this.tone(this.warnHigh ? 1720 : 1320, 0.07, 0.16 + this.warnLevel * 0.1, "square", t, this.alertBus);
       this.warnHigh = !this.warnHigh;
       this.nextWarn = t + Math.max(0.09, 0.5 - this.warnLevel * 0.42);
     }
     if (this.warnOn && t >= this.nextBeep) {
-      this.tone(1046, 0.09, 0.22, "square", t);
-      this.tone(1046, 0.09, 0.22, "square", t + 0.16);
+      this.tone(1046, 0.09, 0.22, "square", t, this.alertBus);
+      this.tone(1046, 0.09, 0.22, "square", t + 0.16, this.alertBus);
       this.nextBeep = t + 0.75;
     }
     if (this.musicOn) this.scheduleMusic(t);
@@ -230,7 +336,7 @@ export class AudioSystem {
     o.stop(at + dur + 0.05);
   }
 
-  private burst(dur: number, vol: number, from: number, to: number, at: number, type: BiquadFilterType = "lowpass"): void {
+  private burst(dur: number, vol: number, from: number, to: number, at: number, type: BiquadFilterType = "lowpass", bus: AudioNode = this.fxBus): void {
     const ctx = this.ctx!;
     const s = ctx.createBufferSource();
     s.buffer = this.noise;
@@ -241,7 +347,7 @@ export class AudioSystem {
     const g = ctx.createGain();
     g.gain.setValueAtTime(vol, at);
     g.gain.exponentialRampToValueAtTime(0.0005, at + dur);
-    s.connect(f).connect(g).connect(this.fxBus);
+    s.connect(f).connect(g).connect(bus);
     s.start(at, Math.random());
     s.stop(at + dur + 0.05);
   }
@@ -292,11 +398,58 @@ export class AudioSystem {
     this.burst(0.35, 0.5, 600, 60, this.ctx!.currentTime);
   }
 
-  gear(): void {
+  /** Gear travelling: a hydraulic motor whine, then the clunk of the gear locking (heavier going down). */
+  gear(down = true): void {
+    if (!this.ready) return;
+    const ctx = this.ctx!, t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const f = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(down ? 210 : 170, t);
+    o.frequency.linearRampToValueAtTime(down ? 160 : 240, t + 1.3);
+    f.type = "bandpass";
+    f.frequency.value = 700;
+    f.Q.value = 2;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.035, t + 0.15);
+    g.gain.setValueAtTime(0.035, t + 1.15);
+    g.gain.linearRampToValueAtTime(0, t + 1.35);
+    o.connect(f).connect(g).connect(this.fxBus);
+    o.start(t);
+    o.stop(t + 1.4);
+    this.burst(1.3, 0.05, 500, 300, t, "bandpass");
+    this.tone(down ? 95 : 130, 0.14, down ? 0.2 : 0.12, "square", t + 1.32);
+    this.burst(0.18, down ? 0.3 : 0.18, 900, 80, t + 1.32);
+  }
+
+  /** Wheels meeting the runway: a tyre chirp and a thump, both scaled by intensity 0..1. */
+  touchdown(intensity: number): void {
+    if (!this.ready) return;
+    const ctx = this.ctx!, t = ctx.currentTime;
+    const k = clamp(intensity, 0, 1);
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = "triangle";
+    o.frequency.setValueAtTime(1150, t);
+    o.frequency.exponentialRampToValueAtTime(650, t + 0.22);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.06 + k * 0.08, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + 0.25);
+    o.connect(g).connect(this.fxBus);
+    o.start(t);
+    o.stop(t + 0.3);
+    this.burst(0.2, 0.12 + k * 0.12, 4000, 1500, t, "bandpass");
+    this.burst(0.3 + k * 0.15, 0.25 + k * 0.4, 600, 50, t);
+  }
+
+  /** Distant thunder: a slow, low rumble with a softer second roll. */
+  thunder(strength = 1): void {
     if (!this.ready) return;
     const t = this.ctx!.currentTime;
-    this.burst(1.4, 0.08, 500, 300, t, "bandpass");
-    this.tone(120, 0.12, 0.12, "square", t + 1.3);
+    const k = clamp(strength, 0, 1);
+    this.burst(3.2, 0.35 * k, 260, 35, t);
+    this.burst(2.4, 0.22 * k, 180, 30, t + 0.6 + Math.random() * 0.5);
   }
 
   // ---------------------------------------------------------------- combat
@@ -440,6 +593,8 @@ export class AudioSystem {
     for (const s of this.sources) { try { s.stop(); } catch { /* already stopped */ } }
     this.sources = [];
     this.lockOsc = this.lockLfo = null;
+    this.rpm = 0;
+    this.lastT = 0;
     this.lockGain = this.lockLfoGain = null;
     void this.ctx.close();
     this.ctx = null;

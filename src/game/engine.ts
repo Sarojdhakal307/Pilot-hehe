@@ -25,6 +25,7 @@ import { EnvProbe } from "./effects/envmap";
 import { AIRCRAFT, paintKey, type AircraftId, type PaintMod, type SkinId } from "./aircraft/catalog";
 import { CameraRig } from "./camera/cameraRig";
 import { Input } from "./input/input";
+import { buffetAmount, rollAmount, touchdownIntensity } from "./audio/mix";
 import { AudioSystem } from "./audio/audio";
 import { ScoreKeeper, HIMAL_FIRST_VISIT, HIMAL_LOW_PASS, LANDMARK_FIRST_VISIT, MISSION_COMPLETE } from "./scoring/scoring";
 import { QualityManager, TIERS } from "./quality/quality";
@@ -238,6 +239,7 @@ export class Engine {
   private valley = false;
   private pullUpTimer = 0;
   private boomArmed = true;
+  private audioGear = true;
   private crashTimer = 0;
   private landedTimer = 0;
   private completeTimer = -1;
@@ -1249,7 +1251,6 @@ export class Engine {
     if (this.ac.onGround) return;
     this.ac.gearDown = !this.ac.gearDown;
     this.ac.autoGear = false;
-    this.audio.gear();
   }
 
   private handleAction(a: Action): void {
@@ -1403,6 +1404,7 @@ export class Engine {
     // free flight never crashes; neither does a racer who has already finished or is only spectating
     const invulnerable = this.mode === "free" || (!!r && (r.finishMs !== null || !!r.spectating));
     if (this.formSlot !== null && this.formValid && !this.ac.onGround && this.formationStep()) return;
+    const sinkBefore = -this.ac.vel.y;
     const res = this.ac.step(STEP, this.input.controls, hf, invulnerable);
     if (res === "crash") this.crash();
     else if (res === "bump") {
@@ -1413,7 +1415,7 @@ export class Engine {
     } else if (res === "touchdown") {
       this.touchedDown = true;
       this.rig.shake(0.4);
-      this.audio.thump();
+      this.audio.touchdown(touchdownIntensity(sinkBefore));
     }
   }
 
@@ -1744,9 +1746,18 @@ export class Engine {
     this.updateWorld(dt);
     this.updateTelemetry();
     this.hud?.update(this.telemetry, this.labels, this.fx, dt);
+    const playing = this.state === "playing";
+    // gear sounds follow the gear itself, so the automatic retract after take-off is heard too
+    if (ac.gearDown !== this.audioGear) {
+      if (playing && this.seat.flying && !ac.onGround) this.audio.gear(ac.gearDown);
+      this.audioGear = ac.gearDown;
+    }
     this.audio.update({
-      active: this.state === "playing", throttle: ac.throttle, speedKmh: msToKmh(ac.speed), afterburner: ac.afterburner,
+      active: playing, throttle: ac.throttle, speedKmh: msToKmh(ac.speed), afterburner: ac.afterburner,
       agl: ac.agl, gForce: ac.gForce,
+      buffet: buffetAmount(ac.alpha, ac.spec.alphaStall, ac.speed, ac.onGround),
+      roll: playing ? rollAmount(ac.onGround, ac.speed) : 0,
+      snowfall: this.env.params.snowfall, inCloud: this.cloudK,
     });
     this.render();
   };

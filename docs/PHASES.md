@@ -62,7 +62,7 @@ Changes:
 Found during this phase, left for later:
 
 - On phone screens, waypoint labels overlap the minimap. Fix in Phase 2.
-- One test machine can't load several rooms at once, because the per-IP connection limit blocks it. Fix in Phase 11.
+- One test machine can't load several rooms at once, because the per-IP connection limit blocks it. Fix in Phase 12.
 
 ---
 
@@ -290,7 +290,47 @@ To turn the dashboard on in production, set `ADMIN_EMAILS` in the server's `.env
 
 ---
 
-## Phase 6: pilot progression 🔜
+## Phase 6: UI and UX of the menus and in-game screens 🔜
+
+**Goal:** every screen a player moves through, from the menu to the end of a flight, is clear, quick to use and consistent on desktop and phone. The Phase 5 drop-off funnel shows which screens to fix first, and whether the fixes worked.
+
+Main menu (problems seen on the live site):
+
+- Eleven buttons have nearly the same weight, so nothing says "start here". Give the menu one clear primary action (fly now, in the last mode played) and make the four modes the next level. Hangar, rooms, leaderboards, guide, history, settings and profile become a quieter secondary row.
+- The icons are inconsistent: some buttons have emoji and others none, and Hangar and Dogfight share the same plane icon. Use one icon set, drawn in code, on every button.
+- The account button ("Saroj Dhakal") looks like another menu item. Move it to a corner as a profile chip.
+- The stats row (best score, Himals discovered, flights) sits far below the buttons and is easy to miss. Place it near the profile chip, or show it as a small progress card.
+- The showcase background puts the camera close to a mountain, where the terrain looks blurry and blocky behind the text. Frame the jet and a distant skyline instead, and keep text contrast at 4.5:1 or more over the background.
+
+Other screens before the flight:
+
+- Mode screens (Explore, Race, Strike, Dogfight), hangar, rooms and lobby, settings, history, guide and account all use the same spacing, type sizes, buttons and back navigation.
+- Fewer steps from the menu to the first flight. A first-time player gets one suggested flight with the tutorial, not a choice of everything.
+- The loading screen shows clear progress and a tip, so the wait feels shorter.
+
+While the game is running:
+
+- The pause menu, the crash and respawn screen, countdowns, toasts and hints, and the in-flight map get one consistent style, with readable text over any background.
+- HUD layout check on phones: fix the altitude box overlapping the joystick area, respect the safe areas on notched phones, and make all touch targets at least 44 px.
+- Results screens get their full redesign in Phase 8. This phase only aligns their style with the rest.
+
+For everyone:
+
+- Menus work with keyboard and gamepad, and show a visible focus.
+- Colour-blind and high-contrast themes are checked on every screen.
+- Bigger text (the HUD text size setting) also scales the menus.
+
+Server impact: none.
+
+Done when:
+
+- Fewer players drop off between "Reached the menu" and "Started a flight" in the Phase 5 funnel, measured over the same length of time before and after.
+- Every screen passes automated checks for overlaps and contrast at 1280×720, 844×390 and 640×360.
+- Load time and frame pacing are unchanged.
+
+---
+
+## Phase 7: pilot progression ⏳
 
 **Goal:** reward exploring, precise flying, racing, cooperation and campaign progress, with no pay-to-win.
 
@@ -317,7 +357,7 @@ Done when:
 
 ---
 
-## Phase 7: results screens and race upgrades ⏳
+## Phase 8: results screens and race upgrades ⏳
 
 **Goal:** a satisfying end to every flight, and more reasons to race again.
 
@@ -337,7 +377,7 @@ Server impact: none beyond the existing results checks.
 
 ---
 
-## Phase 8: replay and photo mode ⏳
+## Phase 9: replay and photo mode ⏳
 
 **Goal:** watch, film and photograph flights.
 
@@ -359,7 +399,7 @@ Done when:
 
 ---
 
-## Phase 9: new game modes, one at a time ⏳
+## Phase 10: new game modes, one at a time ⏳
 
 Each new mode reuses the existing physics, aircraft, terrain and networking, and has:
 
@@ -380,7 +420,7 @@ Each mode ships behind a feature flag until it is complete.
 
 ---
 
-## Phase 10: world detail ⏳
+## Phase 11: world detail ⏳
 
 **Goal:** a more alive Himalaya without touching the real heights.
 
@@ -400,7 +440,7 @@ Done when: every tier keeps its Phase 1 frame pacing.
 
 ---
 
-## Phase 11: network efficiency (only if measurements justify it) ⏳
+## Phase 12: network efficiency (only if measurements justify it) ⏳
 
 Scope:
 

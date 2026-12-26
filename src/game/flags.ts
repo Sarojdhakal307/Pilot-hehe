@@ -5,11 +5,11 @@
  */
 
 export const FLAG_DEFAULTS = {
-  /** Phase 6: pilot XP and ranks. */
+  /** Phase 7: pilot XP and ranks. */
   progression: false,
-  /** Phase 8: free camera and photo export. */
+  /** Phase 9: free camera and photo export. */
   photoMode: false,
-  /** Phase 9: the Landing Challenge mode. */
+  /** Phase 10: the Landing Challenge mode. */
   landingChallenge: false,
 } as const satisfies Record<string, boolean>;
 

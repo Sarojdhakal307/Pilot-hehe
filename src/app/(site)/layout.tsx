@@ -12,7 +12,7 @@ export default function SiteLayout({ children }: Readonly<{ children: React.Reac
       <footer className="site-footer">
         <div className="site-wrap grid gap-8 py-12 md:grid-cols-[1.4fr_1fr_1fr]">
           <div>
-            <div className="flex items-center gap-2.5 font-black"><span className="site-logo" aria-hidden>▲</span> Himal Jet</div>
+            <div className="flex items-center gap-2.5 font-black"><span className="site-logo" aria-hidden><svg viewBox="0 0 24 24" width="18" height="18"><path d="M2 19.5 9 7l3.4 5.6L15 8.5l7 11z" fill="currentColor" /></svg></span> Himal Jet</div>
             <p className="mt-3 max-w-sm text-sm text-[var(--muted)]">
               A browser flight game over a real-elevation map of Nepal. No download, no install required. It runs on phones, laptops and desktops.
             </p>

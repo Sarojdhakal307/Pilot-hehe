@@ -1416,6 +1416,7 @@ export class Engine {
     const p = this.attractCurve.getPointAt(this.attractT);
     this.attractY = hf.heightAt(p.x, p.z) + 900;
     this.rig.setMode("cinematic", p, true);
+    this.rig.attract = true;
   }
 
   private updateAttract(dt: number): void {

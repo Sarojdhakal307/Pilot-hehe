@@ -1,10 +1,15 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { Icon, type IconName } from "./icons";
 
 /** A centred, scrollable panel with a title bar; used by every menu screen. */
-export function ScreenFrame({ title, onBack, backLabel, children, wide = false, footer }: {
+export function ScreenFrame({ title, onBack, backLabel, children, wide = false, footer, icon, accent, kicker }: {
   title: string; onBack?: () => void; backLabel?: string; children: React.ReactNode; wide?: boolean; footer?: React.ReactNode;
+  /** Optional title icon, tinted with accent. */
+  icon?: IconName; accent?: string;
+  /** Small caption above the title. */
+  kicker?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -12,13 +17,23 @@ export function ScreenFrame({ title, onBack, backLabel, children, wide = false, 
     ref.current?.querySelector<HTMLElement>("button, [tabindex]")?.focus({ preventScroll: true });
   }, []);
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/35 p-3 sm:p-6 safe-t safe-b safe-l safe-r" role="dialog" aria-label={title}>
+    <div className="absolute inset-0 z-30 flex items-center justify-center p-3 sm:p-6 safe-t safe-b safe-l safe-r" style={{ background: "radial-gradient(ellipse at center, rgba(4,8,20,0.35), rgba(4,8,20,0.62))" }} role="dialog" aria-label={title}>
       <div ref={ref} className={`panel screen-enter flex max-h-full w-full flex-col ${wide ? "max-w-4xl" : "max-w-xl"}`}>
-        <div className="flex items-center gap-3 border-b px-4 py-3" style={{ borderColor: "var(--border)" }}>
+        <div className="flex items-center gap-3 border-b px-3 py-2.5 sm:px-4" style={{ borderColor: "var(--border)" }}>
           {onBack && (
-            <button type="button" className="btn btn-ghost h-10 min-h-0 px-3" onClick={onBack} aria-label={backLabel ?? "Back"}>←</button>
+            <button type="button" data-back className="btn btn-ghost h-11 w-11 min-h-0 shrink-0 px-0" onClick={onBack} aria-label={backLabel ?? "Back"}>
+              <Icon name="back" size={20} />
+            </button>
           )}
-          <h2 className="text-xl font-extrabold">{title}</h2>
+          {icon && (
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg" style={{ color: accent ?? "var(--text)", background: `color-mix(in srgb, ${accent ?? "var(--text)"} 15%, transparent)` }}>
+              <Icon name={icon} size={19} />
+            </span>
+          )}
+          <div className="min-w-0">
+            {kicker && <div className="ui-cap leading-tight">{kicker}</div>}
+            <h2 className="truncate text-lg font-extrabold leading-tight tracking-tight">{title}</h2>
+          </div>
         </div>
         <div className="scroll-y flex-1 px-4 py-4">{children}</div>
         {footer && <div className="border-t px-4 py-3" style={{ borderColor: "var(--border)" }}>{footer}</div>}
@@ -51,9 +66,11 @@ export function Row({ label, children, hint }: { label: string; children: React.
 
 export function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
-      className="relative h-7 w-12 rounded-full transition-colors" style={{ background: checked ? "var(--accent)" : "var(--panel-2)", border: "1px solid var(--border)" }}>
-      <span className="absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-[left]" style={{ left: checked ? 24 : 3 }} />
+    // the button is a full 44 px touch target; the visible track sits inside it
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)} className="toggle -my-2 grid h-11 w-14 place-items-center">
+      <span className="relative h-7 w-12 rounded-full transition-colors" style={{ background: checked ? "var(--accent)" : "var(--panel-2)", border: "1px solid var(--border)" }}>
+        <span className="absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-[left]" style={{ left: checked ? 24 : 3 }} />
+      </span>
     </button>
   );
 }

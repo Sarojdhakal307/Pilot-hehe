@@ -19,7 +19,7 @@ export function GuideScreen({ settings, stats, isTouch, onBack }: { settings: Se
   const alt = (m: number) => (ft ? `${Math.round(m * 3.281).toLocaleString()} ft` : `${m.toLocaleString()} m`);
 
   return (
-    <ScreenFrame title={t("guide", L)} onBack={onBack} backLabel={t("back", L)} wide>
+    <ScreenFrame title={t("guide", L)} icon="guide" onBack={onBack} backLabel={t("back", L)} wide>
       <Tabs<Tab> value={tab} onChange={setTab} tabs={[["controls", t("controls", L)], ["scoring", "Scoring"], ["himals", t("himals", L)], ["tips", "Tips"]]} />
 
       {tab === "controls" && (

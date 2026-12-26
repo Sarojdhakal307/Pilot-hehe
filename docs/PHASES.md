@@ -290,7 +290,7 @@ To turn the dashboard on in production, set `ADMIN_EMAILS` in the server's `.env
 
 ---
 
-## Phase 6: UI and UX of the menus and in-game screens 🔜
+## Phase 6: UI and UX of the menus and in-game screens ✅
 
 **Goal:** every screen a player moves through, from the menu to the end of a flight, is clear, quick to use and consistent on desktop and phone. The Phase 5 drop-off funnel shows which screens to fix first, and whether the fixes worked.
 
@@ -327,6 +327,70 @@ Done when:
 - Fewer players drop off between "Reached the menu" and "Started a flight" in the Phase 5 funnel, measured over the same length of time before and after.
 - Every screen passes automated checks for overlaps and contrast at 1280×720, 844×390 and 640×360.
 - Load time and frame pacing are unchanged.
+
+What was built:
+
+- **One icon set** (`src/components/ui/icons.tsx`): about 50 line icons on a 24 px grid, drawn as inline SVG. They replace the emoji on menu, mode, pause, results, hangar, history, lobby, HUD and touch buttons. Medals are drawn too.
+- **Shared look:**
+  - Panels, buttons, tabs and option cards share one set of tokens: radius, hover, a pressed state and focus rings.
+  - Small captions use a monospaced instrument style.
+  - Every screen title has a back button and an optional mode icon in the mode's colour.
+  - The mode names, colours and start locations live in one file (`meta.ts`), used by the game and the home page.
+- **Main menu:**
+  - The primary action is "Fly now": Explore from the chosen start, or "First flight" with the tutorial for new players. Enter also starts it.
+  - Below it, the four modes are a list, each with its icon, a one-line description and its colour on hover.
+  - A quieter row holds the current jet and paint (opens the hangar), then Rooms, Rankings, Guide, History and Settings.
+  - The account is a profile chip in the top-right corner.
+  - A progress strip shows best score, himals found (with 10 segments) and flights.
+  - Landscape phones get a two-column layout.
+- **Menu camera:** it now circles slowly from just below the jet, so the jet is seen against sky and distant ridges. The jet sits in the right third of the screen, clear of the menu, and the offset adapts to the screen's shape.
+- **Loading screen:** a ridgeline drawing, a thin progress bar with a percentage, and a tip.
+- **Phones:**
+  - The altitude box sits higher on touch layouts, clear of the joystick ring.
+  - Top touch buttons are 44 px.
+  - Toggles, sliders, tabs and drop-downs are at least 44 px tall on touch screens.
+  - The menu's corner controls are 44 px.
+- **Keyboard and gamepad** (`nav.ts`): arrow keys move focus to the nearest control in that direction, on every menu screen.
+  - A gamepad's D-pad or stick does the same, A selects and B goes back.
+  - The hangar panel is now a dialog, so it takes part too.
+- **Themes:**
+  - The main menu keeps light text in the light theme, since it always sits on a dark scrim.
+  - Difficulty labels use the theme's colours.
+  - Team names are darkened on light panels.
+  - The colour-blind blue and orange have darker variants for the light theme.
+  - The high-contrast theme's yellow buttons use black text.
+- **Home page (`/`):**
+  - A plain "Fly the Himalaya." headline with no gradient text.
+  - The skyline labels Cho Oyu, Sagarmatha and Lhotse with their real heights.
+  - An instrument-tape row of facts.
+  - Numbered sections (01–07) with left-aligned headings.
+  - The four modes as columns separated by hairlines.
+  - The features as a spec sheet, and the Strike chapters as a route with pins.
+  - Race courses as a numbered table.
+  - Primary buttons are solid crimson, and the logo is a drawn summit.
+
+Measured (local production build, GPU idle):
+
+- **Automated checks** (`uxcheck`: overlaps between controls, clipping, touch targets under 44 px on phones, and text contrast sampled from the screenshot):
+  - Screens: main menu, Explore, Race, Strike, Dogfight, Settings and the touch HUD.
+  - Sizes: 1280×720, 844×390 and 640×360.
+  - 0 failures and 0 warnings in the default theme, the light theme and the high-contrast theme, each with colour-blind mode on.
+  - The first run found 64 problems: small toggles, sliders and tabs on touch, low-contrast captions, white text on the high-contrast yellow, and the light theme's menu.
+- **Keyboard:** arrow keys moved focus through the menu, the Strike screen and back with Escape, and Enter on the menu started a flight. No page errors.
+- **Load and frame pacing**, Phase 6 build against the Phase 5 build measured right after:
+
+  | | Phase 5 | Phase 6 |
+  |---|---|---|
+  | Menu ready, Low / High | 3.2 / 2.7 s | 3.2 / 2.7 s |
+  | Frame rate, Low / High | 60.0 / 60.0 fps | 60.0 / 60.0 fps |
+  | p99 frame time | 17.1 ms | 17.0–17.1 ms |
+  | JS / CSS | 424 / 12 KB | 429 / 15 KB |
+
+Still to do:
+
+- The funnel measurement needs a week or two of production data after this deploy: compare "Reached the menu" to "Started a flight" on `/admin` before and after.
+- The HUD text-size setting doesn't scale the menus yet. It moves to Phase 8 with the results redesign.
+- Gamepad navigation was checked in code only: no gamepad was connected for testing.
 
 ---
 

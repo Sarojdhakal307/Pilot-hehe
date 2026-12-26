@@ -7,6 +7,7 @@ import { PLACES, HIMALS } from "@/game/himals/himals";
 import { t } from "../i18n";
 import { drawMinimap, type MapImage } from "./mapDraw";
 import { CombatOverlay, CrewOverlay, bindCombatHud } from "./CombatHud";
+import { Icon } from "../ui/icons";
 
 interface Props {
   engine: Engine;
@@ -433,9 +434,9 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
       <div className="hud-compact safe-t safe-r absolute right-0 top-0 flex flex-col items-end gap-2">
         {showButtons && (
           <div className="pointer-events-auto flex gap-1.5">
-            {([["pause", "❚❚", "Pause (P)"], ["view", "👁", "Change view (C)"], ["theme", "☀", "Theme (T)"], ["map", "🗺", "Map (M)"]] as const).map(([a, icon, label]) => (
+            {([["pause", "pause", "Pause (P)"], ["view", "eye", "Change view (C)"], ["theme", "sun", "Theme (T)"], ["map", "map", "Map (M)"]] as const).map(([a, icon, label]) => (
               <button key={a} type="button" aria-label={label} title={label} onClick={() => onButton(a)}
-                className="hud-box grid h-9 w-9 place-items-center text-base hover:brightness-150" style={{ color: "var(--hud)" }}>{icon}</button>
+                className="hud-box grid h-9 w-9 place-items-center hover:brightness-150" style={{ color: "var(--hud)" }}><Icon name={icon} size={17} /></button>
             ))}
           </div>
         )}
@@ -460,7 +461,8 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
       </div>
 
       {/* right: altitude */}
-      <div className="hud-compact safe-r absolute right-0 top-1/2 -translate-y-1/2">
+      {/* on touch layouts it sits higher, clear of the joystick ring */}
+      <div className={`hud-compact safe-r absolute right-0 -translate-y-1/2 ${showButtons ? "top-1/2" : "top-[42%]"}`}>
         <div className="hud-box w-[104px] px-2 py-1 text-right">
           <div className="hud-label">{t("agl", lang)} <span data-k="aglunit">M</span></div>
           <div data-k="agl" className="text-2xl font-black leading-7">0</div>

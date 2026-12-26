@@ -5,8 +5,8 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 const LINKS: Array<[string, string]> = [
-  ["/#features", "Features"],
   ["/#modes", "Modes"],
+  ["/#features", "Features"],
   ["/guide", "Help & guide"],
   ["/leaderboard", "Leaderboard"],
 ];
@@ -32,7 +32,7 @@ export function SiteNav() {
     <header className={`site-nav ${solid || open ? "is-solid" : ""}`}>
       <div className="site-wrap flex h-16 items-center gap-6">
         <Link href="/" className="flex items-center gap-2.5 font-black tracking-tight" onClick={() => setOpen(false)}>
-          <span className="site-logo" aria-hidden>▲</span>
+          <span className="site-logo" aria-hidden><svg viewBox="0 0 24 24" width="18" height="18"><path d="M2 19.5 9 7l3.4 5.6L15 8.5l7 11z" fill="currentColor" /></svg></span>
           <span className="text-lg">Himal Jet</span>
         </Link>
         <nav aria-label="Main" className="ml-auto hidden items-center gap-1 md:flex">

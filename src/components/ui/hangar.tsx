@@ -8,6 +8,7 @@ import {
   type PaintCollection, type PaintMod, type SkinDef, type SkinId,
 } from "@/game/aircraft/catalog";
 import { Slider } from "./common";
+import { Icon } from "./icons";
 
 const hex = (c: number) => `#${c.toString(16).padStart(6, "0")}`;
 const unhex = (s: string) => parseInt(s.slice(1), 16);
@@ -172,11 +173,11 @@ export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase }:
         </div>
       </div>
 
-      <div ref={ref} className="panel screen-enter m-2 flex max-h-[66%] w-full flex-col sm:m-4 sm:max-h-none sm:w-[440px]">
+      <div ref={ref} role="dialog" aria-label="Hangar" className="panel screen-enter m-2 flex max-h-[66%] w-full flex-col sm:m-4 sm:max-h-none sm:w-[440px]">
         <div className="flex items-center gap-3 border-b px-4 py-3" style={{ borderColor: "var(--border)" }}>
-          <button type="button" className="btn btn-ghost h-10 min-h-0 px-3" onClick={onBack} aria-label="Back">←</button>
+          <button type="button" data-back className="btn btn-ghost h-11 w-11 min-h-0 shrink-0 px-0" onClick={onBack} aria-label="Back"><Icon name="back" size={20} /></button>
           <div className="min-w-0">
-            <h2 className="text-xl font-extrabold leading-tight">Hangar</h2>
+            <h2 className="text-lg font-extrabold leading-tight tracking-tight">Hangar</h2>
             <div className="field-label truncate">{a.name} · {base.name}{mod ? " (custom)" : ""}</div>
           </div>
         </div>
@@ -258,7 +259,7 @@ export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase }:
           {/* customise */}
           <div className="mt-3 rounded-xl border" style={{ borderColor: "var(--border)" }}>
             <button type="button" className="flex w-full items-center justify-between px-3 py-2.5 text-sm font-bold" aria-expanded={customOpen} onClick={() => setCustomOpen(!customOpen)}>
-              <span>🎨 Customise this paint{mod ? " · edited" : ""}</span><span aria-hidden>{customOpen ? "▴" : "▾"}</span>
+              <span className="inline-flex items-center gap-2"><Icon name="palette" size={17} /> Customise this paint{mod ? " · edited" : ""}</span><span aria-hidden>{customOpen ? "▴" : "▾"}</span>
             </button>
             {customOpen && (
               <div className="grid gap-2.5 border-t px-3 py-3" style={{ borderColor: "var(--border)" }}>
@@ -285,7 +286,7 @@ export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase }:
                   </div>
                 ))}
                 <div className="flex gap-2">
-                  <button type="button" className="btn h-9 min-h-0 flex-1 text-xs" onClick={() => commitMod(skin, randomMod(base))}>🎲 Randomise</button>
+                  <button type="button" className="btn h-9 min-h-0 flex-1 text-xs" onClick={() => commitMod(skin, randomMod(base))}><Icon name="dice" size={15} /> Randomise</button>
                   <button type="button" className="btn h-9 min-h-0 flex-1 text-xs" disabled={!mod} onClick={() => commitMod(skin, undefined)}>↺ Reset to original</button>
                 </div>
                 <p className="field-label text-[11px] leading-relaxed">
@@ -299,8 +300,8 @@ export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase }:
           </p>
         </div>
         <div className="flex gap-2 border-t px-4 py-3" style={{ borderColor: "var(--border)" }}>
-          <button type="button" className="btn h-11 px-3 text-sm" onClick={() => onUpdate({ skin: SKIN_IDS[Math.floor(Math.random() * SKIN_IDS.length)] })} aria-label="Random paint">🎲</button>
-          <button type="button" className="btn btn-primary h-11 flex-1" onClick={onBack}>✓ Fly the {a.name}</button>
+          <button type="button" className="btn h-11 px-3 text-sm" onClick={() => onUpdate({ skin: SKIN_IDS[Math.floor(Math.random() * SKIN_IDS.length)] })} aria-label="Random paint"><Icon name="dice" size={18} /></button>
+          <button type="button" className="btn btn-primary h-11 flex-1" onClick={onBack}><Icon name="check" size={17} /> Fly the {a.name}</button>
         </div>
       </div>
     </div>

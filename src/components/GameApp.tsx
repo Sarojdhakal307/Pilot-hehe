@@ -12,6 +12,7 @@ import { Splash } from "./ui/Splash";
 import { Hud } from "./hud/Hud";
 import { TouchControls } from "./touch/TouchControls";
 import { MainMenu, PauseMenu, GameOver, type MenuMode } from "./ui/menus";
+import { useMenuNav } from "./ui/nav";
 import { ExploreSelect, StrikeSelect, DogfightSelect, loadStrikeProgress, saveStrikeWin, type StrikeProgress } from "./ui/modes";
 import { SettingsScreen } from "./ui/SettingsScreen";
 import { GuideScreen } from "./ui/GuideScreen";
@@ -722,6 +723,9 @@ export default function GameApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, [engine, screen, returnTo, accountFrom]);
 
+  // arrow keys and a gamepad move between menu buttons on every screen outside the flight itself
+  useMenuNav(!!engine && screen !== "game" && screen !== "loading" && screen !== "error" && screen !== "replay" && screen !== "layout");
+
   const finishTutorial = useCallback((skipped?: boolean) => {
     analytics.feature(skipped ? "tutorial_skip" : "tutorial_done");
     setTutorial(false);
@@ -769,6 +773,8 @@ export default function GameApp() {
 
       {screen === "menu" && (
         <MainMenu settings={settings} stats={save.stats}
+          // one tap to the air: Explore from the chosen start, or the guided first flight
+          onFly={() => (settings.tutorialDone ? startRun("mission", settings.startLocation, false) : startRun("free", "kathmandu", true))}
           onMode={(m: MenuMode) => { engine?.audio.click(); setScreen(m === "explore" ? "modes" : m); }}
           onGuide={() => openOverlay("guide", "menu")}
           onHistory={() => setScreen("history")}

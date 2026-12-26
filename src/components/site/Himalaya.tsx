@@ -45,15 +45,22 @@ const STARS = (() => {
   return Array.from({ length: 90 }, () => ({ x: r() * 1600, y: r() * 380, s: r() * 1.2 + 0.25, o: 0.2 + r() * 0.6 }));
 })();
 
-export function Himalaya({ className }: { className?: string }) {
+/** Summit markers on the far range: real names and heights, placed on the ridge's designed peaks. */
+const MARKS: Array<{ x: number; y: number; name: string; m: number }> = [
+  { x: 900, y: 430, name: "CHO OYU", m: 8188 },
+  { x: 1130, y: 330, name: "SAGARMATHA", m: 8849 },
+  { x: 1330, y: 360, name: "LHOTSE", m: 8516 },
+];
+
+export function Himalaya({ className, marks = false }: { className?: string; marks?: boolean }) {
   return (
     <svg className={className} viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice" aria-hidden>
       <defs>
         <linearGradient id="hj-sky" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#050916" />
           <stop offset="0.38" stopColor="#101c47" />
-          <stop offset="0.6" stopColor="#3a3366" />
-          <stop offset="0.74" stopColor="#a8607a" />
+          <stop offset="0.6" stopColor="#2b3564" />
+          <stop offset="0.74" stopColor="#8d6676" />
           <stop offset="0.82" stopColor="#f0a274" />
         </linearGradient>
         <radialGradient id="hj-sun" cx="1150" cy="560" r="520" gradientUnits="userSpaceOnUse">
@@ -90,6 +97,14 @@ export function Himalaya({ className }: { className?: string }) {
       <g className="hj-layer hj-far">
         <path d={FAR} fill="url(#hj-far)" />
         <rect y="520" width="1600" height="140" fill="url(#hj-mist)" />
+        {marks && MARKS.map((k) => (
+          <g key={k.name} className="hj-mark" transform={`translate(${k.x} ${k.y})`}>
+            <line x1="0" y1="-14" x2="0" y2="-58" stroke="rgba(255,255,255,0.55)" strokeWidth="1" />
+            <circle cx="0" cy="-10" r="2.5" fill="#fff" />
+            <text x="7" y="-62" fill="rgba(255,255,255,0.85)" fontSize="13" fontWeight="600" letterSpacing="1.5" fontFamily="ui-monospace, Consolas, monospace">{k.name}</text>
+            <text x="7" y="-46" fill="rgba(255,255,255,0.55)" fontSize="12" fontFamily="ui-monospace, Consolas, monospace">{k.m.toLocaleString("en")} m</text>
+          </g>
+        ))}
       </g>
       <path className="hj-layer hj-mid" d={MID} fill="url(#hj-mid)" />
       <path className="hj-layer hj-near" d={NEAR} fill="url(#hj-near)" />

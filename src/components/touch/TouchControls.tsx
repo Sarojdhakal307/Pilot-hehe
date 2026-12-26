@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Engine } from "@/game/engine";
 import type { Action, Settings, TouchGroup, TouchGroupLayout } from "@/game/types";
+import { Icon, type IconName } from "../ui/icons";
 
 interface Props {
   engine: Engine;
@@ -225,9 +226,9 @@ export function TouchControls({ engine, settings, editing = false, onLayout, onA
       )}
 
       {/* quick buttons */}
-      <Group group="buttons" layout={L.buttons} editing={editing} onLayout={onLayout} className="pointer-events-auto flex gap-2" style={{ left: "50%", top: "max(62px, calc(env(safe-area-inset-top) + 52px))", marginLeft: -140 }}>
-        {([["pause", "❚❚"], ["view", "👁"], ["map", "🗺"], ["gear", "⚙"], ["theme", "☀"], ["guide", "?"]] as Array<[Action, string]>).map(([a, icon]) => (
-          <button key={a} type="button" aria-label={a} className={`${btn} h-10 w-10 text-sm`} {...tap(a)}>{icon}</button>
+      <Group group="buttons" layout={L.buttons} editing={editing} onLayout={onLayout} className="pointer-events-auto flex gap-2" style={{ left: "50%", top: "max(62px, calc(env(safe-area-inset-top) + 52px))", marginLeft: -152 }}>
+        {([["pause", "pause", "Pause"], ["view", "eye", "Change view"], ["map", "map", "Map"], ["gear", "gear", "Landing gear"], ["theme", "sun", "Theme"], ["guide", "guide", "Guide"]] as Array<[Action, IconName, string]>).map(([a, icon, label]) => (
+          <button key={a} type="button" aria-label={label} className={`${btn} h-11 w-11`} {...tap(a)}><Icon name={icon} size={18} /></button>
         ))}
       </Group>
     </div>

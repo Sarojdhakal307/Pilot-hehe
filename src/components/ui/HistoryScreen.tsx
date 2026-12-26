@@ -6,6 +6,7 @@ import { HIMALS } from "@/game/himals/himals";
 import { t } from "../i18n";
 import { ScreenFrame, ConfirmDialog } from "./common";
 import { formatDuration } from "../device";
+import { Icon, type IconName } from "./icons";
 
 function ScoreChart({ flights, best }: { flights: FlightRecord[]; best: number }) {
   const data = flights.slice(-30);
@@ -35,9 +36,9 @@ export function HistoryScreen({ settings, stats, history, onBack, onClear }: {
   const [confirm, setConfirm] = useState(false);
   const ft = settings.units.alt === "ft", mph = settings.units.speed === "mph";
   const sorted = [...history].reverse();
-  const outcomeIcon: Record<FlightRecord["outcome"], string> = { crashed: "💥", landed: "🛬", completed: "🏔", ended: "■", timeup: "⏱" };
+  const outcomeIcon: Record<FlightRecord["outcome"], IconName> = { crashed: "close", landed: "runway", completed: "peak", ended: "stop", timeup: "history" };
   return (
-    <ScreenFrame title={t("history", L)} onBack={onBack} backLabel={t("back", L)} wide>
+    <ScreenFrame title={t("history", L)} icon="history" onBack={onBack} backLabel={t("back", L)} wide>
       <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {[
           [t("best", L), stats.highScore.toLocaleString()],
@@ -81,20 +82,20 @@ export function HistoryScreen({ settings, stats, history, onBack, onClear }: {
                   <td className="py-2">{new Date(f.date).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</td>
                   <td>{f.mode === "mission" ? "Mission" : f.mode === "score" ? "Score" : "Free"}</td>
                   <td className="text-right font-bold tabular-nums">
-                    {f.score.toLocaleString()} {f.score === stats.highScore && f.mode !== "free" && f.score > 0 && <span title="Personal best">🏆</span>}
+                    {f.score.toLocaleString()} {f.score === stats.highScore && f.mode !== "free" && f.score > 0 && <Icon name="trophy" size={14} label="Personal best" className="inline-block align-[-2px]" style={{ color: "var(--gold)" }} />}
                   </td>
                   <td className="text-right tabular-nums">{formatDuration(f.duration)}</td>
                   <td className="text-right tabular-nums">{mph ? `${Math.round(f.maxSpeed * 0.621)} mph` : `${f.maxSpeed} km/h`}</td>
                   <td className="text-right tabular-nums">{ft ? `${Math.round(f.minAgl * 3.281)}/${Math.round(f.maxAgl * 3.281)} ft` : `${f.minAgl}/${f.maxAgl} m`}</td>
                   <td className="text-right tabular-nums">{f.himals.length}</td>
-                  <td className="pl-2 text-right" title={f.outcome}>{outcomeIcon[f.outcome]}</td>
+                  <td className="pl-2 text-right" title={f.outcome}><Icon name={outcomeIcon[f.outcome]} size={16} label={f.outcome} className="ml-auto" style={{ color: f.outcome === "crashed" ? "var(--warn)" : "var(--muted)" }} /></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      {history.length > 0 && <button type="button" className="btn mt-4" onClick={() => setConfirm(true)}>🗑 {t("clearHistory", L)}</button>}
+      {history.length > 0 && <button type="button" className="btn mt-4" onClick={() => setConfirm(true)}><Icon name="trash" size={17} /> {t("clearHistory", L)}</button>}
       {confirm && (
         <ConfirmDialog text={t("confirmClear", L)} confirmLabel={t("confirm", L)} cancelLabel={t("cancel", L)}
           onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); onClear(); }} />

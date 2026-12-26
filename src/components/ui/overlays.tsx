@@ -8,6 +8,7 @@ import { geoToWorld } from "@/game/world/world";
 import { t } from "../i18n";
 import { drawBigMap } from "../hud/mapDraw";
 import { keyName } from "./SettingsScreen";
+import { Icon } from "./icons";
 
 interface Step {
   title: string;
@@ -60,7 +61,7 @@ export function Tutorial({ engine, settings, isTouch, onDone }: { engine: Engine
       <div className="panel pointer-events-auto px-4 py-3" style={{ borderColor: celebrate ? "var(--good)" : undefined }}>
         <div className="mb-1 flex items-center justify-between text-xs font-bold uppercase tracking-wider" style={{ color: "var(--muted)" }}>
           <span>Tutorial {Math.min(step + 1, steps.length)}/{steps.length}</span>
-          <button type="button" className="pointer-events-auto rounded px-2 py-0.5 hover:underline" onClick={() => onDone(true)}>{t("skip", settings.language)} ✕</button>
+          <button type="button" className="pointer-events-auto -my-2 inline-flex min-h-[40px] items-center gap-1 rounded px-2 hover:underline" onClick={() => onDone(true)}>{t("skip", settings.language)} <Icon name="close" size={14} /></button>
         </div>
         {finished ? (
           <p className="font-bold" style={{ color: "var(--good)" }}>Great flying! You&apos;re ready. Explore Nepal and chase a high score.</p>
@@ -124,7 +125,7 @@ export function BigMap({ engine, settings, onClose }: { engine: Engine; settings
               {battleView ? "Show all of Nepal" : "Zoom to battle"}
             </button>
           )}
-          <button type="button" className="btn min-h-0 py-1.5" onClick={onClose}>✕</button>
+          <button type="button" data-back className="btn h-10 w-10 min-h-0 px-0" onClick={onClose} aria-label="Close map"><Icon name="close" size={18} /></button>
         </div>
       </div>
       <canvas ref={canvas} className="min-h-0 w-full flex-1 rounded-xl" />
@@ -144,7 +145,7 @@ export function Toasts({ items }: { items: ToastItem[] }) {
       {items.map((it) => (
         <div key={it.id} className="toast panel px-4 py-2 text-center text-sm font-semibold"
           style={{ borderColor: it.kind === "himal" ? "var(--gold)" : undefined }}>
-          {it.kind === "hint" ? "🎧 " : it.kind === "himal" ? "🏔 " : ""}{it.text}
+          {it.kind !== "info" && <Icon name={it.kind === "hint" ? "headset" : "peak"} size={16} className="mr-1.5 inline-block align-[-3px]" style={{ color: it.kind === "himal" ? "var(--gold)" : "var(--muted)" }} />}{it.text}
         </div>
       ))}
     </div>
@@ -154,7 +155,7 @@ export function Toasts({ items }: { items: ToastItem[] }) {
 export function RotateOverlay({ lang, onPortrait }: { lang: Settings["language"]; onPortrait: () => void }) {
   return (
     <div className="absolute inset-0 z-[60] flex flex-col items-center justify-center gap-4 p-6 text-center text-white" style={{ background: "#0b1430" }}>
-      <div className="text-6xl" style={{ animation: "spin 2.4s ease-in-out infinite" }} aria-hidden>📱</div>
+      <div style={{ animation: "spin 2.4s ease-in-out infinite" }} aria-hidden><Icon name="device" size={64} /></div>
       <style>{"@keyframes spin{0%,20%{transform:rotate(0)}50%,80%{transform:rotate(-90deg)}100%{transform:rotate(0)}}"}</style>
       <h2 className="text-2xl font-black">{t("rotate", lang)}</h2>
       <p className="text-white/75">{t("rotateDesc", lang)}</p>

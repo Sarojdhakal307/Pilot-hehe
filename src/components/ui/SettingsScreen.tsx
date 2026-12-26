@@ -54,7 +54,7 @@ export function SettingsScreen({ settings, isTouch, onChange, onBack, onEditLayo
   const setGroupHidden = (g: TouchGroup, hidden: boolean) => setTouch("layout", { ...settings.touch.layout, [g]: { ...settings.touch.layout[g], hidden } });
 
   return (
-    <ScreenFrame title={t("settings", L)} onBack={onBack} backLabel={t("back", L)} wide>
+    <ScreenFrame title={t("settings", L)} icon="settings" onBack={onBack} backLabel={t("back", L)} wide>
       <Tabs<Tab> value={tab} onChange={setTab} tabs={[["graphics", t("graphics", L)], ["audio", t("audio", L)], ["controls", t("controls", L)], ["touch", t("touch", L)], ["display", t("display", L)]]} />
 
       {tab === "graphics" && (

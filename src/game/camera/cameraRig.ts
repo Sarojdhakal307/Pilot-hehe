@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { ViewMode } from "../types";
 import type { HeightField } from "../terrain/heightfield";
-import { clamp, damp, easeInOut, valueNoise } from "../core/math";
+import { DEG, clamp, damp, easeInOut, valueNoise } from "../core/math";
 
 export interface CameraTarget {
   pos: THREE.Vector3;
@@ -46,6 +46,8 @@ export class CameraRig {
   private showHold = 0;
   /** Hangar: turn slowly around the jet on its own. */
   showAuto = true;
+  /** Main-menu backdrop: a slow orbit from just below the jet, framed off-centre, away from the menu. */
+  attract = false;
   /** Reduced-motion setting: far less shake and gentler zoom with speed. */
   reducedMotion = false;
   /** Smoothed look-ahead into turns (chase views), metres at the aim point. */
@@ -66,6 +68,7 @@ export class CameraRig {
     this.fromFov = this.camera.fov;
     this.mode = mode;
     this.showcase = false;
+    this.attract = false;
     this.transT = instant || !this.initialized ? 1 : 0;
     this.cine.timer = 0;
     this.cine.spotTimer = 0;
@@ -179,7 +182,7 @@ export class CameraRig {
       }
       case "cinematic": {
         this.updateCinematic(dt, t, hf);
-        fov = this.cine.flyby ? 38 : 50;
+        fov = this.attract ? 46 : this.cine.flyby ? 38 : 50;
         break;
       }
       case "freelook": {
@@ -237,6 +240,20 @@ export class CameraRig {
 
   private updateCinematic(dt: number, t: CameraTarget, hf: HeightField | null): void {
     const c = this.cine;
+    if (this.attract) {
+      // seen from a little below, the jet sits against sky and the distant skyline instead of a nearby slope;
+      // the aim point is shifted left so the jet lands in the right third, clear of the menu
+      c.angle += dt * 0.11;
+      const r = 38;
+      this.targetPos.set(t.pos.x + Math.cos(c.angle) * r, t.pos.y - 5.5 + Math.sin(c.angle * 0.6) * 1.5, t.pos.z + Math.sin(c.angle) * r);
+      _v.copy(t.pos).sub(this.targetPos).normalize();
+      _v2.crossVectors(_v, WORLD_UP).normalize();
+      const tanH = Math.tan((46 * DEG) / 2) * this.camera.aspect;
+      const shift = Math.min(0.42, tanH * 0.48) * r;
+      _v.copy(t.pos).addScaledVector(_v2, -shift);
+      this.lookAt(this.targetPos, _v, WORLD_UP);
+      return;
+    }
     c.timer += dt;
     if (c.timer > 14) { c.timer = 0; c.flyby = !c.flyby; c.spotTimer = 0; }
     if (c.flyby) {

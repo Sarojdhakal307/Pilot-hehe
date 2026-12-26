@@ -12,7 +12,8 @@ import { CHAPTERS, DIFFICULTIES, DIFFICULTY, TEAMS, TEAM_KILLS, chapterFor, type
 import { ARENAS } from "@/game/combat/arena";
 import { t } from "../i18n";
 import { ScreenFrame } from "./common";
-import { CoursePicker, MEDAL_ICON } from "./race";
+import { CoursePicker, Medal } from "./race";
+import { Icon, type IconName } from "./icons";
 import { formatRaceTime } from "../hud/Hud";
 import { hex, type Me } from "../net/api";
 
@@ -22,11 +23,11 @@ const START_NAMES: Record<StartLocation, string> = {
   kathmandu: "Kathmandu runway", lukla: "Lukla runway", "pokhara-air": "Over Pokhara", "everest-air": "Near Everest",
 };
 
-export const MODE_META: Record<RoomMode, { icon: string; label: string; blurb: string }> = {
-  free: { icon: "🏔", label: "Explore", blurb: "Fly together: share a jet, formate on a friend, talk on the radio." },
-  race: { icon: "🏁", label: "Race", blurb: "Gate-to-gate race. Fastest time wins." },
-  combat: { icon: "⚔", label: "Strike", blurb: `Story missions: squads against waves of ${HOSTILE_FORCE.name} fighters.` },
-  dogfight: { icon: "✈", label: "Dogfight", blurb: `Pilots against pilots: two teams to ${TEAM_KILLS} kills, or everyone for themselves to ${DOGFIGHT_KILLS}.` },
+export const MODE_META: Record<RoomMode, { icon: IconName; label: string; blurb: string }> = {
+  free: { icon: "explore", label: "Explore", blurb: "Fly together: share a jet, formate on a friend, talk on the radio." },
+  race: { icon: "race", label: "Race", blurb: "Gate-to-gate race. Fastest time wins." },
+  combat: { icon: "strike", label: "Strike", blurb: `Story missions: squads against waves of ${HOSTILE_FORCE.name} fighters.` },
+  dogfight: { icon: "dogfight", label: "Dogfight", blurb: `Pilots against pilots: two teams to ${TEAM_KILLS} kills, or everyone for themselves to ${DOGFIGHT_KILLS}.` },
 };
 const MODE_ORDER: RoomMode[] = ["free", "race", "combat", "dogfight"];
 
@@ -81,7 +82,7 @@ function TeamsToggle({ value, onChange }: { value: boolean; onChange: (v: boolea
   return (
     <div className="grid grid-cols-2 gap-2">
       <button type="button" className="btn text-sm" aria-pressed={value} onClick={() => onChange(true)} style={{ borderColor: value ? "var(--accent)" : undefined }}>
-        <span style={{ color: TEAMS[0].css }}>{TEAMS[0].name}</span>&nbsp;vs&nbsp;<span style={{ color: TEAMS[1].css }}>{TEAMS[1].name}</span>
+        <span className="team-name" style={{ ["--team" as string]: TEAMS[0].css }}>{TEAMS[0].name}</span>&nbsp;vs&nbsp;<span className="team-name" style={{ ["--team" as string]: TEAMS[1].css }}>{TEAMS[1].name}</span>
       </button>
       <button type="button" className="btn text-sm" aria-pressed={!value} onClick={() => onChange(false)} style={{ borderColor: !value ? "var(--accent)" : undefined }}>Free-for-all</button>
     </div>
@@ -151,7 +152,7 @@ export function OnlineHub({ settings, me, status, rooms, error, busy, onIdentify
   }, [connected, onRefresh]);
 
   return (
-    <ScreenFrame title={t("multiplayer", L)} onBack={onBack} backLabel={t("back", L)} wide>
+    <ScreenFrame title={t("multiplayer", L)} icon="rooms" onBack={onBack} backLabel={t("back", L)} wide>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <StatusPill status={status} lang={L} />
         {user && (
@@ -181,9 +182,8 @@ export function OnlineHub({ settings, me, status, rooms, error, busy, onIdentify
         <div>
           <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
             {MODE_ORDER.map((m) => (
-              <button key={m} type="button" className="btn flex-col gap-0.5 py-2" aria-pressed={mode === m} onClick={() => setMode(m)}
-                style={{ borderColor: mode === m ? "var(--accent)" : undefined }}>
-                <span className="text-lg">{MODE_META[m].icon}</span>
+              <button key={m} type="button" className="btn flex-col gap-1 py-2" aria-pressed={mode === m} onClick={() => setMode(m)}>
+                <Icon name={MODE_META[m].icon} size={20} />
                 <span className="text-sm font-bold">{MODE_META[m].label}</span>
               </button>
             ))}
@@ -273,7 +273,7 @@ export function ChatBox({ lines, onSend, lang }: { lines: ChatLine[]; onSend: (t
   return (
     <div className="flex min-h-0 flex-col rounded-xl" style={{ background: "var(--panel-2)" }}>
       <div ref={list} className="scroll-y h-40 flex-1 px-3 py-2 text-sm" aria-live="polite">
-        {lines.length === 0 && <p className="field-label">Say hi 👋</p>}
+        {lines.length === 0 && <p className="field-label">No messages yet. Say hi.</p>}
         {lines.map((l) => (
           <p key={l.id} className={l.system ? "field-label italic" : ""}>
             {!l.system && <b style={{ color: hex(l.color) }}>{l.name}: </b>}{l.text}
@@ -302,7 +302,7 @@ export function VoicePanel({ voice, enabled, onToggle, compact = false }: { voic
       <div className="flex items-center gap-2">
         {onToggle && (
           <button type="button" className="btn min-h-0 px-3 py-1.5 text-sm" aria-pressed={enabled} onClick={() => onToggle(!enabled)}
-            style={{ borderColor: enabled ? "var(--good)" : undefined }}>🎙 {enabled ? "Voice on" : "Join voice"}</button>
+            style={{ borderColor: enabled ? "var(--good)" : undefined }}><Icon name="mic" size={16} /> {enabled ? "Voice on" : "Join voice"}</button>
         )}
         <span className="field-label flex-1 text-xs">{micText}</span>
         {st?.tx && <span className="rounded px-1.5 text-[10px] font-black" style={{ background: CH[st.tx][1], color: "#000" }}>TX {CH[st.tx][0]}</span>}
@@ -420,16 +420,16 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
   };
 
   return (
-    <ScreenFrame title={`${MODE_META[room.mode].icon} ${title} · ${room.code}`} wide
+    <ScreenFrame title={`${title} · ${room.code}`} icon={MODE_META[room.mode].icon} wide
       footer={
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn" onClick={onLeave}>← {t("leaveRoom", L)}</button>
           <div className="flex-1" />
           {room.mode === "free" ? (
-            <button type="button" className="btn btn-primary h-12 px-6" onClick={onFly}>✈ {me?.crewOf !== null ? "Climb aboard" : t("takeOff", L)}</button>
+            <button type="button" className="btn btn-primary h-12 px-6" onClick={onFly}><Icon name="play" size={15} /> {me?.crewOf !== null ? "Climb aboard" : t("takeOff", L)}</button>
           ) : isHost ? (
             <button type="button" className="btn btn-primary h-12 px-6" disabled={!allReady || status !== "open"} style={{ opacity: allReady ? 1 : 0.5 }} onClick={onStart}>
-              {battle ? `⚔ Start ${room.mode === "combat" ? (others.length ? "mission" : "solo mission") : "dogfight"}` : `🏁 ${t("startRace", L)}`}{!allReady ? ` (${others.filter((p) => p.ready).length}/${others.length} ready)` : ""}
+              <Icon name="play" size={15} /> {battle ? `Start ${room.mode === "combat" ? (others.length ? "mission" : "solo mission") : "dogfight"}` : t("startRace", L)}{!allReady ? ` (${others.filter((p) => p.ready).length}/${others.length} ready)` : ""}
             </button>
           ) : (
             <button type="button" className="btn btn-primary h-12 px-6" onClick={() => onReady(!me?.ready)}>
@@ -448,11 +448,11 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
         <div className="grid content-start gap-3">
           <div className="flex items-center gap-2">
             <StatusPill status={status} lang={L} />
-            <button type="button" className="btn min-h-0 flex-1 py-2 text-sm" onClick={copy}>🔗 {copied ? t("copied", L) : t("copyLink", L)}</button>
+            <button type="button" className="btn min-h-0 flex-1 py-2 text-sm" onClick={copy}><Icon name="link" size={16} /> {copied ? t("copied", L) : t("copyLink", L)}</button>
           </div>
           {me?.crewOf === null && (
             <button type="button" className="btn min-h-0 justify-between py-2 text-sm" onClick={onHangar}>
-              <span>✈ {AIRCRAFT[settings.aircraft].name} · {SKINS[settings.skin].name}</span><span className="font-bold" style={{ color: "var(--accent-2)" }}>Hangar →</span>
+              <span className="inline-flex items-center gap-2"><Icon name="hangar" size={16} /> {AIRCRAFT[settings.aircraft].name} · {SKINS[settings.skin].name}</span><span className="font-bold" style={{ color: "var(--accent-2)" }}>Hangar →</span>
             </button>
           )}
           <div>
@@ -532,7 +532,7 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
               ) : room.mode === "combat" ? (
                 <>{chapter.waves} waves of <b>{HOSTILE_FORCE.name}</b> fighters over the {ARENAS[room.start].name}, and the <b>{chapter.leader}</b> in the last. Enemies show <b style={{ color: "#ff4a3d" }}>red</b> on the minimap and the HUD; friends <b style={{ color: "#5fb8ff" }}>blue</b>. The nearest target locks by itself: keep it near the nose until LOCK, then fire (<b>K</b>). The gun (<b>J</b>) hits where the small circle sits. Flares <b>X</b>. Two to a jet: the back seat runs the weapons, and <b>Y</b> swaps seats.</>
               ) : teamPlay ? (
-                <><b style={{ color: TEAMS[0].css }}>{TEAMS[0].name}</b> against <b style={{ color: TEAMS[1].css }}>{TEAMS[1].name}</b> over the {ARENAS[room.start].name}: first team to {TEAM_KILLS} kills wins. Teammates are blue and can&apos;t be hit. Lock <b>R</b>, missiles <b>K</b>, gun <b>J</b>, flares <b>X</b>.</>
+                <><b className="team-name" style={{ ["--team" as string]: TEAMS[0].css }}>{TEAMS[0].name}</b> against <b className="team-name" style={{ ["--team" as string]: TEAMS[1].css }}>{TEAMS[1].name}</b> over the {ARENAS[room.start].name}: first team to {TEAM_KILLS} kills wins. Teammates are blue and can&apos;t be hit. Lock <b>R</b>, missiles <b>K</b>, gun <b>J</b>, flares <b>X</b>.</>
               ) : (
                 <>Free-for-all over the {ARENAS[room.start].name}: first jet to {DOGFIGHT_KILLS} kills wins. Lock with <b>R</b>, missiles <b>K</b>, gun <b>J</b>, flares <b>X</b>. Crews share the kills.</>
               )}
@@ -579,7 +579,7 @@ export function BattleResults({ settings, results, victory, mode, waves, start, 
         )}
         {teamKills && (
           <div className="mt-2 text-2xl font-black tabular-nums">
-            <span style={{ color: TEAMS[0].css }}>{TEAMS[0].name} {teamKills[0]}</span> <span className="field-label">–</span> <span style={{ color: TEAMS[1].css }}>{teamKills[1]} {TEAMS[1].name}</span>
+            <span className="team-name" style={{ ["--team" as string]: TEAMS[0].css }}>{TEAMS[0].name} {teamKills[0]}</span> <span className="field-label">–</span> <span className="team-name" style={{ ["--team" as string]: TEAMS[1].css }}>{teamKills[1]} {TEAMS[1].name}</span>
           </div>
         )}
         {mine && <div className="mt-2 text-lg font-bold">{mine.kills} kills · {mine.deaths} losses · {mine.score.toLocaleString()} pts</div>}
@@ -587,7 +587,7 @@ export function BattleResults({ settings, results, victory, mode, waves, start, 
       <ol className="grid gap-1.5">
         {sorted.map((r, i) => (
           <li key={r.slot} className="flex items-center gap-3 rounded-xl px-3 py-2" style={{ background: "var(--panel-2)", outline: r.slot === slot ? "1px solid var(--accent-2)" : undefined }}>
-            <span className="w-8 text-lg font-black">{i < 3 ? MEDAL_ICON[(["gold", "silver", "bronze"] as const)[i]] : i + 1}</span>
+            <span className="w-8 text-lg font-black">{i < 3 ? <Medal kind={(["gold", "silver", "bronze"] as const)[i]} size={20} /> : i + 1}</span>
             <Swatch color={r.team >= 0 ? TEAMS[r.team].color : r.color} size={14} />
             <span className="flex-1 truncate font-semibold">{r.name}{r.jet !== r.slot ? <span className="field-label"> · crew</span> : null}</span>
             <span className="w-24 text-right font-mono text-sm tabular-nums">{r.kills}K / {r.deaths}D</span>
@@ -625,7 +625,7 @@ export function NetResults({ settings, results, slot, isHost, courseName, onRema
       <ol className="grid gap-1.5">
         {results.map((r, i) => (
           <li key={r.slot} className="flex items-center gap-3 rounded-xl px-3 py-2" style={{ background: "var(--panel-2)", outline: r.slot === slot ? "1px solid var(--accent-2)" : undefined }}>
-            <span className="w-8 text-lg font-black">{r.place ? (r.place <= 3 ? MEDAL_ICON[(["gold", "silver", "bronze"] as const)[r.place - 1]] : r.place) : i + 1}</span>
+            <span className="w-8 text-lg font-black">{r.place ? (r.place <= 3 ? <Medal kind={(["gold", "silver", "bronze"] as const)[r.place - 1]} size={20} /> : r.place) : i + 1}</span>
             <Swatch color={r.color} size={14} />
             <span className="flex-1 truncate font-semibold">{r.name}</span>
             <span className="font-mono tabular-nums">{r.timeMs !== null ? formatRaceTime(r.timeMs) : `${t("dnf", L)} · ${r.gates} gates`}</span>

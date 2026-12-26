@@ -148,7 +148,7 @@ export function LeaderboardScreen({ settings, me, onBack }: { settings: Settings
   };
 
   return (
-    <ScreenFrame title={t("leaderboards", L)} onBack={onBack} backLabel={t("back", L)} wide>
+    <ScreenFrame title={t("leaderboards", L)} icon="trophy" onBack={onBack} backLabel={t("back", L)} wide>
       <Tabs<Board> tabs={[...COURSE_IDS.map((id) => [id, COURSES[id].name] as [Board, string]), ["mission", "Explore"]]} value={board} onChange={pick} />
       {isRace && COURSES[board].loop && (
         <div className="mb-3 flex items-center gap-2">

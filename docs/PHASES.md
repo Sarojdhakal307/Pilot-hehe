@@ -644,7 +644,7 @@ Not tested:
 
 ---
 
-## Phase 10: new game modes, one at a time ⏳
+## Phase 10: new game modes, one at a time ✅
 
 Each new mode reuses the existing physics, aircraft, terrain and networking, and has:
 
@@ -995,6 +995,86 @@ Not tested:
 
 - Flown by hand.
 - A missed pass (too high or too fast) in the browser. The unit tests cover the limits.
+
+### 6. Extreme Weather Survival ✅
+
+Flag `storm`, now on by default. Solo. The lightning is random per attempt, so online play would need the server to own the storm and the strikes. That waits.
+
+- **Routes** (`src/game/challenge/storm.ts`): five checkpoints each, from the start to clear air beyond the storm.
+
+  | Route | Checkpoints |
+  |---|---|
+  | Valley Thunderstorm | Budhanilkantha, Sankhu, Godavari, Kirtipur, Nagarjun |
+  | Monsoon Front | Dhading, Trishuli, Kakani, Thankot, Kirtipur |
+  | Khumbu Blizzard | Lobuche, Dingboche, Tengboche, Namche, Lukla (down the valley) |
+
+  - Each checkpoint's height is 230 m over the highest ground in a 600 m wide band along the legs either side, so the straight line between checkpoints clears the terrain by construction.
+  - The original design ended with a landing. It was dropped because the last leg into the Kathmandu and Lukla approaches cuts the ridges (and Khumbu had no flyable entry at all). Search & Rescue already ends in a landing.
+- **The storm:**
+  - Fog, snow and camera shake everywhere, at the level's strength, plus gusts that push the jet.
+  - **Storm cells**, dark cloud towers in the middle of legs spread along the route. Inside a cell the fog, snow, shake and gusts grow (gusts up to 2.5×), and lightning strikes the jet. The strike chance grows with the square of the depth into the cell, with at least 1.5 s between strikes.
+  - Each strike flashes the screen, cracks thunder, lights the cell and costs airframe. At 0% airframe the attempt fails: "Lost to the storm".
+  - Distant lightning flashes in the cells every few seconds, and its thunder follows a second or more later.
+
+  | | Cadet | Pilot | Ace |
+  |---|---|---|---|
+  | Storm cells | 2 | 3 | 4 |
+  | Cell radius (at most 30% of its leg) | 900 m | 1,100 m | 1,300 m |
+  | Damage per strike | 20% | 25% | 30% |
+  | Expected damage, straight through a cell's middle at 600 km/h | 18% | 42% | 88% |
+  | Fog / snow / shake | 0.15 / 0.35 / 0.2 | 0.25 / 0.6 / 0.35 | 0.35 / 0.9 / 0.5 |
+  | Gusts | 0.8 m/s² | 1.3 | 1.9 |
+  | Checkpoint counts within | 320 m | 240 m | 180 m |
+  | Time limit | 6 min | 6 min | 5 min |
+
+- **Score** out of 10,000:
+  - Checkpoints, 5,000.
+  - Airframe, 3,000, less for damage.
+  - Time, 2,000: full at par, nothing at twice par. Par is the route length at 600 km/h plus 20 s.
+  - Running out of time or losing the jet fails the attempt.
+- **HUD:**
+  - The panel shows the next checkpoint, its distance, and whether to climb, descend or hold to its height.
+  - The status line shows the airframe percentage.
+  - Cues: "STORM CELL · GET OUT", strike and checkpoint calls.
+  - The checkpoints are drawn with the challenge hoops.
+- **Visuals:** 16 cloud puffs per cell in one instanced draw for all cells, dark at the bottom and lighter at the top.
+- **Shared HUD fix:** the challenge status line now sits on the same dark pill as the cue. Over fog or snow it was hard to read in every challenge.
+- **Tests:**
+  - Every leg clears the ground by more than 200 m and is less steep than 20°.
+  - No checkpoint is inside a cell.
+  - Par fits inside 60% of the time limit.
+  - Expected strikes per crossing: under one on Cadet, under 60% damage on Pilot, and on Ace at least 1.5× Pilot.
+
+Measured (local production build):
+
+- **The whole attempt in the real game.** A rail driver flies to each checkpoint at 414 km/h, keeping 130 m over the ground ahead. It can fly straight through the cells, or around them, rebuilding their positions from the checkpoints. The lightning is random, so the results vary between runs.
+
+  | Run | Size | Result |
+  |---|---|---|
+  | Valley Thunderstorm Cadet, round the cells | 1280×720 | 10,000: no strikes |
+  | Monsoon Front Pilot, straight through | 844×390 | 8,500 twice: two strikes, 50% damage |
+  | Khumbu Blizzard Ace, round the cells | 640×360 | 9,100: one strike in the narrow valleys |
+  | Khumbu Blizzard Ace, straight through (first tuning) | 640×360 | Lost to the storm: four strikes |
+
+  - The first tuning lost the jet on one straight pass on Pilot as well. That was too harsh, so the strike rate changed to the depth-squared rule.
+  - 55–60 fps throughout, and no page errors.
+- **UX audit** (now covering the Extreme Weather briefing): 0 failures and 0 warnings at all three sizes in the dark, light and high-contrast themes.
+- **Performance**, interleaved with the Search & Rescue build, GPU idle (2.5–4%):
+
+  | | Search & Rescue | Extreme Weather |
+  |---|---|---|
+  | Frame rate, Low / High | 60.1 / 59.9–60.0 fps | 60.0–60.1 / 59.1–60.1 fps |
+  | p99 frame time | 17.1–17.2 ms | 17.0–17.3 ms (one run 33.2 ms) |
+  | JS | 479 KB | 482 KB |
+
+  One High run of the new build had a single long task (53 ms) and eight frames over 33 ms. It did not repeat in four more interleaved High runs (17.0–17.3 ms p99 for both builds), so it is treated as a one-off.
+
+Not tested:
+
+- Flown by hand.
+- How much the gusts and fog slow down real players compared with par.
+
+All six Phase 10 modes are done and behind their own flags, now all on.
 
 ---
 

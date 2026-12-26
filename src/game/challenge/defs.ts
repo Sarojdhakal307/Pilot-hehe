@@ -3,8 +3,8 @@
 import { MEDAL_AT, type Medal } from "../landing/landing";
 import type { FlagName } from "../flags";
 
-export type ChallengeKind = "airshow" | "formation" | "trials" | "rescue";
-export const CHALLENGE_KINDS: ChallengeKind[] = ["airshow", "formation", "trials", "rescue"];
+export type ChallengeKind = "airshow" | "formation" | "trials" | "rescue" | "storm";
+export const CHALLENGE_KINDS: ChallengeKind[] = ["airshow", "formation", "trials", "rescue", "storm"];
 export type ChallengeDifficulty = "cadet" | "pilot" | "ace";
 export const CHALLENGE_DIFFICULTIES: ChallengeDifficulty[] = ["cadet", "pilot", "ace"];
 
@@ -161,7 +161,38 @@ export const CHALLENGES: Record<ChallengeKind, ChallengeDef> = {
     ],
     failText: { ...COMMON_FAIL, quit: "Called off the search", offbase: "Landed away from base" },
   },
+  storm: {
+    kind: "storm", name: "Extreme Weather Survival", line: "Fly the checkpoints through a storm", icon: "storm", color: "#8fa6ff",
+    flag: "storm",
+    intro: "A storm has closed in. Fly the checkpoints out through fog, snow and rough air. The dark towers are storm cells: inside them the air is violent and lightning strikes the jet. Too many strikes and the jet is lost.",
+    how: (d) => [
+      "The marker points at the next checkpoint, and the panel says how high it is. Climb or descend early: the fog hides the ground.",
+      "Go round the dark storm cells. The deeper in you are, the more often lightning strikes.",
+      `Each strike costs ${STORM_HOW[d].damage}% of the airframe. At 0% the jet is lost.`,
+      "Gusts push the jet about: fly a little faster than usual and keep the wings level.",
+      ...(d === "ace" ? ["On Ace there are more cells and they are bigger: plan the way round before you reach them."] : []),
+    ],
+    variants: [
+      { id: "valley", name: "Valley Thunderstorm", blurb: "A thunderstorm over the Kathmandu Valley, round the rim from Budhanilkantha.", tips: ["The valley rim is the lowest ground: go round cells over the city.", "The checkpoints are over the hills: watch the height on the panel."] },
+      { id: "monsoon", name: "Monsoon Front", blurb: "From Dhading through the Trishuli hills into the valley, ahead of the monsoon.", tips: ["Long legs: the cells sit in the middle of them, so turn away early.", "The front is wet and low: the fog is thickest in the cells."] },
+      { id: "khumbu", name: "Khumbu Blizzard", blurb: "Down the Everest valleys from Lobuche to Lukla in a blizzard.", tips: ["Thin, cold air up high: the jet is slow to answer.", "The valleys are narrow: there is little room to go round a cell."] },
+    ],
+    levels: {
+      cadet: { name: "Cadet", blurb: "Two storm cells, light snow, gentle gusts, wide checkpoints.", timeLimit: 360 },
+      pilot: { name: "Pilot", blurb: "Three cells, thicker fog and snow, stronger gusts.", timeLimit: 360 },
+      ace: { name: "Ace", blurb: "Four big cells, heavy snow, violent gusts, tight checkpoints.", timeLimit: 300 },
+    },
+    objectives: () => [
+      "Fly through every checkpoint in order",
+      "Keep the airframe in one piece: avoid the storm cells",
+      "Get out of the storm inside the par time",
+    ],
+    failText: { ...COMMON_FAIL, quit: "Turned back", storm: "Lost to the storm" },
+  },
 };
+
+/** Extreme Weather Survival: airframe damage per lightning strike (%). */
+export const STORM_HOW: Record<ChallengeDifficulty, { damage: number }> = { cadet: { damage: 20 }, pilot: { damage: 25 }, ace: { damage: 30 } };
 
 /** Search & Rescue: a pass finds a survivor within `radius` m, under `agl` m above the site and `speed` km/h. */
 export const RESCUE_HOW: Record<ChallengeDifficulty, { radius: number; agl: number; speed: number }> = {

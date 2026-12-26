@@ -26,7 +26,7 @@ export function ChallengeOverlay() {
       <div data-ch="cue" className="absolute left-1/2 top-[62px] -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-0.5 text-xs font-black tracking-wider"
         style={{ display: "none", background: "rgba(0,0,0,0.4)", textShadow: "0 1px 2px #000" }} />
       <div className="hud-compact safe-b absolute bottom-[26px] left-1/2 -translate-x-1/2">
-        <div data-ch="status" className="whitespace-nowrap text-xs font-black tabular-nums" style={{ textShadow: "0 1px 2px #000" }} />
+        <div data-ch="status" className="whitespace-nowrap rounded-full px-3 py-0.5 text-xs font-black tabular-nums" style={{ background: "rgba(0,0,0,0.4)", textShadow: "0 1px 2px #000" }} />
       </div>
     </div>
   );

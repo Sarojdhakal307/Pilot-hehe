@@ -1,0 +1,342 @@
+# Himal Jet development phases
+
+This file is the roadmap for upgrading Himal Jet. Work goes one phase at a time, and each phase is approved before it starts.
+
+## Priorities
+
+All phases follow this order of importance (set on 2026-12-26):
+
+1. Smooth, responsive gameplay and steady frame pacing.
+2. Fast loading.
+3. Low server CPU, bandwidth and storage.
+4. Maintainable code.
+5. Visual quality.
+6. New features.
+
+Rules that apply to every phase:
+
+- **Client first.** Rendering, procedural aircraft and paints, effects, synthesised audio, solo modes and replays run in the browser.
+- **Lean server.** The server only handles accounts, rooms, sync, anti-cheat validation, results and leaderboards. Anti-cheat checks are never weakened to save CPU.
+- **Small storage.** Store ids, small settings, records and progress. Never store generated textures, meshes, replays or screenshots on the server.
+- **Real terrain stays.** Real elevation data, true summit heights, the current distance compression, landmarks, courses and campaign locations are not changed.
+- **Offline play is not required.** The game needs a connection to load. After that, solo play runs entirely in the browser.
+- **Hide unfinished work.** Unfinished features stay behind a feature flag and are not shown to players.
+
+## Checklist after every phase
+
+- Run the unit tests (`pnpm test`), lint and typecheck. Run the production build (`pnpm build`).
+- Run the production build in a browser on desktop and on an emulated phone, with no console errors.
+- Run a multiplayer room with 8 simulated players and record bandwidth and server CPU.
+- Check that old saves and settings still load.
+- Measure load time, the longest main-thread block, and in-flight fps for each quality tier. Measure before and after, with the GPU idle: close other 3D tabs first, because they skew the numbers.
+- Report measured numbers separately from targets.
+- Write down what was not tested, such as real phones, gamepads or voice chat.
+
+Status key: ✅ done · 🔜 next · ⏳ planned · 💤 deferred
+
+---
+
+## Phase 1: performance baseline and quick wins ✅
+
+Commit `d2f714c`.
+
+Baseline measurements (Windows laptop with an MX350 GPU, 720p, GPU idle):
+
+| Measure | Result |
+|---|---|
+| In flight (Low to Ultra) | Steady 60 fps, no frames over 33 ms |
+| In flight (Cinematic) | 51.6 fps on average |
+| JavaScript per frame | About 2 ms; the game is limited by the GPU, not the CPU |
+| First download | 2.3 MB: 1.9 MB terrain, 418 KB code |
+| Bandwidth, 8-player room, per player | 9.4–10.4 KB/s down and 2.3 KB/s up; about 17 KB/s down in Strike |
+| Server CPU, 8-player room | 1.3–2.7% of one core |
+
+Changes:
+
+- **Shader warm-up.** Shaders now compile in the background during loading. The longest freeze while loading went from about 1.95 s to about 0.37 s. Total load time is unchanged at 3.0–4.7 s.
+- **Service worker.** It is now a small file that only deletes old caches; the offline copy is gone.
+  - First visit: the terrain downloads once instead of twice, and 27 requests are made instead of 44.
+  - Returning players: their old 3.5 MB offline cache is cleared.
+- **Broadcasts.** Room messages are converted to JSON once per room instead of once per player.
+
+Found during this phase, left for later:
+
+- On phone screens, waypoint labels overlap the minimap. Fix in Phase 2.
+- One test machine can't load several rooms at once, because the per-IP connection limit blocks it. Fix in Phase 11.
+
+---
+
+## Phase 2: flight feel and HUD readability 🔜
+
+**Goal:** the first minute of flying feels good on every device.
+
+Scope:
+
+- Three assist levels: Arcade, Assisted and Simulation.
+  - Arcade and Assisted add auto-trim, stall protection and turn coordination.
+  - Simulation keeps today's raw handling.
+  - In competitive modes, everyone flies on the same physics, so assists can't become an unfair advantage.
+- Chase-camera smoothing at high speed and in hard turns. Respects the reduced-motion setting.
+- HUD readability:
+  - Fix the waypoint-label and minimap overlap on phones.
+  - Add a text-size setting.
+  - Check contrast in the colour-blind mode.
+  - Make labels avoid each other.
+- Mobile controls: tune joystick dead-zones and response curves; check touch target sizes.
+
+Server impact: none.
+
+Done when:
+
+- Assist modes are tested in each game mode.
+- On phones, no HUD element overlaps another at 360×640 or 844×390.
+- Frame pacing is no worse than in Phase 1.
+
+---
+
+## Phase 3: audio ⏳
+
+**Goal:** sound that follows throttle and flight, all synthesised in the browser with no audio files.
+
+Scope:
+
+- Layered engine sound that follows RPM and throttle.
+- An afterburner layer.
+- Wind that rises with speed.
+- Buffeting at high angles of attack.
+- Gear, runway-contact and touchdown sounds.
+- Thunder and rain where the weather has them.
+- Separate volume sliders, building on the existing master, engine, effects and music sliders.
+- Important cues (missile warning, stall, pull-up) always stay audible.
+- Audio starts only after the first click or tap, as browsers require.
+
+Server impact: none.
+
+Done when:
+
+- Every sound reacts to its input.
+- Audio adds no stutter.
+- Every slider works.
+
+---
+
+## Phase 4: code foundations ⏳
+
+**Goal:** new modes can be added without making `engine.ts` (about 2,100 lines) harder to maintain.
+
+Scope:
+
+- A mode-module interface: setup, update, HUD data, results and teardown. Move Explore, Race, Strike and Dogfight onto it with no change in behaviour.
+- Feature flags for unfinished features.
+- Save format version 2, with a migration from version 1 that has a test.
+- Compile shaders again when the quality tier changes, so switching tiers doesn't stutter.
+
+Server impact: none.
+
+Done when:
+
+- All existing tests pass unchanged.
+- All four modes play the same as before.
+- Old saves migrate correctly.
+
+---
+
+## Phase 5: admin dashboard and analytics ⏳
+
+**Goal:** see how people actually play: who is active, which modes and features they use, where they drop off, and how the game performs on their devices. The numbers then decide what to build next.
+
+What gets recorded (events, not video or screen capture):
+
+- **Sessions:** start and end, length, device type (desktop, phone or tablet), browser, language, and guest or registered.
+- **Feature use:** which modes are played; hangar opened; aircraft and paint chosen; paint customiser used; settings changed; tutorial finished or skipped; multiplayer room created, joined or left; voice switched on; crew and formation used.
+- **Drop-off points:** loading finished → menu → first flight → takeoff → first landmark or gate. This shows where new players give up.
+- **Performance:** load time, the quality tier chosen, frame-rate bands (60+, 30–60, under 30), and whether the game stepped quality down on its own.
+- **Errors:** JavaScript errors and lost WebGL contexts, with counts and the message only.
+
+Keeping it lean, per the priorities:
+
+- The browser keeps events in memory and sends them in one small batch about once a minute, or when the tab closes (`navigator.sendBeacon`). Nothing is sent while flying.
+- The server has one endpoint. It only accepts known event names, enforces a size and rate limit, and never trusts the payload for anything competitive.
+- Storage:
+  - Detailed events are kept for 30 days.
+  - They are then summarised into daily totals, which are tiny and kept long-term.
+  - No new database polling: the dashboard reads the totals when an admin opens it.
+- Live view: current rooms and players come straight from the game server's memory, so no database is needed.
+
+The dashboard (`/admin`):
+
+- **Overview:**
+  - daily, weekly and monthly active players
+  - new versus returning players
+  - sessions and average session length
+  - players online now
+- **Modes and features:**
+  - plays per mode
+  - most-used aircraft and paints
+  - how often each feature is used
+  - which settings players change
+- **Drop-off chart:** the onboarding steps above, as a funnel.
+- **Live:** open rooms, the mode in each, player counts, and room age.
+- **Performance:** load times and fps bands, by device and quality tier.
+- **Errors:** the most frequent errors, with counts and when each was first and last seen.
+- **Player lookup** (registered players only):
+  - profile, recent sessions, modes played and records
+  - guests appear only in totals
+- **Moderation:** basic tools only, such as reviewing a player and removing a leaderboard entry. Full reporting stays deferred.
+
+Privacy and security:
+
+- Only admin accounts can open `/admin`. This is checked on the server for every request, not just in the menu.
+- The page isn't indexed by search engines.
+- Every admin action is logged.
+- No IP addresses or precise locations are stored. At most, a country derived from the request.
+- The privacy page says what is collected.
+- A setting lets players turn analytics off. "Do Not Track" is respected.
+
+Server impact: small. One batched request per player per minute, plus one small table with daily summaries.
+
+Done when:
+
+- The dashboard shows real data from a test session.
+- Non-admins get "403 Forbidden" on every admin route.
+- Turning analytics off stops all sending.
+- Old events are summarised and deleted after 30 days.
+- Gameplay frame pacing doesn't change.
+
+---
+
+## Phase 6: pilot progression ⏳
+
+**Goal:** reward exploring, precise flying, racing, cooperation and campaign progress, with no pay-to-win.
+
+Scope:
+
+- XP, levels and ranks.
+- Achievements.
+- A discovery passport for landmarks and summits.
+- Flight hours and personal records.
+- Cosmetic rewards: profile banners, callsign titles, badges and paints.
+
+Storage:
+
+- Progress is worked out in the browser and saved locally.
+- Registered players also sync a compact summary to the server.
+- The server only accepts progress from online play that it has validated.
+
+Server impact: small. Database tables are added without changing existing ones, and there is no extra traffic during flight.
+
+Done when:
+
+- Guest progress and registered-player progress both migrate.
+- The server rejects faked progress.
+
+---
+
+## Phase 7: results screens and race upgrades ⏳
+
+**Goal:** a satisfying end to every flight, and more reasons to race again.
+
+Scope:
+
+- Results screens for every mode, showing:
+  - score, duration, top speed and distance
+  - discoveries, finishing place and medal
+  - records broken, XP earned and achievements
+- Quick actions on the results screen: play again, next race or mission, view replay, customise aircraft.
+- Race upgrades:
+  - split times at checkpoints
+  - a clean-flight bonus
+  - ghost racing against your personal best, with ghosts stored only in your browser
+
+Server impact: none beyond the existing results checks.
+
+---
+
+## Phase 8: replay and photo mode ⏳
+
+**Goal:** watch, film and photograph flights.
+
+Scope:
+
+- Replays build on the existing replay buffer, stored in the browser with a size limit. Replays record compact state and events, not video.
+- Playback controls: timeline, pause, playback speed and slow motion.
+- Cameras: free camera, tracking, flyby and formation.
+- A HUD on/off toggle.
+- Photo mode only: depth of field, motion blur and colour grading.
+- Screenshots generated in the browser.
+
+Server impact: none. Replays and screenshots never go to the server.
+
+Done when:
+
+- Recording costs under 0.2 ms per frame.
+- Storage stays within the limit.
+
+---
+
+## Phase 9: new game modes, one at a time ⏳
+
+Each new mode reuses the existing physics, aircraft, terrain and networking, and has:
+
+- objectives, an introduction or tutorial, scoring and difficulty levels
+- a results screen
+- solo play, plus multiplayer where it makes sense
+
+Order:
+
+1. Landing Challenge (reuses the most existing code)
+2. Aerobatic Airshow
+3. Formation Challenge (builds on the formation autopilot)
+4. Sky Trials
+5. Search & Rescue
+6. Extreme Weather Survival
+
+Each mode ships behind a feature flag until it is complete.
+
+---
+
+## Phase 10: world detail ⏳
+
+**Goal:** a more alive Himalaya without touching the real heights.
+
+Scope:
+
+- Generated in the browser from fixed seeds, so every player sees the same world:
+  - forests, terraced fields, villages and monasteries
+  - mountain airfields and airport lighting
+  - cloud shadows and seasonal snow
+- Each detail layer is enabled per quality tier and stays within memory limits.
+- Collision heights and landmark positions don't change.
+- Fictional detail stays visually separate from real geography.
+
+Server impact: none.
+
+Done when: every tier keeps its Phase 1 frame pacing.
+
+---
+
+## Phase 11: network efficiency (only if measurements justify it) ⏳
+
+Scope:
+
+- A multi-room load test run from several addresses, to measure server capacity per CPU core.
+- Only if bandwidth or CPU turns out to matter:
+  - a binary or more tightly packed snapshot format
+  - sending distant jets less often
+  - a measured trial of WebSocket compression
+
+Done when: any change saves a measured amount and the competitive checks stay as strict.
+
+---
+
+## Deferred 💤
+
+These need new backend work, moderation or external assets. They wait until the phases above are done:
+
+- A friends list, squadrons and squadron leaderboards.
+- Full reporting and moderation tools (beyond basic mute and block, and the basic admin tools in Phase 5).
+- Sharing replays with other players.
+- Daily and weekly challenges, which need server time.
+- Music, radio voices and recorded engine sound, which need licensed or commissioned audio.
+- Ambient civilian air traffic, waterfalls and bridges, which cost a lot for what they add.
+- More real-world aircraft models. Only the slots for them exist now; they would be added through the aircraft registry.

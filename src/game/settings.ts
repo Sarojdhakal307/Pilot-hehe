@@ -1,10 +1,10 @@
 import type { Action, Settings } from "./types";
-import { VIEW_MODES, WORLD_THEMES } from "./types";
+import { VIEW_MODES, WORLD_THEMES, GRADE_IDS } from "./types";
 import { AIRCRAFT_IDS, SKIN_IDS } from "./aircraft/catalog";
 
 export const DEFAULT_BINDINGS: Record<Action, string[]> = {
-  pitchUp: ["KeyS", "ArrowDown"],
-  pitchDown: ["KeyW", "ArrowUp"],
+  pitchUp: ["KeyW", "ArrowDown"],
+  pitchDown: ["KeyS", "ArrowUp"],
   rollLeft: ["KeyA", "ArrowLeft"],
   rollRight: ["KeyD", "ArrowRight"],
   yawLeft: ["KeyQ"],
@@ -41,6 +41,7 @@ export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
     quality: "auto",
     bloom: !isTouch,
     motionBlur: false,
+    grade: "natural",
     showFps: false,
     volume: { master: 0.8, engine: 0.8, effects: 0.9, music: 0.35 },
     muted: false,
@@ -105,7 +106,7 @@ export function sanitize<T>(defaults: T, stored: unknown): T {
 }
 
 const ENUMS: Partial<Record<keyof Settings, readonly string[]>> = {
-  quality: ["auto", "low", "medium", "high"],
+  quality: ["auto", "low", "medium", "high", "ultra", "cinematic"],
   view: VIEW_MODES,
   worldTheme: WORLD_THEMES,
   uiTheme: ["nepal", "dark", "light", "contrast"],
@@ -116,6 +117,7 @@ const ENUMS: Partial<Record<keyof Settings, readonly string[]>> = {
   controlScheme: ["auto", "keyboard", "touch"],
   aircraft: AIRCRAFT_IDS,
   skin: SKIN_IDS,
+  grade: GRADE_IDS,
 };
 
 /** sanitize() plus enum checks, so an unknown stored value falls back to its default. */
@@ -124,6 +126,12 @@ export function sanitizeSettings(defaults: Settings, stored: unknown): Settings 
   const rec = s as unknown as Record<string, unknown>;
   for (const [k, allowed] of Object.entries(ENUMS)) {
     if (!allowed!.includes(rec[k] as string)) rec[k] = (defaults as unknown as Record<string, unknown>)[k];
+  }
+  // W/S were swapped in the defaults: move players still on the old default pair to the new one.
+  const b = s.bindings;
+  if (b.pitchUp?.join() === "KeyS,ArrowDown" && b.pitchDown?.join() === "KeyW,ArrowUp") {
+    b.pitchUp = [...DEFAULT_BINDINGS.pitchUp];
+    b.pitchDown = [...DEFAULT_BINDINGS.pitchDown];
   }
   if (!["joystick", "drag", "tilt"].includes(s.touch.steer)) s.touch.steer = defaults.touch.steer;
   if (!["kmh", "mph"].includes(s.units.speed)) s.units.speed = "kmh";

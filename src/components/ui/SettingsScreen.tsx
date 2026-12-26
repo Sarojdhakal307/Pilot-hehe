@@ -60,10 +60,13 @@ export function SettingsScreen({ settings, isTouch, onChange, onBack, onEditLayo
       {tab === "graphics" && (
         <div>
           <Row label="Graphics quality" hint="Auto watches the frame rate and adjusts resolution and detail.">
-            <Select label="Quality" value={settings.quality} onChange={(v) => set("quality", v)} options={[["auto", "Auto"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]]} />
+            <Select label="Quality" value={settings.quality} onChange={(v) => set("quality", v)} options={[["auto", "Auto"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["ultra", "Ultra"], ["cinematic", "Cinematic (strong GPUs)"]]} />
           </Row>
-          <Row label="Bloom & sun glow" hint="Used on High quality."><Toggle label="Bloom" checked={settings.bloom} onChange={(v) => set("bloom", v)} /></Row>
-          <Row label="Motion blur at speed" hint="Used on High quality."><Toggle label="Motion blur" checked={settings.motionBlur} onChange={(v) => set("motionBlur", v)} /></Row>
+          <Row label="Bloom & sun glow" hint="Used on High quality and above."><Toggle label="Bloom" checked={settings.bloom} onChange={(v) => set("bloom", v)} /></Row>
+          <Row label="Colour grade" hint="The film look on High quality and above.">
+            <Select label="Colour grade" value={settings.grade} onChange={(v) => set("grade", v)} options={[["natural", "Photorealistic"], ["military", "Cinematic military"], ["golden", "Golden hour"], ["cold", "Cold high altitude"], ["storm", "Stormy"], ["night", "Night operations"]]} />
+          </Row>
+          <Row label="Motion blur at speed" hint="Used on High quality and above."><Toggle label="Motion blur" checked={settings.motionBlur} onChange={(v) => set("motionBlur", v)} /></Row>
           <Row label="Show FPS"><Toggle label="Show FPS" checked={settings.showFps} onChange={(v) => set("showFps", v)} /></Row>
         </div>
       )}
@@ -93,7 +96,7 @@ export function SettingsScreen({ settings, isTouch, onChange, onBack, onEditLayo
           <Row label="Control layout" hint="Auto picks touch or keyboard for this device.">
             <Select label="Control layout" value={settings.controlScheme} onChange={(v) => set("controlScheme", v)} options={[["auto", "Auto"], ["keyboard", "Keyboard / mouse"], ["touch", "Touch"]]} />
           </Row>
-          <Row label="Invert Y (pitch)" hint="Off: pull back / S raises the nose, like a real stick."><Toggle label="Invert Y" checked={settings.invertY} onChange={(v) => set("invertY", v)} /></Row>
+          <Row label="Invert Y (pitch)" hint="Off: pull back on the stick raises the nose, like a real jet."><Toggle label="Invert Y" checked={settings.invertY} onChange={(v) => set("invertY", v)} /></Row>
           {(["pitch", "roll", "yaw"] as const).map((k) => (
             <Row key={k} label={`${k[0].toUpperCase() + k.slice(1)} sensitivity`}>
               <Slider label={`${k} sensitivity`} min={0.4} max={1.6} value={settings.sensitivity[k]} onChange={(v) => set("sensitivity", { ...settings.sensitivity, [k]: v })} format={(v) => `${v.toFixed(2)}×`} />

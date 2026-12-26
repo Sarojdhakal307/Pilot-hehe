@@ -3,6 +3,8 @@ import type { WorldThemeId } from "../types";
 import { themeParams, blendThemes, cloneTheme, baseTheme, type ThemeParams } from "../world/themes";
 import { DEG } from "../core/math";
 
+const _c = new THREE.Color(), _c2 = new THREE.Color();
+
 /**
  * Owns the time-of-day/weather state. Its uniforms are shared by reference with every custom
  * material, so one write per frame updates terrain, sky, clouds and water together.
@@ -28,6 +30,8 @@ export class Environment {
     uCloudColor: { value: new THREE.Color() },
     /** Cloud coverage 0..1 (drifting cloud shadows on the ground). */
     uCloudCover: { value: 0.5 },
+    /** 0..1 while the camera is inside a cloud (whites out the sky, fog closes in). */
+    uInCloud: { value: 0 },
   };
   readonly sunLight = new THREE.DirectionalLight(0xffffff, 1);
   readonly hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
@@ -104,6 +108,25 @@ export class Environment {
     this.hemiLight.intensity = 1.6;
     this.fog.color.setRGB(p.fogColor[0], p.fogColor[1], p.fogColor[2]);
     this.fog.density = p.fogDensity * 1.2;
+  }
+
+  /**
+   * Inside a cloud: fog closes in to a few hundred metres in the cloud's own lit colour. Applied
+   * after update() each frame, on top of the theme's fog.
+   */
+  applyCloudImmersion(k: number, camY: number): void {
+    const u = this.uniforms;
+    u.uInCloud.value = k;
+    if (k <= 0.001) return;
+    const p = this.params;
+    _c.setRGB(p.cloudColor[0], p.cloudColor[1], p.cloudColor[2])
+      .multiply(_c2.setRGB(p.sunColor[0] * 0.32 + p.ambSky[0] * 0.75, p.sunColor[1] * 0.32 + p.ambSky[1] * 0.75, p.sunColor[2] * 0.32 + p.ambSky[2] * 0.75));
+    u.uFogColor.value.lerp(_c, k);
+    // the height-fog integral thins with altitude; undo that so cloud fog is the same at any height
+    const want = 2.6e-3 * k;
+    u.uFogDensity.value = Math.max(u.uFogDensity.value, want / Math.exp(-Math.max(camY, 0) * p.fogFalloff));
+    this.fog.color.copy(u.uFogColor.value);
+    this.fog.density = Math.max(this.fog.density, 1.6e-3 * k);
   }
 
   /** Places the directional light relative to a focus point (only direction matters without shadow maps). */

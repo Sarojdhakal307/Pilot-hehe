@@ -271,6 +271,10 @@ export default function Guide() {
                 <p>Quality is set to Auto and lowers itself when the frame rate drops. Settings → Graphics lets you force Low and turn off bloom.</p>
               </details>
               <details className="site-faq">
+                <summary>How do I get the best-looking picture?</summary>
+                <p>On a strong computer, pick Ultra or Cinematic in Settings → Graphics. Cinematic renders above your screen&apos;s resolution and draws the farthest terrain. From High upward you also get heat shimmer behind the engines, sun shafts and a choice of colour grade: Photorealistic, Cinematic military, Golden hour, Cold high altitude, Stormy or Night operations. Auto never switches to Cinematic by itself.</p>
+              </details>
+              <details className="site-faq">
                 <summary>My friends can&apos;t hear me.</summary>
                 <p>Check that the browser has microphone permission and that voice is on for both of you. The comms panel shows each person&apos;s link. A relay server handles strict office or mobile networks, so give it a few seconds to connect.</p>
               </details>

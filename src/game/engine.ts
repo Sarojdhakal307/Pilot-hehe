@@ -10,6 +10,7 @@ import { HeightField, applyFlatZones } from "./terrain/heightfield";
 import { TerrainSystem } from "./terrain/chunks";
 import { createTerrainMaterials, MAX_CITIES } from "./terrain/material";
 import { Environment } from "./effects/environment";
+import type { ThemeParams } from "./world/themes";
 import { createNoiseTexture } from "./effects/noiseTexture";
 import { Sky } from "./effects/sky";
 import { Clouds, SnowPlumes, createPuffTexture } from "./effects/clouds";
@@ -121,6 +122,7 @@ type State = "loading" | "attract" | "playing" | "paused" | "crashed" | "ended" 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _euler = new THREE.Euler(0, 0, 0, "YXZ");
 const _up = new THREE.Vector3(), _right = new THREE.Vector3(), _fwd = new THREE.Vector3();
 const _cv = new THREE.Vector3();
+const _vaporLight = new THREE.Color(), _vaporAmb = new THREE.Color();
 const _state: StateTuple = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
 const _pose: Pose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, speed: 0, throttle: 0, flags: 0 };
 const _vel = { x: 0, y: 0, z: 0 };
@@ -164,6 +166,8 @@ export class Engine {
   private trailL!: Trail;
   private trailR!: Trail;
   private contrail!: Trail;
+  /** Smoothed cloud immersion of the camera, 0..1. */
+  private cloudK = 0;
   private trees!: Trees;
   private cityLights: CityLights | null = null;
   private runwayFx: Runways | null = null;
@@ -418,8 +422,9 @@ export class Engine {
     this.remoteExplosion = new Explosion(this.env, puff, 160);
     this.snow = new Snowfall(this.env);
     this.speedLines = new SpeedLines(this.env);
-    this.trailL = new Trail(70, 0.35, 1.6, 0xffffff);
-    this.trailR = new Trail(70, 0.35, 1.6, 0xffffff);
+    // vortex cores: thin camera-facing tubes that only spread a little before fading
+    this.trailL = new Trail(80, 0.24, 1.5, 0xffffff, 0.03, 2.2, true);
+    this.trailR = new Trail(80, 0.24, 1.5, 0xffffff, 0.03, 2.2, true);
     this.contrail = new Trail(120, 1.2, 6, 0xf4f6fa, 0.08);
     this.trees = new Trees(tier.trees);
     this.cityLights = new CityLights(this.env, hf, cities, tier.villages);
@@ -453,6 +458,7 @@ export class Engine {
     if (this.post) {
       this.post.bloom = s.bloom ? this.env.params.bloom : 0;
       this.post.blur = 0;
+      this.post.setGrade(s.grade);
     }
     if (s.worldTheme !== this.env.theme) this.env.setTheme(s.worldTheme);
     if (s.aircraft !== prev.aircraft || s.skin !== prev.skin) {
@@ -471,6 +477,7 @@ export class Engine {
     this.env.uniforms.uFar.value = tier.far;
     if (tier.postfx && !this.post && this.renderer) {
       this.post = new PostFX(this.renderer, tier.msaa);
+      this.post.setGrade(this.settings.grade);
     } else if (!tier.postfx && this.post) {
       this.post.dispose();
       this.post = null;
@@ -486,8 +493,11 @@ export class Engine {
     const w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight);
     this.viewport.w = w;
     this.viewport.h = h;
-    const cap = Math.min(TIERS[this.quality.tier].pixelRatioCap, this.opts.isMobile ? 1.5 : 2);
-    const pr = Math.min(window.devicePixelRatio || 1, cap) * this.quality.scale;
+    const tier = TIERS[this.quality.tier];
+    const dpr = window.devicePixelRatio || 1;
+    const cap = Math.min(tier.pixelRatioCap, this.opts.isMobile ? 1.5 : 2.5);
+    // supersampling renders above the screen's density (sharper edges and distant detail)
+    const pr = Math.min(tier.supersample ? Math.max(dpr * 1.5, 1.5) : dpr, cap) * this.quality.scale;
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h, false);
     this.rig.camera.aspect = w / h;
@@ -1713,6 +1723,11 @@ export class Engine {
     this.terrain.update(cam.position.x, cam.position.z);
     this.trees.sync(this.terrain.treeVersion, (fn) => this.terrain!.forEachTrees(fn));
     this.sky.update(cam);
+    // inside a cloud: the world whites out and the air gets bumpy
+    const inCloud = this.state === "loading" ? 0 : this.clouds.immersion(cam.position);
+    this.cloudK += (inCloud - this.cloudK) * damp(4, dt);
+    env.applyCloudImmersion(this.cloudK, cam.position.y);
+    this.rig.turbulence = this.state === "playing" || this.state === "replay" ? this.cloudK : 0;
     const tier = TIERS[this.quality.tier];
     this.clouds.set(p.clouds, p.cloudBase, tier.clouds);
     this.snow.set(p.snowfall, this.viewport.h);
@@ -1743,16 +1758,37 @@ export class Engine {
     const lines = flying && this.rig.mode !== "topdown" ? clamp((speedKmh - 650) / 700, 0, 1) * 0.8 + (ac.afterburner ? 0.25 : 0) : 0;
     this.speedLines.set(ac.speed, lines);
     if (this.post) this.post.blur = this.settings.motionBlur && flying ? clamp((speedKmh - 500) / 900, 0, 1) : 0;
+    this.updateHeatHaze(ac);
 
-    // wingtip vortices in hard pulls (also humid low flight), contrail up high
+    // condensation. Humidity comes from the weather (cloud cover, haze, snow) and peaks near the
+    // cloud base; it scales every vapour effect so dry clear days give clean skies.
+    const humidity = this.humidity(p, ac.pos.y);
+    const showVapor = flying && this.jet.group.visible;
+    const aoaK = clamp((Math.abs(ac.alpha) * 57.3 - 9) / 10, 0, 1);
+    const gK = clamp((Math.abs(ac.gForce) - 3.5) / 3, 0, 1);
+    const denseAir = clamp(1 - ac.pos.y / 9000, 0.25, 1);
+    // transonic vapour cone: the local flow dips below the dew point around Mach 0.95..1.05
+    const coneK = Math.exp(-Math.pow((ac.mach - 0.99) / 0.06, 2));
+    const vaporOn = showVapor && TIERS[this.quality.tier].vapor;
+    _vaporLight.copy(env.uniforms.uSunColor.value).multiplyScalar(0.55).add(_vaporAmb.copy(env.uniforms.uAmbSky.value).multiplyScalar(0.9));
+    this.jet.setVapor(
+      vaporOn ? coneK * clamp(humidity * 1.4 - 0.2, 0, 1) * Math.sqrt(denseAir) : 0,
+      vaporOn ? Math.max(gK, aoaK * clamp((speedKmh - 350) / 300, 0, 1)) * clamp(humidity * 1.5 - 0.15, 0, 1) * denseAir : 0,
+      this.time, _vaporLight,
+    );
+    // wingtip vortices in hard pulls (stronger in moist air, and in humid low flight), contrail up high
     _up.set(0, 1, 0).applyQuaternion(this.renderQuat);
-    const vortex = flying && this.jet.group.visible ? clamp((Math.abs(ac.gForce) - 3.2) / 3, 0, 1) + (ac.agl < 120 && speedKmh > 800 ? 0.25 : 0) : 0;
+    const vortex = showVapor
+      ? clamp(Math.max(gK, aoaK * 0.8) * (0.45 + humidity * 0.8) + (ac.agl < 120 && speedKmh > 800 ? 0.25 * humidity + 0.1 : 0), 0, 1)
+      : 0;
     _v.copy(this.jet.wingtipL).applyQuaternion(this.renderQuat).add(this.renderPos);
-    this.trailL.update(dt, _v, _up, vortex);
+    this.trailL.update(dt, _v, _up, vortex, cam.position);
     _v.copy(this.jet.wingtipR).applyQuaternion(this.renderQuat).add(this.renderPos);
-    this.trailR.update(dt, _v, _up, vortex);
+    this.trailR.update(dt, _v, _up, vortex, cam.position);
     _v.copy(this.jet.nozzle).applyQuaternion(this.renderQuat).add(this.renderPos);
-    const contrail = flying && this.jet.group.visible ? clamp((ac.pos.y - 8500) / 1500, 0, 1) : 0;
+    // contrails need cold air: they start lower in moist weather and thicken with engine power
+    const contrailFloor = 8800 - humidity * 1600;
+    const contrail = showVapor ? clamp((ac.pos.y - contrailFloor) / 1400, 0, 1) * (0.6 + 0.4 * ac.throttle + (ac.afterburner ? 0.2 : 0)) : 0;
     this.contrail.update(dt, _v, _up, contrail);
 
     // beacons show unvisited himals in Mission mode (and on the menu flyover)
@@ -1767,6 +1803,33 @@ export class Engine {
     this.updateSunFlare();
     this.updateLabels();
     this.updateGateMarker();
+  }
+
+  /** Projects the exhaust axis to the screen for the post chain's heat shimmer. */
+  private updateHeatHaze(ac: Aircraft): void {
+    const post = this.post;
+    if (!post) return;
+    post.haze = 0;
+    if (!TIERS[this.quality.tier].haze || !this.jet.group.visible || this.state === "loading") return;
+    const cam = this.rig.camera;
+    _v.copy(this.jet.nozzle).applyQuaternion(this.renderQuat).add(this.renderPos);
+    const dist = _v.distanceTo(cam.position);
+    if (dist > 400) return;
+    _v2.set(0, 0, 1).applyQuaternion(this.renderQuat).multiplyScalar(14 + (ac.afterburner ? 10 : 0)).add(_v);
+    _v.project(cam);
+    _v2.project(cam);
+    if (_v.z > 1 || _v2.z > 1 || _v.z < -1) return;
+    post.hazeSeg.set(_v.x * 0.5 + 0.5, _v.y * 0.5 + 0.5, _v2.x * 0.5 + 0.5, _v2.y * 0.5 + 0.5);
+    // nozzle radius on screen, in units of screen height
+    post.hazeRadius = (0.9 / (dist * Math.tan((cam.fov * DEG) / 2))) * 0.5;
+    post.haze = (0.25 + ac.throttle * 0.55 + (ac.afterburner ? 0.7 : 0)) * clamp(1 - dist / 400, 0, 1);
+  }
+
+  /** Relative humidity 0..1 for vapour effects, from the weather and the height above/below the cloud base. */
+  private humidity(p: ThemeParams, altitude: number): number {
+    const base = 0.2 + p.clouds * 0.45 + p.snowfall * 0.35 + clamp((p.fogDensity - 3e-5) / 8e-5, 0, 0.3);
+    const nearCloud = Math.exp(-Math.pow((altitude - p.cloudBase) / 1200, 2)) * p.clouds * 0.4;
+    return clamp(base + nearCloud, 0, 1);
   }
 
   private updateSunFlare(): void {
@@ -1784,6 +1847,12 @@ export class Engine {
       vis *= 1 - clamp(Math.max(Math.abs(_v.x), Math.abs(_v.y)) - 0.8, 0, 0.4) / 0.4;
     }
     fx.sunVis += (vis - fx.sunVis) * 0.2;
+    // light shafts: they need the sun near the screen, not unoccluded (rays fan out past a ridge)
+    if (this.post) {
+      const onScreen = _v.z < 1 && sun.y > -0.03 ? 1 - clamp((Math.max(Math.abs(_v.x), Math.abs(_v.y)) - 0.9) / 0.6, 0, 1) : 0;
+      this.post.sunUv.set(_v.x * 0.5 + 0.5, _v.y * 0.5 + 0.5);
+      this.post.rays = onScreen * this.env.params.sunDisc * (1 - this.env.params.night) * 0.4;
+    }
     fx.sunX = (_v.x * 0.5 + 0.5) * this.viewport.w;
     fx.sunY = (-_v.y * 0.5 + 0.5) * this.viewport.h;
   }

@@ -61,12 +61,15 @@ varying vec3 vWorld;
 varying float vSeed;
 ${FOG_GLSL}
 void main() {
-  float a = texture2D(uMap, vUv).a * vAlpha;
+  float dens = texture2D(uMap, vUv).a;
+  float a = dens * vAlpha;
   if (a < 0.01) discard;
   vec3 V = normalize(vWorld - cameraPosition);
   float toward = pow(max(dot(V, uSunDir), 0.0), 4.0);
-  float lit = mix(0.62, 1.0, vUv.y) * (0.65 + 0.35 * max(uSunDir.y, 0.0));
-  vec3 c = uCloudColor * (uSunColor * 0.32 * lit + uAmbSky * 0.75) + uSunColor * toward * 0.35;
+  // thick, low parts are self-shadowed; thin edges glow when the sun is behind (silver lining)
+  float thick = smoothstep(0.15, 0.55, dens);
+  float lit = mix(0.62, 1.0, vUv.y) * (0.65 + 0.35 * max(uSunDir.y, 0.0)) * mix(1.0, 0.72, thick * (1.0 - vUv.y) * (0.6 + 0.4 * vSeed));
+  vec3 c = uCloudColor * (uSunColor * 0.32 * lit + uAmbSky * mix(0.8, 0.66, thick)) + uSunColor * toward * (0.25 + 0.55 * (1.0 - thick));
   c = applyFog(c, vWorld);
   gl_FragColor = vec4(c, a * 0.9);
   #include <tonemapping_fragment>
@@ -83,8 +86,13 @@ export class Clouds {
   private uniforms: Record<string, THREE.IUniform>;
   private geo: THREE.InstancedBufferGeometry;
   private maxCount: number;
+  // CPU copies of the instance layout, so the camera can tell when it is inside a cloud
+  private offsets!: Float32Array;
+  private scales!: Float32Array;
+  private seeds!: Float32Array;
+  private tile = 70000;
 
-  constructor(env: Environment, puff: THREE.Texture, maxCount = 480) {
+  constructor(env: Environment, puff: THREE.Texture, maxCount = 720) {
     this.maxCount = maxCount;
     const base = new THREE.PlaneGeometry(1, 1);
     this.geo = new THREE.InstancedBufferGeometry();
@@ -108,6 +116,7 @@ export class Clouds {
         seeds[i] = clusterSeed;
       }
     }
+    this.offsets = offsets; this.scales = scales; this.seeds = seeds; this.tile = tile;
     this.geo.setAttribute("aOffset", new THREE.InstancedBufferAttribute(offsets, 3));
     this.geo.setAttribute("aScale", new THREE.InstancedBufferAttribute(scales, 2));
     this.geo.setAttribute("aSeed", new THREE.InstancedBufferAttribute(seeds, 1));
@@ -129,6 +138,31 @@ export class Clouds {
     this.uniforms.uBase.value = base;
     this.geo.instanceCount = Math.max(0, Math.floor(this.maxCount * density));
     this.mesh.visible = this.geo.instanceCount > 0 && coverage > 0.01;
+  }
+
+  /**
+   * How deep the point is inside the visible cloud puffs, 0 (clear air) to 1 (the dense core).
+   * Mirrors the vertex shader's wrap-around placement; each puff is treated as an ellipsoid a
+   * little smaller than its billboard.
+   */
+  immersion(p: THREE.Vector3): number {
+    if (!this.mesh.visible) return 0;
+    const cov = this.uniforms.uCoverage.value as number, base = this.uniforms.uBase.value as number;
+    const n = this.geo.instanceCount, T = this.tile, O = this.offsets, S = this.scales;
+    let best = 0;
+    for (let i = 0; i < n; i++) {
+      if (this.seeds[i] > cov) continue;
+      const cy = O[i * 3 + 1] + base;
+      const ry = S[i * 2 + 1] * 0.32;
+      const dy = (p.y - cy) / ry;
+      if (dy > 1 || dy < -1) continue;
+      const rx = ((O[i * 3] - p.x + T * 0.5) % T + T) % T - T * 0.5;
+      const rz = ((O[i * 3 + 2] - p.z + T * 0.5) % T + T) % T - T * 0.5;
+      const rh = S[i * 2] * 0.3;
+      const d2 = (rx * rx + rz * rz) / (rh * rh) + dy * dy;
+      if (d2 < 1) best = Math.max(best, 1 - Math.sqrt(d2));
+    }
+    return Math.min(1, best * 1.8);
   }
 
   dispose(): void {

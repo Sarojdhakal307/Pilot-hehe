@@ -9,7 +9,11 @@ export type WorldThemeId = "morning" | "noon" | "sunset" | "night" | "snowy" | "
 export const WORLD_THEMES: WorldThemeId[] = ["morning", "noon", "sunset", "night", "snowy", "auto"];
 export type UiTheme = "nepal" | "dark" | "light" | "contrast";
 export type HudColor = "green" | "amber" | "cyan";
-export type QualityPreset = "auto" | "low" | "medium" | "high";
+/** Post-processing colour grade presets. */
+export type GradeId = "natural" | "military" | "golden" | "cold" | "storm" | "night";
+export const GRADE_IDS: readonly GradeId[] = ["natural", "military", "golden", "cold", "storm", "night"];
+
+export type QualityPreset = "auto" | "low" | "medium" | "high" | "ultra" | "cinematic";
 export type Language = "en" | "ne";
 export type ControlScheme = "auto" | "keyboard" | "touch";
 export type TouchSteer = "joystick" | "drag" | "tilt";
@@ -28,6 +32,8 @@ export interface Settings {
   quality: QualityPreset;
   bloom: boolean;
   motionBlur: boolean;
+  /** Colour grade used with post-processing (High and above). */
+  grade: GradeId;
   showFps: boolean;
   volume: { master: number; engine: number; effects: number; music: number };
   muted: boolean;

@@ -69,6 +69,9 @@ export class CameraRig {
     this.transT = this.initialized ? 0 : 1;
   }
 
+  /** Ongoing buffeting 0..1 (flying through cloud). */
+  turbulence = 0;
+
   shake(amount: number): void {
     this.impulse = Math.min(3, this.impulse + amount);
   }
@@ -179,7 +182,7 @@ export class CameraRig {
     // shake: speed buffeting, afterburner rumble, low-level turbulence, G and impulses
     this.impulse = Math.max(0, this.impulse - dt * 1.8);
     const amp = speedK * 0.0025 + (t.afterburner ? 0.003 : 0) + (t.agl < 150 ? (1 - t.agl / 150) * speedK * 0.004 : 0)
-      + Math.max(0, t.gForce - 5) * 0.0008 + this.impulse * 0.02;
+      + Math.max(0, t.gForce - 5) * 0.0008 + this.impulse * 0.02 + this.turbulence * (0.002 + speedK * 0.003);
     if (amp > 0 && this.mode !== "topdown") {
       const s = this.time * 18;
       _e.set(valueNoise(s, 1.3) * amp, valueNoise(s, 7.9) * amp, valueNoise(s, 4.1) * amp * 0.6, "YXZ");

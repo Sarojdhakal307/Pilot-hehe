@@ -48,6 +48,8 @@ uniform vec4 uWaterXf;
 uniform vec2 uCrest;
 uniform vec3 uAmbSky;
 uniform vec3 uAmbGround;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
 uniform float uSnowLine;
 uniform float uSnowCover;
 uniform float uNight;
@@ -124,9 +126,10 @@ void main() {
   // water mask: rivers (strength 0.16..0.94) and lakes (1.0)
   vec2 wuv = (p - uWaterXf.xy) * uWaterXf.zw;
   float wm = texture2D(uWater, wuv).r;
-  float gravel = smoothstep(0.2, 0.32, wm) * (1.0 - smoothstep(1800.0, 3200.0, h)) * (1.0 - snow);
+  float gravel = smoothstep(0.2, 0.32, wm) * (1.0 - smoothstep(1800.0, 3200.0, h)) * (1.0 - snow) * (1.0 - smoothstep(0.15, 0.35, slope));
   col = mix(col, cGravel, gravel * 0.75);
-  float water = smoothstep(0.34, 0.44, wm) * (1.0 - snow * 0.8);
+  // water only lies on near-flat ground: the coarse mask must not paint lakes up the banks
+  float water = smoothstep(0.34, 0.44, wm) * (1.0 - snow * 0.8) * (1.0 - smoothstep(0.12, 0.3, slope));
 
   // the palette above is authored in display-ish values; move it towards linear albedo so
   // lit slopes keep their saturation through ACES instead of washing out to pastel
@@ -160,13 +163,52 @@ void main() {
   c += snow * uSunColor * pow(max(dot(refl, uSunDir), 0.0), 24.0) * 0.12 * vis;
 
   if (water > 0.0) {
-    vec2 rip = (texture2D(uNoise, p / 90.0 + uTime * vec2(0.012, 0.007)).rg - 0.5) * 0.08;
-    vec3 wn = normalize(vec3(rip.x, 1.0, rip.y));
-    float fres = 0.04 + 0.96 * pow(1.0 - max(dot(-viewDir, wn), 0.0), 5.0);
-    vec3 wcol = mix(vec3(0.07, 0.17, 0.2), vec3(0.24, 0.42, 0.44), smoothstep(0.95, 0.99, wm) * 0.3 + 0.35);
-    vec3 wc = wcol * (uSunColor * 0.25 * vis + amb) ;
-    wc = mix(wc, uFogColor * 1.1, fres * 0.85);
-    wc += uSunColor * pow(max(dot(reflect(viewDir, wn), uSunDir), 0.0), 180.0) * 1.6 * vis;
+    // Lakes (mask 1.0) are deep and still; rivers are glacial, milky turquoise and run fast.
+    float lake = smoothstep(0.95, 0.99, wm);
+    float camDist = length(vWorld - cameraPosition);
+    // wind waves: a few directional (Gerstner-style) swells plus two scrolling noise octaves.
+    // Their slopes give the normal; amplitude fades with distance so far water doesn't sparkle-alias.
+    vec2 wind = normalize(vec2(0.93, 0.36));
+    vec2 slope = vec2(0.0);
+    vec4 dirs = vec4(wind, normalize(wind + vec2(-0.5, 0.6)));
+    vec3 kfreq = vec3(0.045, 0.083, 0.16);
+    vec3 kspd = sqrt(9.81 * kfreq); // deep-water dispersion
+    float ph0 = dot(p, dirs.xy) * kfreq.x - uTime * kspd.x;
+    float ph1 = dot(p, dirs.zw) * kfreq.y - uTime * kspd.y;
+    float ph2 = dot(p, vec2(-dirs.y, dirs.x)) * kfreq.z - uTime * kspd.z;
+    slope += dirs.xy * cos(ph0) * 0.09 + dirs.zw * cos(ph1) * 0.06 + vec2(-dirs.y, dirs.x) * cos(ph2) * 0.035;
+    float far = smoothstep(600.0, 9000.0, camDist);
+    vec2 flow = lake > 0.5 ? wind * 0.8 : wind * 3.0;
+    vec2 rip = texture2D(uNoise, p / 70.0 + uTime * flow * 0.004).rg - 0.5;
+    rip += (texture2D(uNoise, p / 23.0 - uTime * flow.yx * 0.009).ba - 0.5) * 0.6;
+    slope = slope * (1.0 - far * 0.8) + rip * mix(0.16, 0.05, far) * (lake > 0.5 ? 0.6 : 1.3);
+    vec3 wn = normalize(vec3(slope.x, 1.0, slope.y));
+    float cosV = max(dot(-viewDir, wn), 0.0);
+    float fres = 0.02 + 0.98 * pow(1.0 - cosV, 5.0);
+    // depth colour: the shallow fringe (mask fading near the shore) is lighter and greener
+    float depth = smoothstep(0.44, 0.9, wm);
+    vec3 deep = mix(vec3(0.16, 0.36, 0.38), vec3(0.03, 0.12, 0.17), lake);
+    vec3 shallow = mix(vec3(0.36, 0.52, 0.5), vec3(0.18, 0.34, 0.32), lake);
+    vec3 wcol = mix(shallow, deep, depth);
+    // light that enters the water scatters back out, absorbed more in deep water
+    vec3 wc = wcol * (uSunColor * (0.18 + 0.12 * (1.0 - depth)) * vis + amb * 0.9);
+    // reflection of the sky dome along the reflected ray
+    vec3 R = reflect(viewDir, wn);
+    vec3 skyR = mix(uSkyHorizon, uSkyZenith, pow(clamp(R.y, 0.0, 1.0), 0.42));
+    skyR = mix(skyR, uFogColor, 0.35);
+    wc = mix(wc, skyR * (1.0 - cloudShade * 0.35), clamp(fres, 0.0, 1.0) * 0.92);
+    // sun glitter: sharp up close, a broad soft path toward the sun far away
+    float sunR = max(dot(R, uSunDir), 0.0);
+    wc += uSunColor * (pow(sunR, mix(600.0, 90.0, far)) * mix(3.0, 1.2, far) + pow(sunR, 12.0) * 0.06) * vis * (1.0 - uNight * 0.9);
+    // foam: crest whitecaps on rivers and a broken fringe along every shoreline
+    float fn1 = texture2D(uNoise, p / 9.0 + uTime * flow * 0.02).r;
+    // a narrow broken line right at the water's edge, lapping in and out
+    float edge = 1.0 - smoothstep(0.35, 0.4 + 0.02 * sin(uTime * 1.1 + p.x * 0.03), wm);
+    float shore = edge * smoothstep(0.55, 0.8, fn1);
+    float rapids = (1.0 - lake) * smoothstep(0.78, 0.95, fn1 + slope.x * 1.5) * 0.35;
+    // foam is a close-up detail: from altitude it would outline every river in white
+    float foam = max(shore, rapids) * (1.0 - smoothstep(250.0, 1400.0, camDist));
+    wc = mix(wc, vec3(0.9, 0.93, 0.95) * (uSunColor * 0.45 * vis + amb), foam * 0.5);
     c = mix(c, wc, water);
   }
 

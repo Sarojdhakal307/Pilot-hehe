@@ -12,12 +12,25 @@ describe("settings sanitising", () => {
     expect(s.volume.engine).toBe(d.volume.engine);
   });
   it("rejects wrong types, unknown enums and junk", () => {
-    const s = sanitizeSettings(d, { quality: "ultra", invertY: "yes", volume: { master: NaN }, extra: 1, view: 42 });
+    const s = sanitizeSettings(d, { quality: "extreme", invertY: "yes", volume: { master: NaN }, extra: 1, view: 42 });
     expect(s.quality).toBe(d.quality);
     expect(s.invertY).toBe(d.invertY);
     expect(s.volume.master).toBe(d.volume.master);
     expect(s.view).toBe(d.view);
     expect("extra" in s).toBe(false);
+  });
+  it("accepts the new quality tiers and colour grades, rejects unknown grades", () => {
+    expect(sanitizeSettings(d, { quality: "cinematic", grade: "golden" }).quality).toBe("cinematic");
+    expect(sanitizeSettings(d, { grade: "golden" }).grade).toBe("golden");
+    expect(sanitizeSettings(d, { grade: "sepia" }).grade).toBe(d.grade);
+  });
+  it("moves players on the old W-down/S-up default to W-up/S-down, keeps custom keys", () => {
+    const old = { bindings: { ...d.bindings, pitchUp: ["KeyS", "ArrowDown"], pitchDown: ["KeyW", "ArrowUp"] } };
+    const s = sanitizeSettings(d, old);
+    expect(s.bindings.pitchUp).toEqual(["KeyW", "ArrowDown"]);
+    expect(s.bindings.pitchDown).toEqual(["KeyS", "ArrowUp"]);
+    const custom = { bindings: { ...d.bindings, pitchUp: ["KeyI"], pitchDown: ["KeyK"] } };
+    expect(sanitizeSettings(d, custom).bindings.pitchUp).toEqual(["KeyI"]);
   });
   it("survives null and primitives", () => {
     expect(sanitize(d, null)).toEqual(d);

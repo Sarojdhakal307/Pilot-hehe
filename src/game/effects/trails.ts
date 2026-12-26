@@ -6,7 +6,8 @@ attribute float aSide;
 varying float vAlpha;
 varying float vSide;
 void main() {
-  vAlpha = aAlpha;
+  // fade the part of the ribbon sweeping past the camera, so it never smears across the screen
+  vAlpha = aAlpha * smoothstep(5.0, 32.0, distance(position, cameraPosition));
   vSide = aSide;
   gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
 }

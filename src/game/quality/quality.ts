@@ -12,28 +12,49 @@ export interface QualityTier {
   villages: number;
   far: number; // camera far plane (m)
   plumes: boolean;
+  /** Screen-space heat shimmer behind the engines (needs postfx). */
+  haze: boolean;
+  /** Render above the screen's pixel ratio (supersampling), up to pixelRatioCap. */
+  supersample: boolean;
+  /** Wing/vapour-cone condensation meshes. */
+  vapor: boolean;
 }
 
-/** Tiers from cheapest to richest. Auto moves between them; presets pin one. */
+/** Tiers from cheapest to richest. Auto moves between low and ultra; presets pin one. */
 export const TIERS: QualityTier[] = [
   {
-    name: "low", pixelRatioCap: 1, clouds: 0.3, postfx: false, msaa: 0, trees: 1200, villages: 600, far: 70000, plumes: false,
+    name: "low", pixelRatioCap: 1, clouds: 0.2, postfx: false, msaa: 0, trees: 1200, villages: 600, far: 70000, plumes: false,
+    haze: false, supersample: false, vapor: false,
     terrain: { radius: 4, ringRes: [32, 32, 16, 8, 8], farStep: 1200, trees: 220 },
   },
   {
-    name: "medium", pixelRatioCap: 1.5, clouds: 0.6, postfx: false, msaa: 0, trees: 3500, villages: 1500, far: 95000, plumes: true,
+    name: "medium", pixelRatioCap: 1.5, clouds: 0.4, postfx: false, msaa: 0, trees: 3500, villages: 1500, far: 95000, plumes: true,
+    haze: false, supersample: false, vapor: true,
     terrain: { radius: 6, ringRes: [48, 48, 32, 16, 16, 8, 8], farStep: 900, trees: 500 },
   },
   {
-    name: "high", pixelRatioCap: 2, clouds: 1, postfx: true, msaa: 4, trees: 6500, villages: 2600, far: 130000, plumes: true,
+    name: "high", pixelRatioCap: 2, clouds: 0.66, postfx: true, msaa: 4, trees: 6500, villages: 2600, far: 130000, plumes: true,
+    haze: true, supersample: false, vapor: true,
     terrain: { radius: 8, ringRes: [64, 64, 48, 32, 32, 16, 16, 8, 8], farStep: 600, trees: 900 },
+  },
+  {
+    name: "ultra", pixelRatioCap: 2, clouds: 0.85, postfx: true, msaa: 4, trees: 9000, villages: 3400, far: 160000, plumes: true,
+    haze: true, supersample: false, vapor: true,
+    terrain: { radius: 10, ringRes: [96, 64, 64, 48, 32, 32, 24, 16, 16, 8, 8], farStep: 450, trees: 1300 },
+  },
+  {
+    name: "cinematic", pixelRatioCap: 2.5, clouds: 1, postfx: true, msaa: 4, trees: 12000, villages: 4000, far: 190000, plumes: true,
+    haze: true, supersample: true, vapor: true,
+    terrain: { radius: 12, ringRes: [128, 96, 64, 64, 48, 32, 32, 24, 16, 16, 8, 8, 8], farStep: 350, trees: 1600 },
   },
 ];
 
+/** Auto never climbs into cinematic: that tier is for screenshots and strong GPUs, chosen by hand. */
+export const AUTO_MAX_TIER = 3;
+
 export function presetTier(p: QualityPreset, isMobile: boolean): number {
-  if (p === "low") return 0;
-  if (p === "medium") return 1;
-  if (p === "high") return 2;
+  const i = TIERS.findIndex((t) => t.name === p);
+  if (i >= 0) return i;
   return isMobile ? 0 : 2; // desktop starts rich and steps down; mobile starts lean and climbs
 }
 
@@ -88,7 +109,7 @@ export class QualityManager {
       this.lowStreak = 0;
       if (this.scale < 1 && this.highStreak >= 2) { this.scale = Math.min(1, this.scale + 0.05); return "scale"; }
       // fps is capped by vsync, so holding ~60 for a while is the only headroom signal we get
-      if (this.highStreak >= 6 && this.tier < TIERS.length - 1 && this.fps > 57) {
+      if (this.highStreak >= 6 && this.tier < AUTO_MAX_TIER && this.fps > 57) {
         this.tier++;
         this.highStreak = 0;
         this.warmup = 3;

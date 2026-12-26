@@ -20,6 +20,7 @@ uniform float uStars;
 uniform float uNight;
 uniform float uSunDisc;
 uniform float uTime;
+uniform float uInCloud;
 varying vec3 vDir;
 
 float hash13(vec3 p) {
@@ -30,12 +31,23 @@ float hash13(vec3 p) {
 
 void main() {
   vec3 d = normalize(vDir);
-  float h = d.y;
-  vec3 sky = mix(uSkyHorizon, uSkyZenith, pow(clamp(h, 0.0, 1.0), 0.42));
+  // thinner air with height: the zenith deepens toward indigo and the horizon glow tightens
+  // and sinks (the horizon dips below eye level from altitude)
+  float alt = clamp(cameraPosition.y / 15000.0, 0.0, 1.0);
+  float dip = alt * 0.05;
+  float h = d.y + dip;
+  vec3 zen = mix(uSkyZenith, uSkyZenith * vec3(0.42, 0.52, 0.82), alt * (1.0 - uNight));
+  vec3 sky = mix(uSkyHorizon, zen, pow(clamp(h, 0.0, 1.0), mix(0.42, 0.7, alt)));
   sky = mix(sky, uFogColor, smoothstep(0.04, -0.12, h));
-  float sd = max(dot(d, uSunDir), 0.0);
-  // mie-like glow around the sun / moon
-  sky += uSunColor * (pow(sd, 6.0) * 0.08 + pow(sd, 48.0) * 0.22) * (0.25 + 0.75 * uSunDisc);
+  float cosT = dot(d, uSunDir);
+  float sd = max(cosT, 0.0);
+  // Rayleigh brightening across the sky (1 + cos^2) and Mie forward scattering (Henyey-Greenstein,
+  // g = 0.76) around the sun, both strongest through the thick air near the horizon
+  float horizonAir = 0.45 + 0.55 * (1.0 - clamp(h, 0.0, 1.0));
+  float g = 0.76;
+  float hg = (1.0 - g * g) / (12.566 * pow(1.0 + g * g - 2.0 * g * cosT, 1.5));
+  sky *= 1.0 + 0.06 * cosT * cosT * horizonAir * (1.0 - uNight);
+  sky += uSunColor * (hg * 0.085 * horizonAir + pow(sd, 48.0) * 0.2) * (0.25 + 0.75 * uSunDisc);
   // sun disc (bloom picks up the >1 values)
   sky += uSunColor * smoothstep(0.99955, 0.9998, sd) * 9.0 * uSunDisc;
   // moon
@@ -57,6 +69,7 @@ void main() {
     float band = exp(-pow(dot(d, normalize(vec3(0.4, 0.5, -0.75))) * 5.0, 2.0));
     sky += vec3(0.05, 0.06, 0.09) * band * uStars * smoothstep(0.0, 0.3, h);
   }
+  sky = mix(sky, uFogColor, uInCloud);
   gl_FragColor = vec4(sky, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

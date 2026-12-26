@@ -56,33 +56,140 @@ function mirrorX(g: THREE.BufferGeometry): THREE.BufferGeometry {
 
 const FLAME_VERT = /* glsl */ `
 varying vec2 vUv;
-void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+varying vec3 vN;
+varying vec3 vV;
+void main() {
+  vUv = uv;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vN = normalize(normalMatrix * normal);
+  vV = -mv.xyz;
+  gl_Position = projectionMatrix * mv;
+}
 `;
+/**
+ * Exhaust plume on an open cone: soft volumetric edges from the view angle, a temperature ramp
+ * (blue-white at the nozzle, orange, then a fading red tail), turbulence scrolling downstream and
+ * stationary shock diamonds along the axis. uPower drives brightness; the mesh length follows it.
+ */
 const FLAME_FRAG = /* glsl */ `
 uniform float uTime;
 uniform float uPower;
+uniform float uDiamonds;
 uniform vec3 uColorA;
 uniform vec3 uColorB;
 varying vec2 vUv;
+varying vec3 vN;
+varying vec3 vV;
+float fh(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float fn(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(fh(i), fh(i + vec2(1.0, 0.0)), f.x), mix(fh(i + vec2(0.0, 1.0)), fh(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 void main() {
   // clamped: interpolation can dip just below 0 at the tip, and pow() of a negative is NaN
   float along = clamp(1.0 - vUv.y, 0.0, 1.0); // 1 at the nozzle, 0 at the tip
-  float flick = 0.85 + 0.15 * sin(uTime * 60.0 + along * 20.0);
-  float diamonds = 0.75 + 0.25 * sin(along * 38.0 - uTime * 25.0);
-  float a = pow(along, 1.6) * uPower * flick;
-  vec3 c = mix(uColorB, uColorA, pow(along, 3.0)) * diamonds;
-  gl_FragColor = vec4(c * a * 2.2, a);
+  float x = 1.0 - along;
+  // facing ratio: thick through the middle of the plume, transparent at its silhouette
+  float facing = abs(dot(normalize(vN), normalize(vV)));
+  float body = pow(facing, 1.4);
+  float u = vUv.x * 6.2831853;
+  vec2 q = vec2(cos(u), sin(u)) * 1.7; // seamless around the cone
+  float n = fn(q * 1.5 + vec2(0.0, x * 9.0 - uTime * 16.0)) * 0.6 + fn(q * 3.1 + vec2(4.0, x * 21.0 - uTime * 37.0)) * 0.4;
+  // shock diamonds stand still in the flow: narrow bright knots that fade downstream
+  float k = fract(x * 5.5 + 0.35) - 0.5;
+  float diamonds = uDiamonds * exp(-k * k * 70.0) * pow(facing, 5.0) * smoothstep(0.85, 0.05, x);
+  float temp = pow(along, 1.8); // 1 = hottest
+  vec3 c = mix(uColorB * vec3(0.9, 0.5, 0.45), uColorB, smoothstep(0.0, 0.35, temp));
+  c = mix(c, uColorA, smoothstep(0.35, 0.85, temp));
+  c = mix(c, vec3(0.75, 0.82, 1.0), smoothstep(0.88, 1.0, temp) * 0.6);
+  float a = pow(along, 1.25) * body * (0.55 + 0.65 * n) * uPower;
+  vec3 col = c * a * 2.0 + vec3(1.0, 0.92, 0.8) * diamonds * uPower * 2.6;
+  gl_FragColor = vec4(col, clamp(a + diamonds * uPower, 0.0, 1.0));
 }
 `;
+
+const VAPOR_VERT = /* glsl */ `
+varying vec2 vUv;
+varying vec3 vP;
+varying vec3 vN;
+varying vec3 vV;
+void main() {
+  vUv = uv;
+  vP = position;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vN = normalize(normalMatrix * normal);
+  vV = -mv.xyz;
+  gl_Position = projectionMatrix * mv;
+}
+`;
+/**
+ * Condensation: the vapour cone (uv.y runs from its apex to the sharp trailing shock) and the sheet
+ * that forms over the wings in hard pulls (uv = span, chord). Both are noise-streaked along the
+ * airflow, scroll aft with time and fade toward their edges, so they read as moist air, not a shell.
+ */
+const VAPOR_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uAmount;
+uniform float uKind; // 0 = cone, 1 = wing sheet
+uniform vec3 uLight;
+varying vec2 vUv;
+varying vec3 vP;
+varying vec3 vN;
+varying vec3 vV;
+float vh(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vn(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(vh(i), vh(i + vec3(1,0,0)), f.x), mix(vh(i + vec3(0,1,0)), vh(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(vh(i + vec3(0,0,1)), vh(i + vec3(1,0,1)), f.x), mix(vh(i + vec3(0,1,1)), vh(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+void main() {
+  vec3 q = vec3(vP.x * 2.2, vP.y * 2.2, vP.z * 0.5 - uTime * 9.0);
+  float n = vn(q) * 0.6 + vn(q * 2.7 + 3.1) * 0.4;
+  float a;
+  if (uKind < 0.5) {
+    float t = vUv.y; // 0 apex .. 1 trailing shock
+    float facing = abs(dot(normalize(vN), normalize(vV)));
+    // most of the vapour hugs the shock at the trailing rim; it is patchy, never a solid shell
+    a = pow(t, 3.0) * smoothstep(1.0, 0.94, t) * mix(0.25, 1.0, 1.0 - facing) * smoothstep(0.3, 0.85, n);
+  } else {
+    float span = vUv.x, chord = vUv.y;
+    a = smoothstep(0.0, 0.2, chord) * smoothstep(1.0, 0.55, chord) * smoothstep(0.0, 0.15, span) * smoothstep(1.0, 0.8, span);
+    a *= smoothstep(0.25, 0.75, n + 0.15);
+  }
+  a *= uAmount;
+  if (a < 0.003) discard;
+  gl_FragColor = vec4(uLight * (0.85 + 0.25 * n), a * 0.8);
+}
+`;
+
+/** Leading/trailing-edge z of a wing polygon at spanwise station x (null outside the wing). */
+function chordAt(W: Array<[number, number]>, x: number): [number, number] | null {
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < W.length; i++) {
+    const a = W[i], b = W[(i + 1) % W.length];
+    if ((x < Math.min(a[0], b[0])) || (x > Math.max(a[0], b[0])) || a[0] === b[0]) continue;
+    const z = a[1] + (b[1] - a[1]) * ((x - a[0]) / (b[0] - a[0]));
+    lo = Math.min(lo, z); hi = Math.max(hi, z);
+  }
+  return lo < hi ? [lo, hi] : null;
+}
 
 /**
  * Paint: a MeshStandardMaterial whose albedo comes from a pattern evaluated in model space (no UVs
  * needed on code-built geometry): solid, countershaded two-tone, camouflage, splinter, tiger stripes
  * or digital, with panel lines and light weathering on top.
  */
-function paintMaterial(skin: SkinDef): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: skin.metalness, roughness: skin.roughness });
+function paintMaterial(skin: SkinDef, sootZ: number): THREE.MeshPhysicalMaterial {
+  // glossy schemes get a lacquer clearcoat over the base; matte camouflage barely any
+  const gloss = 1 - Math.min(1, Math.max(0, (skin.roughness - 0.25) / 0.5));
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, metalness: skin.metalness, roughness: skin.roughness,
+    clearcoat: 0.08 + gloss * 0.6, clearcoatRoughness: 0.08 + (1 - gloss) * 0.3,
+  });
   const uniforms = {
+    uSootZ: { value: sootZ },
     uPattern: { value: skin.pattern as number },
     uC1: { value: new THREE.Color(skin.colors[0]) },
     uC2: { value: new THREE.Color(skin.colors[1]) },
@@ -98,6 +205,7 @@ function paintMaterial(skin: SkinDef): THREE.MeshStandardMaterial {
 varying vec3 vPaintPos;
 varying vec3 vPaintN;
 uniform float uPattern;
+uniform float uSootZ;
 uniform vec3 uC1;
 uniform vec3 uC2;
 uniform vec3 uC3;
@@ -138,17 +246,62 @@ vec3 paint(vec3 P, vec3 N) {
     float n = pNoise(Q * 0.45) * 0.75 + pHash(Q * 3.1) * 0.25;
     col = n < 0.42 ? uC2 : (n > 0.62 ? uC3 : uC1);
   }
-  // panel lines and a little weathering
+  // panel lines, rivet rows beside them, and a little weathering
   float lines = max(pLine(P.z * 0.52), pLine(P.x * 0.47 + 0.25));
   col *= 1.0 - 0.28 * lines;
+  float riv = pLine(P.z * 0.52 + 0.06) * (1.0 - smoothstep(0.08, 0.2, abs(fract(P.x * 5.0) - 0.5)));
+  col *= 1.0 - 0.18 * riv;
   col *= 0.93 + 0.14 * pNoise(P * 1.6);
+  // exhaust soot creeping forward from the nozzles, streaked by the airflow
+  float soot = smoothstep(uSootZ - 2.6, uSootZ + 0.2, P.z) * (0.55 + 0.45 * pNoise(vec3(P.x * 3.0, P.y * 3.0, P.z * 0.4)));
+  col *= 1.0 - 0.55 * soot;
   return col;
+}
+// wear: roughness varies across panels, and fine streaks along the airflow are rubbed to bare metal
+float paintWear(vec3 P) {
+  return smoothstep(0.78, 0.86, pNoise(vec3(P.x * 7.0, P.y * 7.0, P.z * 0.45)) * 0.7 + pNoise(P * 0.8) * 0.3);
 }`)
-      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= paint(vPaintPos, normalize(vPaintN));");
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= paint(vPaintPos, normalize(vPaintN));\nfloat pWear = paintWear(vPaintPos);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.63, 0.65), pWear * 0.5);")
+      .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = clamp(roughnessFactor * (0.78 + 0.44 * pNoise(vPaintPos * 2.1)) - pWear * 0.18, 0.05, 1.0);")
+      .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.9, pWear * 0.6);");
   };
   mat.customProgramCacheKey = () => "jet-paint";
   return mat;
 }
+
+/**
+ * Engine can: bare metal with heat tint toward the exit (straw, bronze, then blued titanium at the
+ * lip) and the seams between the nozzle petals. Shared by every jet.
+ */
+let nozzleCanvas: HTMLCanvasElement | null = null;
+function nozzleTexture(): THREE.Texture {
+  if (!nozzleCanvas && typeof document !== "undefined") {
+    const c = document.createElement("canvas");
+    c.width = 128; c.height = 64;
+    const g = c.getContext("2d")!;
+    // canvas top = uv.y 1 = the exit lip (cylinder top is rotated to face aft)
+    const grd = g.createLinearGradient(0, 0, 0, 64);
+    grd.addColorStop(0, "#3d4660");
+    grd.addColorStop(0.18, "#5a4a6a");
+    grd.addColorStop(0.35, "#8a6a44");
+    grd.addColorStop(0.55, "#9c8a62");
+    grd.addColorStop(0.8, "#6d6f73");
+    grd.addColorStop(1, "#55585d");
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 128, 64);
+    g.fillStyle = "rgba(10,10,14,0.55)";
+    for (let i = 0; i < 16; i++) g.fillRect(i * 8, 0, 1, 64);
+    g.fillStyle = "rgba(255,255,255,0.08)";
+    for (let i = 0; i < 16; i++) g.fillRect(i * 8 + 2, 0, 2, 64);
+    nozzleCanvas = c;
+  }
+  const tex = nozzleCanvas ? new THREE.CanvasTexture(nozzleCanvas) : new THREE.Texture();
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 export interface JetLook {
   aircraft?: AircraftId;
@@ -180,11 +333,16 @@ export class JetModel {
   private gearL = new THREE.Group();
   private gearR = new THREE.Group();
   private flames: Array<{ outer: THREE.Mesh; inner: THREE.Mesh }> = [];
-  private flameUniforms = { uTime: { value: 0 }, uPower: { value: 0 }, uColorA: { value: new THREE.Color(1.0, 0.85, 0.6) }, uColorB: { value: new THREE.Color(1.0, 0.35, 0.1) } };
-  private innerUniforms = { uTime: this.flameUniforms.uTime, uPower: { value: 0 }, uColorA: { value: new THREE.Color(0.9, 0.95, 1.0) }, uColorB: { value: new THREE.Color(0.4, 0.55, 1.0) } };
+  private flameUniforms = { uTime: { value: 0 }, uPower: { value: 0 }, uDiamonds: { value: 0 }, uColorA: { value: new THREE.Color(1.0, 0.82, 0.55) }, uColorB: { value: new THREE.Color(1.0, 0.34, 0.08) } };
+  private innerUniforms = { uTime: this.flameUniforms.uTime, uPower: { value: 0 }, uDiamonds: { value: 0 }, uColorA: { value: new THREE.Color(0.92, 0.95, 1.0) }, uColorB: { value: new THREE.Color(0.38, 0.5, 1.0) } };
   private nozzleGlow: THREE.MeshBasicMaterial;
   private navMats: THREE.MeshBasicMaterial[] = [];
   private disposables: Array<THREE.BufferGeometry | THREE.Material> = [];
+  private textures: THREE.Texture[] = [];
+  private vaporCone: THREE.Mesh | null = null;
+  private vaporWing: THREE.Mesh | null = null;
+  private coneUniforms = { uTime: { value: 0 }, uAmount: { value: 0 }, uKind: { value: 0 }, uLight: { value: new THREE.Color(1, 1, 1) } };
+  private wingUniforms = { uTime: this.coneUniforms.uTime, uAmount: { value: 0 }, uKind: { value: 1 }, uLight: this.coneUniforms.uLight };
   private accentMat: THREE.MeshStandardMaterial;
 
   constructor(look: JetLook | number = {}) {
@@ -196,12 +354,15 @@ export class JetModel {
     const g = this.group;
     g.name = "jet";
 
-    const paint = paintMaterial(skin);
+    const paint = paintMaterial(skin, S.nozzleZ - 0.4);
     const dark = new THREE.MeshStandardMaterial({ color: 0x24282d, metalness: 0.55, roughness: 0.45 });
     this.accentMat = new THREE.MeshStandardMaterial({ color: o.accent ?? 0xc8102e, metalness: 0.25, roughness: 0.4 });
     const blue = new THREE.MeshStandardMaterial({ color: 0x003893, metalness: 0.2, roughness: 0.45 });
-    const glass = new THREE.MeshStandardMaterial({
-      color: this.aircraft === "stealth" ? 0x3a2a08 : 0x101c26, metalness: 0.95, roughness: 0.04, transparent: true, opacity: 0.9,
+    // canopy: a dark tinted shell (gold-film on the stealth jet) under a clear lacquer, so the sky
+    // and sun slide across it with a strong Fresnel sheen at grazing angles
+    const glass = new THREE.MeshPhysicalMaterial({
+      color: this.aircraft === "stealth" ? 0x4a3608 : 0x0e1a24, metalness: 0.6, roughness: 0.06,
+      clearcoat: 1, clearcoatRoughness: 0.02, transparent: true, opacity: 0.88, envMapIntensity: 1.4,
     });
     const tyre = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.9 });
     const store = new THREE.MeshStandardMaterial({ color: 0xe6e6e2, metalness: 0.3, roughness: 0.4 });
@@ -374,19 +535,22 @@ export class JetModel {
     }
 
     // engine nozzle(s): a dark recessed throat glowing with heat, and an afterburner plume each
-    const nozMat = new THREE.MeshStandardMaterial({ color: 0x3a3c40, metalness: 0.85, roughness: 0.3, side: THREE.DoubleSide });
+    const nozTex = nozzleTexture();
+    const nozMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: nozTex, metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide });
     this.disposables.push(nozMat);
+    this.textures.push(nozTex);
     const nx = S.nozzles === 1 ? [0] : [-S.nozzleX, S.nozzleX];
     const mkFlame = (x: number, len: number, r: number, uniforms: Record<string, THREE.IUniform>) => {
       const geo = new THREE.ConeGeometry(r, len, 16, 1, true);
       geo.rotateX(Math.PI / 2); // tip toward +Z (behind the jet)
-      geo.translate(x, 0, S.nozzleZ + 0.55 + len / 2);
+      geo.translate(0, 0, len / 2); // base at the mesh origin, so scaling stretches it from the nozzle
       const mat = new THREE.ShaderMaterial({
         uniforms, vertexShader: FLAME_VERT, fragmentShader: FLAME_FRAG,
         transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       });
       this.disposables.push(geo, mat);
       const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, 0, S.nozzleZ + 0.5);
       m.frustumCulled = false;
       g.add(m);
       return m;
@@ -442,6 +606,7 @@ export class JetModel {
     nav(0x20ff40, tipX + 0.08, S.wingY + 0.05, tip[1] + 0.3);
     nav(0xffffff, 0, finTop + 0.05, finTE - 0.1);
 
+    this.buildVapor(S, maxR, tipX, rootTE);
     g.traverse((m) => { m.castShadow = false; m.receiveShadow = false; });
   }
 
@@ -467,10 +632,16 @@ export class JetModel {
     this.flameUniforms.uPower.value += (power - this.flameUniforms.uPower.value) * 0.15;
     this.innerUniforms.uPower.value = Math.max(this.flameUniforms.uPower.value, throttle > 0.6 ? (throttle - 0.6) * 0.8 : 0);
     const p = this.flameUniforms.uPower.value;
+    // diamonds form when the exhaust is under-expanded: strong in afterburner, faint at full dry power
+    this.flameUniforms.uDiamonds.value = p * 0.7;
+    this.innerUniforms.uDiamonds.value = Math.max(p, clamp01((throttle - 0.8) / 0.2) * 0.35);
+    const ip = this.innerUniforms.uPower.value;
     for (const f of this.flames) {
       f.outer.visible = p > 0.02;
-      f.outer.scale.set(1, 1, 0.6 + 0.4 * p + Math.sin(time * 47) * 0.04);
-      f.inner.visible = this.innerUniforms.uPower.value > 0.02;
+      // plume grows with power and flickers a little, never a fixed cone
+      f.outer.scale.set(1 + p * 0.1, 1 + p * 0.1, 0.35 + 0.95 * p + Math.sin(time * 47) * 0.04 + Math.sin(time * 23.7) * 0.03);
+      f.inner.visible = ip > 0.02;
+      f.inner.scale.set(1, 1, 0.55 + 0.45 * ip + Math.sin(time * 61) * 0.02);
     }
     // engine heat: a dull red glow at cruise, white-orange in afterburner
     const heat = 0.03 + throttle * throttle * 0.14 + p * 0.95;
@@ -483,6 +654,79 @@ export class JetModel {
     this.navMats[2].color.setScalar(blink * (0.6 + night));
   }
 
+  /** Vapour cone and wing condensation meshes (hidden until setVapor gives them an amount). */
+  private buildVapor(S: AircraftShape, maxR: number, tipX: number, rootTE: number): void {
+    const mk = (geo: THREE.BufferGeometry, uniforms: Record<string, THREE.IUniform>) => {
+      const mat = new THREE.ShaderMaterial({
+        uniforms, vertexShader: VAPOR_VERT, fragmentShader: VAPOR_FRAG,
+        transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      });
+      this.disposables.push(geo, mat);
+      const m = new THREE.Mesh(geo, mat);
+      m.visible = false;
+      m.renderOrder = 8;
+      m.frustumCulled = false;
+      this.group.add(m);
+      return m;
+    };
+    // a bell from just behind the canopy flaring out past the wing trailing edge
+    const z0 = S.canopyZ + S.canopyLen * 0.4, z1 = rootTE + 0.6;
+    const r0 = maxR * 1.25, r1 = tipX * 0.92;
+    const pts: THREE.Vector2[] = [];
+    for (let i = 0; i <= 16; i++) {
+      const t = i / 16;
+      pts.push(new THREE.Vector2(r0 + (r1 - r0) * Math.pow(t, 0.7), z0 + (z1 - z0) * t));
+    }
+    const cone = new THREE.LatheGeometry(pts, 36);
+    cone.rotateX(Math.PI / 2); // lathe axis Y -> jet axis Z
+    cone.scale(1, S.squash * 0.9 + 0.1, 1);
+    // LatheGeometry runs uv.y along the profile: 0 at the apex, 1 at the trailing shock
+    this.vaporCone = mk(cone, this.coneUniforms);
+    // a thin sheet over each wing, gridded so the shader knows span and chord
+    const W = S.wing;
+    const x0 = Math.min(...W.map((p) => p[0])) + 0.1, x1 = tipX - 0.2;
+    const NS = 10, NC = 6;
+    const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    for (const side of [1, -1]) {
+      for (const lift of [0.22, 0.5]) {
+        const base = pos.length / 3;
+        for (let i = 0; i <= NS; i++) {
+          const x = x0 + (x1 - x0) * (i / NS);
+          const c = chordAt(W, x) ?? [0, 0];
+          for (let j = 0; j <= NC; j++) {
+            const z = c[0] + (c[1] - c[0]) * (j / NC) + lift * 0.8;
+            pos.push(x * side, S.wingY + lift, z);
+            uv.push(i / NS, j / NC);
+          }
+        }
+        for (let i = 0; i < NS; i++) for (let j = 0; j < NC; j++) {
+          const a = base + i * (NC + 1) + j, b = a + NC + 1;
+          idx.push(a, b, a + 1, b, b + 1, a + 1);
+        }
+      }
+    }
+    const sheet = new THREE.BufferGeometry();
+    sheet.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    sheet.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    sheet.setIndex(idx);
+    sheet.computeVertexNormals();
+    this.vaporWing = mk(sheet, this.wingUniforms);
+  }
+
+  /**
+   * Condensation amounts 0..1 from the flight model: `cone` for transonic flight in moist air,
+   * `wing` for high-G / high angle-of-attack pulls. `light` tints it with the sun and sky.
+   */
+  setVapor(cone: number, wing: number, time: number, light: THREE.Color): void {
+    this.coneUniforms.uTime.value = time;
+    this.coneUniforms.uLight.value.copy(light);
+    const cu = this.coneUniforms.uAmount, wu = this.wingUniforms.uAmount;
+    cu.value += (cone - cu.value) * (cone > cu.value ? 0.25 : 0.12);
+    wu.value += (wing - wu.value) * (wing > wu.value ? 0.3 : 0.1);
+    if (this.vaporCone) this.vaporCone.visible = cu.value > 0.01;
+    if (this.vaporWing) this.vaporWing.visible = wu.value > 0.01;
+  }
+
   /** Repaints the accent colour (the shared jet takes its owner's colour). */
   setLivery(color: number): void {
     this.accentMat.color.setHex(color);
@@ -490,6 +734,7 @@ export class JetModel {
 
   dispose(): void {
     for (const d of this.disposables) d.dispose();
+    for (const t of this.textures) t.dispose();
     this.group.clear();
   }
 }

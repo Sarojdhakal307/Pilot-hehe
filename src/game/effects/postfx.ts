@@ -266,6 +266,31 @@ export class PostFX {
     this.pass(this.composite, null);
   }
 
+  /**
+   * Starts compiling every program this pipeline uses, for the targets it really draws into (a
+   * material drawn into a float target is a different program from one drawn to the screen), so
+   * the first frames don't stall on synchronous shader linking.
+   */
+  warm(scene: THREE.Object3D, camera: THREE.Camera, extra: THREE.Object3D): Promise<unknown> {
+    const r = this.renderer, prev = r.getRenderTarget(), jobs: Promise<unknown>[] = [];
+    // world objects compile against the scene (its lights, fog and environment); the passes draw a
+    // bare quad, so they compile on their own
+    const on = (target: THREE.WebGLRenderTarget | null, obj: THREE.Object3D, cam: THREE.Camera, ctx: THREE.Scene | null = null) => {
+      r.setRenderTarget(target);
+      jobs.push(r.compileAsync(obj, cam, ctx));
+    };
+    const world = scene instanceof THREE.Scene ? scene : null;
+    on(this.sceneRT, scene, camera);
+    on(this.sceneRT, extra, camera, world);
+    const quad = (m: THREE.Material) => new THREE.Mesh(this.quad.geometry, m);
+    on(this.bloomA, quad(this.bright), this.ortho);
+    on(this.bloomB, quad(this.blurMat), this.ortho);
+    on(this.raysRT, quad(this.raysMat), this.ortho);
+    on(null, quad(this.composite), this.ortho);
+    r.setRenderTarget(prev);
+    return Promise.all(jobs);
+  }
+
   dispose(): void {
     this.sceneRT.dispose();
     this.bloomA.dispose();

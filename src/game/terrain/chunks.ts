@@ -95,6 +95,11 @@ export class TerrainSystem {
   /** Fraction of the initial working set that is built (for the loading bar). */
   initialProgress = 0;
 
+  /** The terrain materials (for compiling their programs before the first chunk arrives). */
+  get materials(): THREE.Material[] {
+    return [this.nearMat, this.farMat];
+  }
+
   constructor(
     hf: HeightField,
     private nearMat: THREE.ShaderMaterial,

@@ -286,8 +286,8 @@ export default function Guide() {
                 <p>Check that the browser has microphone permission and that voice is on for both of you. The comms panel shows each person&apos;s link. A relay server handles strict office or mobile networks, so give it a few seconds to connect.</p>
               </details>
               <details className="site-faq">
-                <summary>Can I play offline?</summary>
-                <p>Yes, solo modes. After your first visit, the game and the terrain are stored on your device. Use your browser&apos;s &quot;Install app&quot; option for a full-screen icon.</p>
+                <summary>Do I need to stay online?</summary>
+                <p>You need a connection to open the game. Once it has loaded, solo flights run entirely in your browser, and repeat visits load from your browser&apos;s cache. Use your browser&apos;s &quot;Install app&quot; option for a full-screen icon.</p>
               </details>
               <details className="site-faq">
                 <summary>Is the map accurate?</summary>

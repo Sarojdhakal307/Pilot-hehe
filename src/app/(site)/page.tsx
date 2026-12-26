@@ -56,7 +56,7 @@ const FEATURES: Array<{ icon: string; title: string; body: string }> = [
   { icon: "⇄", title: "Two-seat crews", body: "Climb into a friend's back seat as weapons officer. Swap pilot and gunner roles in mid-air with one key. Control hands over smoothly, at full speed." },
   { icon: "≡", title: "Formation autopilot", body: "Lock onto a lead jet and the autopilot holds your slot on the wing, right or left, near or far. Move the stick to break away at any time." },
   { icon: "◉", title: "Squad voice", body: "A crew intercom, an open channel for your formation, and a push-to-talk radio that crackles more with distance. A relay server keeps voice working on strict networks." },
-  { icon: "▣", title: "Plays on anything", body: "Keyboard, mouse, gamepad or touch with tilt steering. Graphics quality adjusts to your device. Install it like an app and fly offline after the first visit." },
+  { icon: "▣", title: "Plays on anything", body: "Keyboard, mouse, gamepad or touch with tilt steering. Graphics quality adjusts to your device. Install it like an app; repeat visits load from cache." },
 ];
 
 export default function Home() {

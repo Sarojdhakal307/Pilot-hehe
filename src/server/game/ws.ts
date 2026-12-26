@@ -75,16 +75,18 @@ export function createGameServer(): GameServer {
 
   function accept(ws: WebSocket, user: ConnUser): void {
     let alive = true, pingSent = 0;
+    // drop frames for clients that can't keep up rather than buffering without bound
+    const sendRaw = (s: string) => {
+      if (ws.readyState === ws.OPEN && ws.bufferedAmount < 512 * 1024) ws.send(s);
+    };
     const conn: Conn = {
       id: nextId++,
       user,
       ping: 0,
       room: null,
       budget: freshBudget(Date.now()),
-      send(m: ServerMsg) {
-        // drop frames for clients that can't keep up rather than buffering without bound
-        if (ws.readyState === ws.OPEN && ws.bufferedAmount < 512 * 1024) ws.send(JSON.stringify(m));
-      },
+      send: (m: ServerMsg) => sendRaw(JSON.stringify(m)),
+      sendRaw,
       close(reason: string) {
         if (ws.readyState === ws.OPEN) ws.close(4000, reason.slice(0, 100));
       },

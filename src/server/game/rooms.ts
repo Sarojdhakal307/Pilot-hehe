@@ -37,6 +37,8 @@ export interface Conn {
   readonly id: number;
   readonly user: ConnUser;
   send(m: ServerMsg): void;
+  /** Sends an already-serialised message (broadcasts serialise once for the whole room). */
+  sendRaw?(s: string): void;
   close(reason: string): void;
   ping: number;
   room: Room | null;
@@ -194,7 +196,12 @@ export class Room {
   }
 
   broadcast(m: ServerMsg): void {
-    for (const p of this.players.values()) p.conn.send(m);
+    let raw: string | null = null;
+    for (const p of this.players.values()) {
+      const c = p.conn;
+      if (c.sendRaw) c.sendRaw((raw ??= JSON.stringify(m)));
+      else c.send(m);
+    }
   }
 
   sendInfo(): void {

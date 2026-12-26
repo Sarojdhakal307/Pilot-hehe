@@ -198,3 +198,23 @@ describe("room lifecycle", () => {
     expect(mgr.rooms.size).toBe(0);
   });
 });
+
+describe("broadcasts", () => {
+  it("serialise once and send the same frame to every socket that takes raw frames", () => {
+    const mgr = makeManager();
+    const raw: string[][] = [[], [], []];
+    const conns = raw.map((box, i) => Object.assign(fakeConn(`R${i}`), { sendRaw(s: string) { box.push(s); } }));
+    const plain = fakeConn("Plain");
+    for (const c of [...conns, plain]) mgr.connect(c);
+    mgr.handle(conns[0], { t: "create", mode: "free", course: "phewa", laps: 1, start: "lukla", isPublic: false, difficulty: "pilot", teams: false, missiles: 4 });
+    const code = roomOf(conns[0]).code;
+    for (const c of [...conns.slice(1), plain]) mgr.handle(c, { t: "join", code });
+    for (const b of raw) b.length = 0;
+    mgr.handle(conns[1], { t: "chat", text: "hello" });
+    // every raw socket got the identical string, and it decodes to what plain sockets receive
+    expect(raw.map((b) => b.length)).toEqual([1, 1, 1]);
+    expect(new Set(raw.map((b) => b[0])).size).toBe(1);
+    expect(JSON.parse(raw[0][0])).toEqual(last(plain, "chat"));
+    expect(last(plain, "chat")!.text).toBe("hello");
+  });
+});

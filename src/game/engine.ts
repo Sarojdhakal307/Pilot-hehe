@@ -325,6 +325,9 @@ export class Engine {
     this.runways = runwaysWorld(data.header);
     this.places = PLACES.map((p) => this.placeWorld(hf, p));
     this.buildWorld(hf, data.water);
+    this.events.emit("progress", { value: 0.66, label: "Preparing shaders…" });
+    await this.warmShaders();
+    if (this.disposed) return;
     this.events.emit("progress", { value: 0.7, label: "Building terrain…" });
 
     // start the loop (menu flyover) and wait until the first terrain rings have streamed in
@@ -343,6 +346,41 @@ export class Engine {
     this.events.emit("progress", { value: 1, label: "Ready" });
     this.events.emit("ready", undefined);
   }
+
+  /**
+   * Compiles the programs the first frames need in parallel (KHR_parallel_shader_compile) while the
+   * loading screen is up. Without this, each program links synchronously on its first draw, which
+   * froze the main thread for several seconds on a cold shader cache.
+   */
+  private async warmShaders(): Promise<void> {
+    const r = this.renderer;
+    if (!r || !this.terrain) return;
+    const t0 = performance.now();
+    // stand-ins for objects that only appear later (terrain chunks stream in from workers)
+    const extra = new THREE.Group();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 0, 1], 3));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+    for (const m of this.terrain.materials) extra.add(new THREE.Mesh(geo, m));
+    // the reflection probe turns on the env-map variant of every lit material: bake it first
+    this.env.update(0, this.time);
+    if (this.envProbe && !this.scene.environment) this.scene.environment = this.envProbe.update();
+    this.scene.updateMatrixWorld(true);
+    try {
+      const job = this.post
+        ? this.post.warm(this.scene, this.rig.camera, extra)
+        : Promise.all([r.compileAsync(this.scene, this.rig.camera), r.compileAsync(extra, this.rig.camera, this.scene)]);
+      // never hold the loading screen hostage: a driver without parallel compile just carries on
+      await Promise.race([job, new Promise((res) => setTimeout(res, 15000))]);
+    } catch {
+      // compiling early is an optimisation; the first draw compiles anything that failed here
+    }
+    geo.dispose();
+    this.shaderWarmMs = Math.round(performance.now() - t0);
+  }
+
+  /** How long the shader warm-up took at load (diagnostics). */
+  shaderWarmMs = 0;
 
   dispose(): void {
     this.disposed = true;

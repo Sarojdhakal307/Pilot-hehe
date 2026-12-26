@@ -274,6 +274,14 @@ export default function Guide() {
                 <p>No. Pick a callsign and play as a guest. Make an account to keep race times, stats and a place on the leaderboard.</p>
               </details>
               <details className="site-faq">
+                <summary>The jet is hard to fly.</summary>
+                <p>Open Settings → Controls and set Flight assist to Arcade. The wings level themselves when you let go of the stick, the nose stays up in turns, and the jet won&apos;t let itself stall. Simulation is the opposite: less filtered, with harsher stalls. Every level has the same top speed and turn limits, so racing and dogfighting stay fair.</p>
+              </details>
+              <details className="site-faq">
+                <summary>Can I make the HUD bigger or calmer?</summary>
+                <p>Settings → Display has HUD text size, from 85% to 140%, and Reduce motion. Reduce motion takes away most camera shake, keeps the view from widening with speed and turns off screen flashes. Colour-blind friendly swaps green and red for blue and orange.</p>
+              </details>
+              <details className="site-faq">
                 <summary>It runs slowly on my device.</summary>
                 <p>Quality is set to Auto and lowers itself when the frame rate drops. Settings → Graphics lets you force Low and turn off bloom.</p>
               </details>

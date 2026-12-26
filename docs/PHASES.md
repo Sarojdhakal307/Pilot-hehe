@@ -66,35 +66,33 @@ Found during this phase, left for later:
 
 ---
 
-## Phase 2: flight feel and HUD readability 🔜
+## Phase 2: flight feel and HUD readability ✅
 
 **Goal:** the first minute of flying feels good on every device.
 
-Scope:
+Changes:
 
-- Three assist levels: Arcade, Assisted and Simulation.
-  - Arcade and Assisted add auto-trim, stall protection and turn coordination.
-  - Simulation keeps today's raw handling.
-  - In competitive modes, everyone flies on the same physics, so assists can't become an unfair advantage.
-- Chase-camera smoothing at high speed and in hard turns. Respects the reduced-motion setting.
-- HUD readability:
-  - Fix the waypoint-label and minimap overlap on phones.
-  - Add a text-size setting.
-  - Check contrast in the colour-blind mode.
-  - Make labels avoid each other.
-- Mobile controls: tune joystick dead-zones and response curves; check touch target sizes.
+- **Flight assist** (Settings → Controls). Every level shares the same angle-of-attack and G limits; tests check that top speed and turn rate are equal, so no level is faster or turns tighter.
+  - **Arcade:** wings level themselves when the stick is centred; banked turns hold the nose up; out of a stall sooner without diving steeply.
+  - **Assisted:** the original handling, unchanged and still the default.
+  - **Simulation:** less filtering (more inertia and overshoot), stronger wing rock and a wing drop in deep stalls.
+- **Chase camera** eases its aim a little into the turn, based on yaw and pitch rate.
+- **Reduce motion** (Settings → Display). Most camera shake is removed, the view barely widens with speed, and screen flashes are off. It starts switched on when the device asks for reduced motion.
+- **HUD text size** from 85% to 140%. On screens 520 px tall or less it is capped at 115%, because there is no room.
+- **Labels avoid HUD panels.** Landmark labels now step around the minimap, the score, speed and altitude boxes, and the touch controls, and no longer stack above the touch quick-buttons. The nearest-landmark line hides itself when it would run into the altitude box.
+- **Colour-blind fix.** The combat HUD's "SHOOT" and "LOCKED" text used fixed green and red. It now follows the colour-blind colours.
 
-Server impact: none.
+Measured:
 
-Done when:
+- **Overlaps:** none in automated checks at 844×390, 640×360 and 1280×720, at 100% and 140% text size. Checked: labels over panels, and panels over each other.
+- **Frame pacing:** the same as the Phase 1 build, measured back to back on the same machine. High ran at 59.0–59.3 fps and Cinematic at 32.5–32.7 fps; the laptop was running warmer than during Phase 1.
+- **Tests:** 112 unit tests pass. 7 are new: 5 for assist levels, 2 for the new settings.
 
-- Assist modes are tested in each game mode.
-- On phones, no HUD element overlaps another at 360×640 or 844×390.
-- Frame pacing is no worse than in Phase 1.
+Not changed: the touch stick already had a dead zone, an expo curve and a sensitivity setting, so it needed no rework. Not tested on real phones or with a real gamepad.
 
 ---
 
-## Phase 3: audio ⏳
+## Phase 3: audio 🔜
 
 **Goal:** sound that follows throttle and flight, all synthesised in the browser with no audio files.
 

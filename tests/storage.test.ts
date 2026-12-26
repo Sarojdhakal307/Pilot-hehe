@@ -102,3 +102,20 @@ describe("paint settings", () => {
     expect(s.favPaints).toEqual([]);
   });
 });
+
+describe("flight and HUD settings", () => {
+  const d = defaultSettings(false, false);
+  it("keeps a valid assist level and clamps the HUD text size", () => {
+    const s = sanitizeSettings(d, { assist: "arcade", hudScale: 9, reducedMotion: true });
+    expect(s.assist).toBe("arcade");
+    expect(s.hudScale).toBe(1.4);
+    expect(s.reducedMotion).toBe(true);
+    expect(sanitizeSettings(d, { hudScale: 0.1 }).hudScale).toBe(0.85);
+  });
+  it("falls back to assisted for unknown levels and for old saves", () => {
+    expect(sanitizeSettings(d, { assist: "autopilot" }).assist).toBe("assisted");
+    const old = sanitizeSettings(d, { quality: "high" });
+    expect(old.assist).toBe("assisted");
+    expect(old.hudScale).toBe(1);
+  });
+});

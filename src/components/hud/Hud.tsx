@@ -49,6 +49,35 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
     const labelSize = new Float32Array(labels.length * 2);
     const order = new Int32Array(labels.length);
     const placed = new Float32Array(labels.length * 4);
+    // HUD panels and touch controls that place labels must not cover (minimap, score, speed, altitude,
+    // quick buttons…), re-measured 4x/s; the touch layer lives outside the HUD, so look in the document
+    const obstacles = new Float32Array(64 * 4);
+    let obstacleCount = 0;
+    const aglBox = n.agl.closest<HTMLElement>(".hud-box");
+    const measurePanels = () => {
+      const base = el.getBoundingClientRect();
+      obstacleCount = 0;
+      // the nearest-landmark line under the minimap gives way when big text or a short screen would
+      // run it into the altitude box (the labels and the minimap already show the same place)
+      if (aglBox) {
+        const a = n.nearest.getBoundingClientRect(), b = aglBox.getBoundingClientRect();
+        const clash = a.height > 0 && a.bottom > b.top - 2 && a.top < b.bottom && a.right > b.left && a.left < b.right;
+        n.nearest.style.visibility = clash ? "hidden" : "";
+      }
+      const panels = [...Array.from(el.querySelectorAll<HTMLElement>(".hud-compact")), ...Array.from(document.querySelectorAll<HTMLElement>("[data-hud-panel]"))];
+      for (const pnl of panels) {
+        if (pnl.offsetParent === null) continue; // hidden
+        for (const child of Array.from(pnl.children) as HTMLElement[]) {
+          if (child.style.visibility === "hidden") continue;
+          const r = child.getBoundingClientRect();
+          if (r.width < 4 || r.height < 4 || child.offsetParent === null || child.textContent === "" && child.tagName !== "CANVAS" && !child.querySelector("canvas")) continue;
+          if (obstacleCount * 4 + 4 > obstacles.length) break;
+          obstacles[obstacleCount * 4] = r.left - base.left; obstacles[obstacleCount * 4 + 1] = r.top - base.top;
+          obstacles[obstacleCount * 4 + 2] = r.right - base.left; obstacles[obstacleCount * 4 + 3] = r.bottom - base.top;
+          obstacleCount++;
+        }
+      }
+    };
     const flareDots = Array.from(n.flare.children) as HTMLElement[];
     const mm = n.minimap.getContext("2d")!;
     const hz = n.horizon.getContext("2d")!;
@@ -83,7 +112,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
         n.vignette.style.opacity = String(0.55 + fx.gTunnel * 0.45);
         n.gtunnel.style.opacity = String(fx.gTunnel);
         n.redout.style.opacity = String(fx.redout * 0.7);
-        n.flash.style.opacity = String(fx.flash);
+        n.flash.style.opacity = String(s.reducedMotion ? 0 : fx.flash);
         const fl = fx.sunVis;
         n.flare.style.opacity = String(fl * 0.85);
         if (fl > 0.01) {
@@ -113,15 +142,30 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
             for (let pass = 0; pass < 2; pass++) {
               for (let m = 0; m < k; m++) {
                 const bx = placed[m * 4], by = placed[m * 4 + 1], bw = placed[m * 4 + 2], bh = placed[m * 4 + 3];
-                if (Math.abs(x - bx) < (lw + bw) / 2 + 4 && y > by - bh - 2 && y - lh < by + 2) y = by - bh - 3;
+                if (Math.abs(x - bx) < (lw + bw) / 2 + 4 && y > by - bh - 2 && y - lh < by + 2) {
+                  // stack above the nearer label, or below it when above would run into the top bar
+                  y = by - bh - 3 - lh >= topMin ? by - bh - 3 : by + lh + 3;
+                }
               }
             }
-            placed[k * 4] = x; placed[k * 4 + 1] = y; placed[k * 4 + 2] = lw; placed[k * 4 + 3] = lh;
-            labels[i].style.transform = `translate3d(${x | 0}px, ${y | 0}px, 0) translate(-50%, -100%)`;
+            // step aside from HUD panels: sideways toward the middle if that stays on screen, else below
+            let lx = x;
+            for (let o = 0; o < obstacleCount; o++) {
+              const ox0 = obstacles[o * 4] - 4, oy0 = obstacles[o * 4 + 1] - 4, ox1 = obstacles[o * 4 + 2] + 4, oy1 = obstacles[o * 4 + 3] + 4;
+              if (lx + lw / 2 < ox0 || lx - lw / 2 > ox1 || y < oy0 || y - lh > oy1) continue;
+              const toLeft = ox0 - lw / 2, toRight = ox1 + lw / 2;
+              const leftOk = toLeft - lw / 2 >= 6, rightOk = toRight + lw / 2 <= W - 6;
+              if (leftOk && (!rightOk || Math.abs(toLeft - W / 2) <= Math.abs(toRight - W / 2))) lx = toLeft;
+              else if (rightOk) lx = toRight;
+              else y = oy1 + lh;
+            }
+            placed[k * 4] = lx; placed[k * 4 + 1] = y; placed[k * 4 + 2] = lw; placed[k * 4 + 3] = lh;
+            labels[i].style.transform = `translate3d(${lx | 0}px, ${y | 0}px, 0) translate(-50%, -100%)`;
           }
         }
         if (labelAcc > 0.25) {
           labelAcc = 0;
+          measurePanels();
           for (let i = 0; i < labels.length; i++) {
             if (L[i * 4 + 2] < 0.5) continue;
             const p = PLACES[i];
@@ -133,7 +177,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
             labelText[i].textContent = near && p.kind === "himal"
               ? `${name}${done} · ${ft ? Math.round(p.height * 3.281).toLocaleString() + " ft" : p.height.toLocaleString() + " m"} · ${dist}`
               : `${name}${done} · ${dist}`;
-            labels[i].style.fontSize = near ? "15px" : "12px";
+            labels[i].style.fontSize = `${Math.round((near ? 15 : 12) * s.hudScale)}px`;
             labelSize[i * 2] = 0; // text changed: re-measure on the next frame
             labels[i].style.opacity = engine.visited[i] ? "0.6" : "1";
           }
@@ -293,7 +337,8 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
   const lang = settings.language;
 
   return (
-    <div ref={root} data-touch={showButtons ? "0" : "1"} className="hud hud-boot pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-300" style={{ opacity: dimmed ? 0.35 : 1 }}>
+    <div ref={root} data-touch={showButtons ? "0" : "1"} className="hud hud-boot pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-300"
+      style={{ opacity: dimmed ? 0.35 : 1, ["--hud-zoom" as string]: settings.hudScale }}>
       <div className="curtain absolute inset-0 z-10 bg-black" />
       {/* screen effects */}
       <div data-k="vignette" className="absolute inset-0" style={{ background: "radial-gradient(ellipse at center, transparent 58%, rgba(0,0,0,0.42) 100%)" }} />

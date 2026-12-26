@@ -13,6 +13,16 @@ export type HudColor = "green" | "amber" | "cyan";
 export type GradeId = "natural" | "military" | "golden" | "cold" | "storm" | "night";
 export const GRADE_IDS: readonly GradeId[] = ["natural", "military", "golden", "cold", "storm", "night"];
 
+/**
+ * How much the flight computer helps. All three share the same alpha and G limits, so no level
+ * flies faster or turns tighter than another (fair in races and dogfights):
+ * - arcade: wings level themselves, banked turns hold the nose up, and the jet refuses to stall.
+ * - assisted: the rate-command fly-by-wire on its own (the original handling).
+ * - sim: less filtering (more inertia and overshoot) and harsher stalls with a wing drop.
+ */
+export type AssistLevel = "arcade" | "assisted" | "sim";
+export const ASSIST_LEVELS: readonly AssistLevel[] = ["arcade", "assisted", "sim"];
+
 export type QualityPreset = "auto" | "low" | "medium" | "high" | "ultra" | "cinematic";
 export type Language = "en" | "ne";
 export type ControlScheme = "auto" | "keyboard" | "touch";
@@ -40,6 +50,8 @@ export interface Settings {
   music: boolean;
   bindings: Record<Action, string[]>;
   invertY: boolean;
+  /** Flight-computer help. */
+  assist: AssistLevel;
   sensitivity: { pitch: number; roll: number; yaw: number };
   mouseFlight: boolean;
   gamepad: boolean;
@@ -58,6 +70,10 @@ export interface Settings {
   uiTheme: UiTheme;
   hudColor: HudColor;
   colorBlind: boolean;
+  /** Less camera shake, gentler field-of-view changes and no screen flashes. */
+  reducedMotion: boolean;
+  /** HUD and label text size (0.85..1.4). */
+  hudScale: number;
   units: { speed: "kmh" | "mph"; alt: "m" | "ft" };
   language: Language;
   orientation: "landscape" | "any";

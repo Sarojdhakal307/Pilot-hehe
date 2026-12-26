@@ -1,5 +1,5 @@
 import type { Action, Settings } from "./types";
-import { VIEW_MODES, WORLD_THEMES, GRADE_IDS, HANGAR_LIGHTS } from "./types";
+import { VIEW_MODES, WORLD_THEMES, GRADE_IDS, HANGAR_LIGHTS, ASSIST_LEVELS } from "./types";
 import { AIRCRAFT_IDS, SKIN_IDS, isSkin, sanitizeMod, type PaintMod, type SkinId } from "./aircraft/catalog";
 
 export const DEFAULT_BINDINGS: Record<Action, string[]> = {
@@ -48,6 +48,7 @@ export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
     music: false,
     bindings: structuredClone(DEFAULT_BINDINGS),
     invertY: false,
+    assist: "assisted",
     sensitivity: { pitch: 1, roll: 1, yaw: 1 },
     mouseFlight: false,
     gamepad: true,
@@ -71,6 +72,8 @@ export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
     uiTheme: "nepal",
     hudColor: "green",
     colorBlind: false,
+    reducedMotion: typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches,
+    hudScale: 1,
     units: { speed: "kmh", alt: "m" },
     language: "en",
     orientation: "landscape",
@@ -122,6 +125,7 @@ const ENUMS: Partial<Record<keyof Settings, readonly string[]>> = {
   skin: SKIN_IDS,
   grade: GRADE_IDS,
   hangarLight: HANGAR_LIGHTS,
+  assist: ASSIST_LEVELS,
 };
 
 /** sanitize() plus enum checks, so an unknown stored value falls back to its default. */
@@ -152,6 +156,7 @@ export function sanitizeSettings(defaults: Settings, stored: unknown): Settings 
     b.pitchUp = [...DEFAULT_BINDINGS.pitchUp];
     b.pitchDown = [...DEFAULT_BINDINGS.pitchDown];
   }
+  s.hudScale = Math.min(1.4, Math.max(0.85, s.hudScale));
   if (!["joystick", "drag", "tilt"].includes(s.touch.steer)) s.touch.steer = defaults.touch.steer;
   if (!["kmh", "mph"].includes(s.units.speed)) s.units.speed = "kmh";
   if (!["m", "ft"].includes(s.units.alt)) s.units.alt = "m";

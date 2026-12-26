@@ -11,6 +11,8 @@ export interface CameraTarget {
   afterburner: boolean;
   gForce: number;
   agl: number;
+  /** Body rates (rad/s: x pitch, y yaw, z roll) for looking into turns. */
+  rates?: THREE.Vector3;
 }
 
 const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _up = new THREE.Vector3();
@@ -44,6 +46,10 @@ export class CameraRig {
   private showHold = 0;
   /** Hangar: turn slowly around the jet on its own. */
   showAuto = true;
+  /** Reduced-motion setting: far less shake and gentler zoom with speed. */
+  reducedMotion = false;
+  /** Smoothed look-ahead into turns (chase views), metres at the aim point. */
+  private lead = new THREE.Vector2();
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(62, aspect, 1, 140000);
@@ -135,10 +141,14 @@ export class CameraRig {
         const far = this.mode === "chase-far";
         _v.set(0, far ? 7.5 : 3.4, (far ? 40 : 17) + speedK * (far ? 6 : 3)).applyQuaternion(this.rigQuat);
         this.targetPos.copy(t.pos).add(_v);
-        _v2.set(0, 0, -30).applyQuaternion(this.rigQuat).add(t.pos);
+        // aim a little into the turn (yaw and pitch rate), eased so it never twitches
+        const r = t.rates, lk = damp(2.5, dt);
+        this.lead.x += ((r ? clamp(r.y * 16, -5, 5) : 0) - this.lead.x) * lk;
+        this.lead.y += ((r ? clamp(r.x * 10, -3, 4) : 0) - this.lead.y) * lk;
+        _v2.set(this.lead.x, this.lead.y, -30).applyQuaternion(this.rigQuat).add(t.pos);
         _up.set(0, 1, 0).applyQuaternion(this.rigQuat).lerp(WORLD_UP, 0.55).normalize();
         this.lookAt(this.targetPos, _v2, _up);
-        fov = 60 + speedK * 13 + (t.afterburner ? 4 : 0);
+        fov = 60 + (speedK * 13 + (t.afterburner ? 4 : 0)) * (this.reducedMotion ? 0.3 : 1);
         break;
       }
       case "cockpit": {
@@ -209,9 +219,10 @@ export class CameraRig {
     this.impulse = Math.max(0, this.impulse - dt * 1.8);
     const amp = speedK * 0.0025 + (t.afterburner ? 0.003 : 0) + (t.agl < 150 ? (1 - t.agl / 150) * speedK * 0.004 : 0)
       + Math.max(0, t.gForce - 5) * 0.0008 + this.impulse * 0.02 + this.turbulence * (0.002 + speedK * 0.003);
-    if (amp > 0 && this.mode !== "topdown") {
+    const shakeAmp = this.reducedMotion ? Math.min(amp, this.impulse * 0.006) : amp;
+    if (shakeAmp > 0 && this.mode !== "topdown") {
       const s = this.time * 18;
-      _e.set(valueNoise(s, 1.3) * amp, valueNoise(s, 7.9) * amp, valueNoise(s, 4.1) * amp * 0.6, "YXZ");
+      _e.set(valueNoise(s, 1.3) * shakeAmp, valueNoise(s, 7.9) * shakeAmp, valueNoise(s, 4.1) * shakeAmp * 0.6, "YXZ");
       _q.setFromEuler(_e);
       this.camera.quaternion.multiply(_q);
     }

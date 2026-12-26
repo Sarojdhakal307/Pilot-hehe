@@ -247,8 +247,8 @@ export function bindCombatHud(el: HTMLElement, engine: Engine): (tm: Telemetry, 
     const fireKey = keyName(s.bindings.missile[0] ?? "KeyK");
     const canFire = ct.missiles > 0;
     if (!ct.weapons) n.lock.textContent = "";
-    else if (ct.gunSolution) { n.lock.textContent = `▸ SHOOT ◂ ${ct.lock === "locked" && canFire ? `· LOCKED, ${fireKey} FIRES` : ""}`; n.lock.style.color = "#5dff9b"; }
-    else if (ct.lock === "locked") { n.lock.textContent = canFire ? `◆ LOCKED ${ct.targetName.toUpperCase()} · PRESS ${fireKey} TO FIRE` : `◆ LOCKED ${ct.targetName.toUpperCase()} · NO MISSILES`; n.lock.style.color = "#ff4a3d"; }
+    else if (ct.gunSolution) { n.lock.textContent = `▸ SHOOT ◂ ${ct.lock === "locked" && canFire ? `· LOCKED, ${fireKey} FIRES` : ""}`; n.lock.style.color = "var(--good)"; }
+    else if (ct.lock === "locked") { n.lock.textContent = canFire ? `◆ LOCKED ${ct.targetName.toUpperCase()} · PRESS ${fireKey} TO FIRE` : `◆ LOCKED ${ct.targetName.toUpperCase()} · NO MISSILES`; n.lock.style.color = "var(--warn)"; }
     else if (ct.lock === "seek") { n.lock.textContent = `LOCKING ${ct.targetName.toUpperCase()}… HOLD IT IN THE BOX`; n.lock.style.color = "var(--gold)"; }
     else if (ct.targetName) { n.lock.textContent = `TGT ${ct.targetName.toUpperCase()} · ${(ct.targetDist / 1000).toFixed(1)} km`; n.lock.style.color = "var(--hud)"; }
     else n.lock.textContent = "";

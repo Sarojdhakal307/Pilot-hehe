@@ -40,6 +40,7 @@ function Group({ group, layout, editing, onLayout, className, style, children }:
   const pos = drag ?? layout;
   return (
     <div
+      data-hud-panel=""
       className={`absolute ${className}`}
       style={{ ...style, transform: `translate(${pos.x}px, ${pos.y}px)`, outline: editing ? "2px dashed rgba(255,255,255,0.7)" : undefined, outlineOffset: 6, opacity: editing && layout.hidden ? 0.3 : undefined, touchAction: "none" }}
       onPointerDown={editing ? (e) => {

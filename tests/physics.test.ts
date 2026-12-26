@@ -5,6 +5,7 @@ import {
 } from "../src/game/physics/aero";
 import { Aircraft } from "../src/game/physics/flight";
 import { HeightField } from "../src/game/terrain/heightfield";
+import * as THREE from "three";
 
 describe("aero helpers", () => {
   it("air thins with altitude", () => {
@@ -131,5 +132,72 @@ describe("aircraft types", () => {
     expect(AIRCRAFT.light.spec.rollRate).toBeGreaterThan(AIRCRAFT.interceptor.spec.rollRate);
     expect(AIRCRAFT.interceptor.damageTaken).toBeLessThan(AIRCRAFT.light.damageTaken);
     expect(AIRCRAFT.stealth.lockTime).toBeGreaterThan(1);
+  });
+});
+
+describe("flight assist levels", () => {
+  const hf = flatField();
+  const STEP = 1 / 120;
+  const fly = (assist: "arcade" | "assisted" | "sim", secs: number, c: { pitch?: number; roll?: number; throttle?: number; afterburner?: boolean },
+    setup?: (ac: Aircraft) => void) => {
+    const ac = new Aircraft();
+    ac.assist = assist;
+    ac.reset(0, 4000, 0, 0, 250, false);
+    setup?.(ac);
+    let maxG = 0;
+    for (let i = 0; i < secs / STEP; i++) {
+      ac.step(STEP, { pitch: c.pitch ?? 0, roll: c.roll ?? 0, yaw: 0, throttle: c.throttle ?? 0.8, afterburner: c.afterburner ?? false }, hf, true);
+      maxG = Math.max(maxG, ac.gForce);
+    }
+    return { ac, maxG };
+  };
+  const bank = (deg: number) => (ac: Aircraft) => {
+    ac.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, -1), (deg * Math.PI) / 180));
+  };
+
+  it("arcade levels the wings by itself; assisted holds the bank", () => {
+    const arcade = fly("arcade", 4, {}, bank(35)).ac, assisted = fly("assisted", 4, {}, bank(35)).ac;
+    expect(Math.abs(arcade.rollDeg())).toBeLessThan(5);
+    expect(Math.abs(assisted.rollDeg())).toBeGreaterThan(20);
+  });
+
+  it("arcade loses less height from a banked glide than assisted", () => {
+    const arcade = fly("arcade", 3, {}, bank(50)).ac, assisted = fly("assisted", 3, {}, bank(50)).ac;
+    expect(arcade.pos.y).toBeGreaterThan(assisted.pos.y + 8);
+  });
+
+  it("every level has the same top speed and the same G limit, so none is faster or turns tighter", () => {
+    const speeds = (["arcade", "assisted", "sim"] as const).map((a) => fly(a, 40, { throttle: 1, afterburner: true }).ac.speed);
+    expect(Math.max(...speeds) - Math.min(...speeds)).toBeLessThan(Math.max(...speeds) * 0.01);
+    for (const a of ["arcade", "assisted", "sim"] as const) {
+      const { ac, maxG } = fly(a, 6, { pitch: 1, throttle: 1, afterburner: true });
+      expect(maxG).toBeLessThan(ac.spec.maxG + 0.6);
+    }
+    // a full-pull loop takes about the same time whatever the assist (turn rate is the envelope)
+    const pitchAfter = (["arcade", "assisted", "sim"] as const).map((a) => fly(a, 1.5, { pitch: 1, throttle: 1, afterburner: true }).ac.pitchDeg());
+    expect(Math.max(...pitchAfter) - Math.min(...pitchAfter)).toBeLessThan(12);
+  });
+
+  it("simulation answers the stick with more inertia", () => {
+    const sim = fly("sim", 0.12, { roll: 1 }).ac, assisted = fly("assisted", 0.12, { roll: 1 }).ac;
+    expect(sim.rates.z).toBeGreaterThan(0);
+    expect(sim.rates.z).toBeLessThan(assisted.rates.z);
+  });
+
+  it("arcade gets out of a deep stall sooner, without diving steeply, while the pilot keeps pulling", () => {
+    const run = (a: "arcade" | "assisted") => {
+      const ac = new Aircraft(); ac.assist = a; ac.reset(0, 4000, 0, 0, 250, false);
+      ac.vel.multiplyScalar(50 / 250);
+      let stalled = 0, minPitch = 0;
+      for (let i = 0; i < 8 / STEP; i++) {
+        ac.step(STEP, { pitch: 1, roll: 0, yaw: 0, throttle: 0.4, afterburner: false }, hf, true);
+        if (ac.stalling) stalled++;
+        minPitch = Math.min(minPitch, ac.pitchDeg());
+      }
+      return { stalled, minPitch };
+    };
+    const arcade = run("arcade"), assisted = run("assisted");
+    expect(arcade.stalled).toBeLessThan(assisted.stalled * 0.9);
+    expect(arcade.minPitch).toBeGreaterThan(-45); // never noses into a near-vertical dive
   });
 });

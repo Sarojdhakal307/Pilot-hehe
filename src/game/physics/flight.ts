@@ -4,6 +4,7 @@ import {
   JET, type JetSpec, G, airDensity, speedOfSound, liftCoefficient, dragCoefficient, engineThrust, controlAuthority, dynamicPressure, stallSpeed,
 } from "./aero";
 import { clamp, damp, smoothstep, RAD } from "../core/math";
+import type { AssistLevel } from "../types";
 
 export interface FlightControls {
   pitch: number; // -1..1, + = nose up
@@ -14,6 +15,7 @@ export interface FlightControls {
 }
 
 export type ContactResult = "none" | "touchdown" | "crash" | "bump";
+
 
 const _fwd = new THREE.Vector3(), _up = new THREE.Vector3(), _right = new THREE.Vector3();
 const _liftDir = new THREE.Vector3(), _vhat = new THREE.Vector3(), _force = new THREE.Vector3();
@@ -35,6 +37,8 @@ export class Aircraft {
 
   /** Performance of the aircraft type being flown. */
   spec: JetSpec = JET;
+  /** Flight-computer help (see AssistLevel). */
+  assist: AssistLevel = "assisted";
   throttle = 0;
   afterburner = false;
   gearDown = true;
@@ -104,20 +108,44 @@ export class Aircraft {
     this.stalling = stallness > 0.35;
 
     // --- fly-by-wire rate commands ---
+    const arcade = this.assist === "arcade", sim = this.assist === "sim";
     let cmdPitch = c.pitch * this.spec.pitchRate * auth;
+    if (arcade && !this.onGround && speed > 40) {
+      // turn compensation: in a bank, add the pitch rate a level turn needs (q = g tan(phi) sin(phi) / V)
+      // while the pilot isn't pitching hard, so the nose doesn't sink in turns
+      const phi = Math.atan2(-_right.y, _up.y);
+      if (Math.abs(phi) < 1.25 && Math.abs(c.pitch) < 0.35) {
+        cmdPitch += clamp((G * Math.tan(phi) * Math.sin(phi)) / speed, 0, this.spec.pitchRate * 0.5) * (1 - Math.abs(c.pitch) / 0.35);
+      }
+    }
     const alphaLim = this.spec.alphaStall * 0.85;
     if (cmdPitch > 0) cmdPitch *= Math.min(clamp((alphaLim - this.alpha) / 0.08, 0, 1), clamp((this.spec.maxG - this.gForce) / 1.5, 0, 1));
     else cmdPitch *= Math.min(clamp((alphaLim + this.alpha) / 0.08, 0, 1), clamp((this.gForce - this.spec.minG) / 1.2, 0, 1));
     let cmdRoll = c.roll * this.spec.rollRate * auth;
     let cmdYaw = c.yaw * this.spec.yawRate * auth;
+    if (arcade && !this.onGround && Math.abs(c.roll) < 0.05) {
+      // wing leveller: with the stick centred, roll back toward wings-level (not when inverted on purpose)
+      const phi = Math.atan2(-_right.y, _up.y);
+      if (Math.abs(phi) < 1.75) cmdRoll += clamp(-phi * 1.6, -this.spec.rollRate * 0.45, this.spec.rollRate * 0.45) * auth;
+    }
     if (this.onGround) {
       cmdRoll = 0;
       cmdYaw = c.yaw * 0.45 * Math.min(1, speed / 15); // nose-wheel steering
       if (speed < 65) cmdPitch = 0; // can't rotate before ~235 km/h
     }
-    const k = damp(7.5, dt);
+    // stall protection (arcade): push the nose down before the wing quits instead of after
+    if (arcade && !this.onGround && stallness > 0.05) {
+      // too much alpha: ease it back to a safe value; too slow: lower the nose to gain speed, but only
+      // down to a shallow dive (pushing harder would stall the wing the other way)
+      const safe = this.spec.alphaStall * 0.3;
+      const alphaCap = this.alpha > safe ? -(this.alpha - safe) * 6 : Infinity;
+      const diveCap = Math.asin(clamp(_fwd.y, -1, 1)) > -0.45 ? -stallness * this.spec.pitchRate * 0.35 : Infinity;
+      cmdPitch = Math.min(cmdPitch, alphaCap, diveCap);
+    }
+    // simulation: less filtering, so the jet carries its rotation (and overshoots) like real inertia
+    const k = damp(sim ? 4.5 : 7.5, dt);
     this.rates.x += (cmdPitch - this.rates.x) * k;
-    this.rates.z += (cmdRoll - this.rates.z) * damp(9, dt);
+    this.rates.z += (cmdRoll - this.rates.z) * damp(sim ? 5.5 : 9, dt);
     this.rates.y += (cmdYaw - this.rates.y) * k;
     // directional stability (kills sideslip) and stall nose-drop toward the flight path
     this.rates.y += this.beta * 4 * dt * Math.min(1, speed / 50);
@@ -125,7 +153,10 @@ export class Aircraft {
       this.rates.x += -this.alpha * 8 * stallness * dt;
       // a stalled jet wants to drop its nose toward the ground
       this.rates.x += -0.6 * stallness * Math.max(0, _up.y) * dt;
-      this.rates.z += Math.sin(this.time * 1.3) * 1.2 * stallness * dt; // wing rock
+      const rock = arcade ? 0.3 : sim ? 2.2 : 1.2;
+      this.rates.z += Math.sin(this.time * 1.3) * rock * stallness * dt; // wing rock
+      // simulation: a deep stall drops a wing
+      if (sim && stallness > 0.6) this.rates.z += 1.4 * (stallness - 0.6) * Math.sign(Math.sin(this.time * 0.37) || 1) * dt;
     }
     this.surfaces.aileron += (c.roll - this.surfaces.aileron) * damp(10, dt);
     this.surfaces.elevator += (c.pitch - this.surfaces.elevator) * damp(10, dt);

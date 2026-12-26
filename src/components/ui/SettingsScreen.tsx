@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { Action, Settings, TouchGroup, ViewMode, WorldThemeId } from "@/game/types";
+import type { Action, AssistLevel, Settings, TouchGroup, ViewMode, WorldThemeId } from "@/game/types";
 import { DEFAULT_BINDINGS, defaultSettings, keyName } from "@/game/settings";
 import { Input } from "@/game/input/input";
 import { t } from "../i18n";
@@ -96,6 +96,10 @@ export function SettingsScreen({ settings, isTouch, onChange, onBack, onEditLayo
           <Row label="Control layout" hint="Auto picks touch or keyboard for this device.">
             <Select label="Control layout" value={settings.controlScheme} onChange={(v) => set("controlScheme", v)} options={[["auto", "Auto"], ["keyboard", "Keyboard / mouse"], ["touch", "Touch"]]} />
           </Row>
+          <Row label="Flight assist" hint="Arcade levels the wings, holds the nose up in turns and won't stall. Simulation is less filtered with harsher stalls. Every level has the same top speed and turn limits.">
+            <Select<AssistLevel> label="Flight assist" value={settings.assist} onChange={(v) => set("assist", v)}
+              options={[["arcade", "Arcade (easiest)"], ["assisted", "Assisted"], ["sim", "Simulation"]]} />
+          </Row>
           <Row label="Invert Y (pitch)" hint="Off: pull back on the stick raises the nose, like a real jet."><Toggle label="Invert Y" checked={settings.invertY} onChange={(v) => set("invertY", v)} /></Row>
           {(["pitch", "roll", "yaw"] as const).map((k) => (
             <Row key={k} label={`${k[0].toUpperCase() + k.slice(1)} sensitivity`}>
@@ -166,6 +170,8 @@ export function SettingsScreen({ settings, isTouch, onChange, onBack, onEditLayo
             <Select label="HUD colour" value={settings.hudColor} onChange={(v) => set("hudColor", v)} options={[["green", "Green"], ["amber", "Amber"], ["cyan", "Cyan"]]} />
           </Row>
           <Row label="Colour-blind friendly" hint="Blue/orange instead of green/red for good/warning states."><Toggle label="Colour-blind" checked={settings.colorBlind} onChange={(v) => set("colorBlind", v)} /></Row>
+          <Row label="HUD text size"><Slider label="HUD text size" min={0.85} max={1.4} step={0.05} value={settings.hudScale} onChange={(v) => set("hudScale", v)} format={(v) => `${Math.round(v * 100)}%`} /></Row>
+          <Row label="Reduce motion" hint="Less camera shake, gentler zoom with speed and no screen flashes."><Toggle label="Reduce motion" checked={settings.reducedMotion} onChange={(v) => set("reducedMotion", v)} /></Row>
           <Row label="Default camera view">
             <Select<ViewMode> label="Camera view" value={settings.view} onChange={(v) => set("view", v)}
               options={[["chase-near", "Chase (near)"], ["chase-far", "Chase (far)"], ["cockpit", "Cockpit"], ["wingtip", "Wingtip"], ["topdown", "Top-down"], ["cinematic", "Cinematic"], ["freelook", "Free-look"]]} />

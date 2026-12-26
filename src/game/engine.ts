@@ -267,6 +267,7 @@ export class Engine {
     this.opts = opts;
     this.settings = opts.settings;
     this.quality = new QualityManager(opts.settings.quality, opts.isMobile);
+    this.ac.assist = opts.settings.assist;
     this.setLook(opts.settings.aircraft, opts.settings.skin, Engine.OWN_ACCENT, opts.settings.paintMods[opts.settings.skin]);
     this.rig = new CameraRig(1);
     this.remotes = new RemotePlayers((at) => {
@@ -487,6 +488,8 @@ export class Engine {
   applySettings(s: Settings): void {
     const prev = this.settings;
     this.settings = s;
+    this.ac.assist = s.assist;
+    this.rig.reducedMotion = s.reducedMotion;
     this.input.applySettings(s);
     this.audio.setVolumes(s);
     if (s.quality !== prev.quality) {
@@ -1779,7 +1782,7 @@ export class Engine {
     this.jet.update(ac.surfaces, ac.gearT, ac.throttle, ac.afterburner || (this.state === "attract" && Math.sin(this.time * 0.2) > 0.85), this.time, p.night);
 
     // camera
-    const camTarget = { pos: this.renderPos, quat: this.renderQuat, vel: ac.vel, speed: ac.speed, afterburner: ac.afterburner, gForce: ac.gForce, agl: ac.agl };
+    const camTarget = { pos: this.renderPos, quat: this.renderQuat, vel: ac.vel, speed: ac.speed, afterburner: ac.afterburner, gForce: ac.gForce, agl: ac.agl, rates: ac.rates };
     if (this.state === "crashed") { camTarget.speed = 0; camTarget.afterburner = false; }
     this.rig.update(dt, camTarget, hf);
     const cam = this.rig.camera;

@@ -214,8 +214,10 @@ select option { background: #111a33; color: #fff; }
 }
 
 /* compact HUD on short landscape phones */
-@media (max-height: 520px) { .hud-compact { zoom: 0.8; } }
-@media (max-height: 400px) { .hud-compact { zoom: 0.66; } }
+.hud-compact { zoom: var(--hud-zoom, 1); }
+/* short screens have no room for the largest text sizes: cap the boost at 115% */
+@media (max-height: 520px) { .hud-compact { zoom: calc(min(var(--hud-zoom, 1), 1.15) * 0.8); } }
+@media (max-height: 400px) { .hud-compact { zoom: calc(min(var(--hud-zoom, 1), 1.15) * 0.66); } }
 
 /* landscape phones: the main menu must fit in ~360px of height */
 @media (max-height: 500px) {

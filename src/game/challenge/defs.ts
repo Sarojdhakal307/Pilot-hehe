@@ -3,8 +3,8 @@
 import { MEDAL_AT, type Medal } from "../landing/landing";
 import type { FlagName } from "../flags";
 
-export type ChallengeKind = "airshow";
-export const CHALLENGE_KINDS: ChallengeKind[] = ["airshow"];
+export type ChallengeKind = "airshow" | "formation";
+export const CHALLENGE_KINDS: ChallengeKind[] = ["airshow", "formation"];
 export type ChallengeDifficulty = "cadet" | "pilot" | "ace";
 export const CHALLENGE_DIFFICULTIES: ChallengeDifficulty[] = ["cadet", "pilot", "ace"];
 
@@ -75,6 +75,34 @@ export const CHALLENGES: Record<ChallengeKind, ChallengeDef> = {
       "Stay inside the display box and above the show floor",
     ],
     failText: { ...COMMON_FAIL, quit: "No manoeuvres flown" },
+  },
+  formation: {
+    kind: "formation", name: "Formation Challenge", line: "Hold your slot on the lead's wing", icon: "formation", color: "#7fd3ff",
+    flag: "formation",
+    intro: "Fly as wingman to an AI lead round a circuit. The closer you hold your slot, and the longer, the higher you score. Don't lose the lead and don't hit it.",
+    how: (d) => [
+      "You start in the slot. Match the lead's speed first: watch the speeds under the slot name.",
+      "Small corrections: the cue says which way the slot is (move up, drop back, left, right, higher, lower).",
+      "In turns the lead banks: bank with it and pull a little to stay level with it.",
+      ...(d === "cadet" ? [] : ["When the lead calls a new slot you have 8 seconds to get there before the judging starts again."]),
+      ...(d === "ace" ? ["On Ace the lead speeds up and slows down: keep a hand on the throttle."] : []),
+    ],
+    variants: [
+      { id: "phewa", name: "Pokhara Valley", blurb: "An oval over Pokhara and Phewa Lake, past Sarangkot.", tips: ["The route climbs over the hills south of the lake: add power before the climb.", "Turns are right-hand: the right wing is on the inside."] },
+      { id: "valley", name: "Kathmandu Valley", blurb: "An oval over the capital, inside the valley rim.", tips: ["The flattest route: the best place to learn the slot.", "Fly level with the lead, not above it: it hides the wing."] },
+      { id: "chitwan", name: "Chitwan Plains", blurb: "A long oval low over the Terai, with long straights.", tips: ["Long straights: settle the speed and hold it.", "Thick air down here: the jet answers the throttle quickly."] },
+    ],
+    levels: {
+      cadet: { name: "Cadet", blurb: "Right wing only, a slow lead and wide judging.", timeLimit: 480 },
+      pilot: { name: "Pilot", blurb: "Slot changes on call, a faster lead.", timeLimit: 420 },
+      ace: { name: "Ace", blurb: "Frequent slot changes, a lead that changes speed, tight judging.", timeLimit: 420 },
+    },
+    objectives: (d) => [
+      d === "cadet" ? "Hold the right wing for the whole circuit" : "Hold each slot the lead calls",
+      "Stay within the judging distance of your slot",
+      "Never break away, and never fly into the lead",
+    ],
+    failText: { ...COMMON_FAIL, quit: "Left the formation", collision: "Flew into the lead", lost: "Lost the lead" },
   },
 };
 

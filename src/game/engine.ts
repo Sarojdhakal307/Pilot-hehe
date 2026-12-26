@@ -786,6 +786,7 @@ export class Engine {
       get lastSink() { return self.lastSink; },
       get weather() { return self.cWeather; },
       get time() { return self.time; },
+      get renderLag() { return Math.max(0, STEP - self.acc); },
       get group() { return self.cGroup; },
       popup: (text, kind) => self.events.emit("popup", { text, points: 0, kind }),
       haptic: (p) => self.haptic(p),

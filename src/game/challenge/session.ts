@@ -36,6 +36,8 @@ export interface ChallengeCtx {
   readonly weather: ChallengeWeather;
   /** Engine clock (s), for animation. */
   readonly time: number;
+  /** How far the drawn jet lags the simulation (s): draw other aircraft this far back to match. */
+  readonly renderLag: number;
   /** A scene group for the session's own visuals; the session removes and disposes what it adds. */
   readonly group: THREE.Group;
   popup(text: string, kind: "bonus" | "himal" | "combo" | "warn"): void;
@@ -72,7 +74,9 @@ export interface ChallengeSession {
   readonly start: ChallengeStart;
   /** The opening hint. */
   readonly hint: string;
-  /** Every frame while playing. Return a decision to end the attempt: fail code, or null for success. */
+  /** Every frame while playing, also after the decision (animate the session's own visuals here). */
+  frame?(c: ChallengeCtx, dt: number): void;
+  /** Every frame while playing, until the decision. Return a decision to end the attempt: fail code, or null for success. */
   step(c: ChallengeCtx, dt: number): { fail: string | null } | void;
   /** Time ran out: the fail code, or null when what was done still counts. */
   timeUp(c: ChallengeCtx): string | null;

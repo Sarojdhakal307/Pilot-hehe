@@ -47,6 +47,7 @@ export const CHALLENGE: ModeModule = {
   step(h, dt) {
     const r = h.challenge;
     if (!r) return;
+    r.session.frame?.(h.challengeCtx, dt);
     if (r.endTimer >= 0) {
       r.endTimer += dt;
       if (r.endTimer > 1.6) h.finish(r.fail ? "ended" : "completed");

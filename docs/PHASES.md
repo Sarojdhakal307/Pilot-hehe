@@ -804,6 +804,72 @@ Not tested:
 - Flown by hand, on a real phone or with a gamepad.
 - The Sagarmatha venue and Ace in the browser. The judge's split-S was checked in the unit tests only.
 
+### 3. Formation Challenge ✅
+
+Flag `formation`, now on by default. Solo, with an AI lead. Online formation flying with real people already exists (the formation autopilot in Explore rooms). A judged version would need the game server to check positions, so it waits.
+
+- **The lead** is a second jet in the scene (`src/game/challenge/formationSession.ts`). It flies an oval: two straights joined by 3.5–4 km turns.
+  - It is drawn at the same instant as your own interpolated jet, so it doesn't jitter at close range.
+  - It banks with the turn, rolling in over about 3 seconds.
+- **Lead routes** (`src/game/challenge/formation.ts`): Pokhara Valley, Kathmandu Valley and Chitwan Plains.
+  - The route is lifted to at least 220 m above the ground under and beside it, with climbs and dives held to 7°.
+  - It is only ever raised, never lowered, and the terrain itself is unchanged.
+  - The first version followed the race courses' gates. Their corners needed banks of 76–87°, so it was replaced.
+- **Slots:** right wing, left wing, trail and far right. The wing slots are the formation autopilot's own positions (`wingOffset`). Judging measures in the lead's level frame.
+- **Difficulties:**
+
+  | | Lead speed | Judged within | Slot changes |
+  |---|---|---|---|
+  | Cadet | 540 km/h | 40 m | none (right wing) |
+  | Pilot | 594 km/h | 28 m | every 45 s |
+  | Ace | 648 km/h, ±36 km/h | 20 m | every 35 s |
+
+  After a slot call there are 8 seconds to get across before judging resumes.
+- **Score** out of 10,000:
+  - Position, 8,000: the time-weighted average of the position quality. Quality is 1 within the judging distance and falls to 0 at four times it.
+  - Discipline, 2,000: −500 for each time you are more than 400 m out, −300 for each pass within 16 m of the lead.
+  - The attempt fails if you fly into the lead (within 9 m), lose it (more than 2 km away for 6 s) or run out of time.
+- **HUD:** the slot and both speeds, progress round the route, a cue for which way to move (move up, drop back, left, right, higher, lower, or "in position"), the distance to the slot with the share of time in position, and the marker to the slot when far from it.
+- **Briefing:** how to hold a slot, how slot calls work, and tips for each route.
+- **Fixed on the way:** primary buttons lightened on hover, which put their white label at 4.45:1 against crimson, under the 4.5:1 minimum. They now darken. The same fix was made on the public site's button.
+
+Measured (local production build):
+
+- **Routes over the real terrain** (unit tests):
+
+  | Route | Length | Lowest clearance | Steepest | Bank at Ace's top speed |
+  |---|---|---|---|---|
+  | Pokhara | 36 km | 219 m | 7.0° | 46° |
+  | Kathmandu | 34 km | 229 m | 7.0° | 46° |
+  | Chitwan | 41 km | 219 m | 7.0° | 43° |
+
+- **Flyable.** A wingman autopilot that uses only the jet's controls and the lead's pose flew all nine route and difficulty combinations in Node with the real physics and terrain. All nine reached the end, with average position quality of 70–98%.
+- **Real game.** In the browser, a cruder autopilot that only knows the slot marker:
+
+  | Run | Size | Score | Frame rate (min / average) |
+  |---|---|---|---|
+  | Kathmandu Valley Cadet | 1280×720 | 6,287–6,729 | 58 / 60.0 |
+  | Chitwan Plains Pilot (slot calls) | 844×390 | 3,841–7,003 | 59 / 60.0 |
+  | Pokhara Valley Ace (speed changes) | 640×360 | 6,726 | 59 / 60.0 |
+
+  Earlier versions of this autopilot showed two real outcomes: crossing straight through the lead on a slot change is judged a collision, and drifting a kilometre wide in a turn led into the Chitwan hills. With it fixed to cross behind and below, both runs finished. No page errors.
+- **Found by the browser run:** position quality was being summed per frame instead of per second (a 2,697% average). It was fixed before these numbers.
+- **UX audit** (now covering the Formation briefing): 0 failures and 0 warnings at all three sizes in the dark, light and high-contrast themes.
+- **Performance**, on an idle GPU (2.6–3.3%), interleaved with the Airshow build:
+
+  | | Airshow | Formation |
+  |---|---|---|
+  | Menu ready, High | 3.26–3.30 s | 2.94–3.86 s |
+  | Frame rate, Low / High | 59.8–60.0 / 60.0–60.1 fps | 60.0 / 60.1 fps |
+  | p99 frame time | 16.9–17.3 ms | 16.9–17.1 ms |
+  | JS / CSS | 470 / 17 KB | 473 / 17 KB |
+
+  An earlier formation run fell to 23–35 fps while the user's own Chrome window held the GPU at 95%. Those runs were repeated once it was idle again.
+
+Not tested:
+
+- Flown by hand, on a real phone or with a gamepad.
+
 ---
 
 ## Phase 11: world detail ⏳

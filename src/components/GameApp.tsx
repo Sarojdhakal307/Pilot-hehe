@@ -768,7 +768,7 @@ export default function GameApp() {
       {screen === "guide" && <GuideScreen settings={settings} stats={save.stats} isTouch={isTouchScheme} onBack={() => setScreen(returnTo)} />}
       {screen === "history" && (
         <HistoryScreen settings={settings} stats={save.stats} history={save.history} onBack={() => setScreen("menu")}
-          onClear={() => setSave((prev) => ({ ...prev, history: [], stats: { ...EMPTY_STATS, himalsDiscovered: [] } }))} />
+          onClear={() => setSave((prev) => ({ ...prev, history: [], stats: { ...EMPTY_STATS, himalsDiscovered: [] }, modeBests: {} }))} />
       )}
       {screen === "pause" && engine && (
         <PauseMenu settings={settings} onResume={resumeGame} online={inRoom}

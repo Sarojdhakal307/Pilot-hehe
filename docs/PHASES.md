@@ -136,7 +136,7 @@ Not tested: hearing it on real phones and speakers (the checks read values, they
 
 ---
 
-## Phase 4: code foundations 🔜
+## Phase 4: code foundations ✅
 
 **Goal:** new modes can be added without making `engine.ts` (about 2,100 lines) harder to maintain.
 
@@ -155,9 +155,31 @@ Done when:
 - All four modes play the same as before.
 - Old saves migrate correctly.
 
+What was built:
+
+- **Mode modules** (`src/game/modes/`). Each mode has one module with the same parts: `invulnerable`, `update` (countdowns and gates, every frame), `step` (scoring, goals and what ends the run), `hud`, `results` and `teardown`. The modules are Explore (free flight, mission and score attack), Race, Strike and Dogfight. The race gate logic, race HUD, battle countdown, landmark visits, mission and score-attack rules, and safe-landing finish all moved out of `engine.ts`. The engine now calls the current module instead of checking the mode in a dozen places. A new mode means a new module. `engine.ts` went from 2,182 lines to 2,126, even after adding the shader-switch code (about 60 lines).
+- **Feature flags** (`src/game/flags.ts`). Flags exist for analytics, progression, photo mode and the Landing Challenge, all off by default. A tester turns one on with `?flags=photoMode` (or off with `?flags=-photoMode`), and the browser remembers it. The flags only affect the browser; the server never trusts them.
+- **Save format 2.** Saves gain best scores per mode and a profile with the date of the first flight. Both are rebuilt from the existing flight history when a version 1 save loads. Version 1 didn't record whether a flight was ranked, so every scored flight outside races counts. Clearing history also clears the per-mode bests. An older build reading a version 2 save simply ignores the new fields, so rolling back is safe.
+- **Quality-tier switch without a freeze.** Switching tiers mid-flight used to compile the other render pipeline's shaders on the spot. Now they compile in the background while the current pipeline keeps drawing, and the new pipeline swaps in once its shaders are ready (about 2 s later). This also fixed a gap in the shader warm-up: three.js's `compileAsync` reported shaders ready while the off-screen versions were still compiling. The game now waits for every new shader program.
+
+Measured:
+
+- **Tier switch during flight, worst frame:** Low → High went from 3.7 s to 133 ms. High → Low went from 1.8 s to 117 ms. Switches between tiers that use the same pipeline stay under 70 ms.
+- **Modes, checked in the browser:**
+  - Free flight survives terrain contact.
+  - The mission scores Himal visits, and a crash ends it with the Himals in the record.
+  - Score attack shows the 5-minute clock.
+  - A solo time trial counts down, passes all 7 gates and finishes. After the line the jet can't crash, and the record has the race time and no score.
+  - Solo Strike runs its waves, and a two-player team dogfight starts.
+  - No errors anywhere.
+- **Frame pacing:** Low 60.0 fps, High 59.8 fps, the same as Phase 3. Time to menu was about 4.0 s, also unchanged.
+- **Tests:** 136 unit tests pass. All 119 earlier tests pass unchanged; 17 are new, for the save migration, flags and mode modules.
+
+Not done: the crash and respawn timing for races and battles still lives in the engine, because it is tied to the network respawn flag. It can move into the modules when a new mode needs it.
+
 ---
 
-## Phase 5: admin dashboard and analytics ⏳
+## Phase 5: admin dashboard and analytics 🔜
 
 **Goal:** see how people actually play: who is active, which modes and features they use, where they drop off, and how the game performs on their devices. The numbers then decide what to build next.
 

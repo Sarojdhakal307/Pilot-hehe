@@ -27,12 +27,13 @@ import { CameraRig } from "./camera/cameraRig";
 import { Input } from "./input/input";
 import { buffetAmount, rollAmount, touchdownIntensity } from "./audio/mix";
 import { AudioSystem } from "./audio/audio";
-import { ScoreKeeper, HIMAL_FIRST_VISIT, HIMAL_LOW_PASS, LANDMARK_FIRST_VISIT, MISSION_COMPLETE } from "./scoring/scoring";
+import { ScoreKeeper } from "./scoring/scoring";
+import { modeModule, type ModeHost, type ModeModule } from "./modes";
 import { QualityManager, TIERS } from "./quality/quality";
 import { HIMALS, PLACES, CITIES, type Place } from "./himals/himals";
 import { geoToWorld, runwaysWorld, runwayZones, crestLine, headingVector, type RunwayWorld } from "./world/world";
 import { Gates } from "./race/gates";
-import { COURSES, RaceTracker, buildCourse, gateIndexFor, gridSlot, lapFor, respawnPoint, type BuiltCourse, type CourseId } from "./race/courses";
+import { COURSES, RaceTracker, buildCourse, gateIndexFor, gridSlot, respawnPoint, type BuiltCourse, type CourseId } from "./race/courses";
 import { RemotePlayers } from "./net/remotes";
 import type { NetClient } from "./net/client";
 import { FLAG_AB, FLAG_CRASHED, FLAG_GEAR, FLAG_GROUND, FLAG_RESPAWN, STATE_HZ, type Handoff, type StateTuple } from "./net/protocol";
@@ -47,7 +48,6 @@ import { FormationAutopilot, type LeaderState } from "./flight/formation";
 const STEP = 1 / 120;
 const RESPAWN_SECONDS = 2.5;
 const RACE_SPEED = 190;
-const SCORE_ATTACK_SECONDS = 300;
 const REPLAY_SECONDS = 20;
 const REPLAY_HZ = 30;
 
@@ -88,7 +88,7 @@ export interface BattleOptions {
   clock: () => number;
 }
 
-interface BattleRun extends BattleOptions {
+export interface BattleRun extends BattleOptions {
   respawnIn: number;
   deaths: number;
   goShown: boolean;
@@ -108,7 +108,7 @@ export interface RaceOptions {
   spectating?: boolean;
 }
 
-interface RaceRun extends RaceOptions {
+export interface RaceRun extends RaceOptions {
   tracker: RaceTracker;
   finishMs: number | null;
   /** Last tracked point (for gate crossing). */
@@ -146,6 +146,9 @@ export class Engine {
   hf: HeightField | null = null;
   state: State = "loading";
   mode: GameMode = "free";
+  /** The rules of the current mode (see modes/). */
+  private run: ModeModule = modeModule("free");
+  private readonly modeHost: ModeHost = this.buildModeHost();
   /** Visited flags for PLACES in the current run. */
   visited: boolean[] = PLACES.map(() => false);
 
@@ -174,6 +177,9 @@ export class Engine {
   private runwayFx: Runways | null = null;
   private beacons: Beacons | null = null;
   private post: PostFX | null = null;
+  /** A post-processing pipeline whose shaders are still compiling (see switchPost). */
+  private postNext: PostFX | null = null;
+  private postJob = 0;
   private envProbe: EnvProbe | null = null;
   private envAcc = 0;
   private jet = new JetModel();
@@ -351,14 +357,41 @@ export class Engine {
   }
 
   /**
-   * Compiles the programs the first frames need in parallel (KHR_parallel_shader_compile) while the
-   * loading screen is up. Without this, each program links synchronously on its first draw, which
-   * froze the main thread for several seconds on a cold shader cache.
+   * Turn post-processing on or off without a freeze. The other pipeline draws the world with
+   * different shader variants, so those are compiled in the background first (in parallel where
+   * the driver allows) while the current pipeline keeps drawing, and only then swapped in.
    */
-  private async warmShaders(): Promise<void> {
+  private switchPost(want: boolean, msaa: number, immediate: boolean): void {
+    const r = this.renderer;
+    if (!r) return;
+    const job = ++this.postJob;
+    this.postNext?.dispose();
+    this.postNext = null;
+    if (want === !!this.post) return;
+    if (want) {
+      const next = new PostFX(r, msaa);
+      next.setGrade(this.settings.grade);
+      if (immediate) { this.post = next; return; }
+      this.postNext = next;
+      void this.compileFor(next).then(() => {
+        if (job !== this.postJob || this.disposed) return;
+        this.postNext = null;
+        this.post = next;
+        next.setGrade(this.settings.grade);
+        next.bloom = this.settings.bloom ? this.env.params.bloom : 0;
+        this.resize();
+      });
+    } else {
+      const drop = () => { this.post?.dispose(); this.post = null; this.resize(); };
+      if (immediate) { drop(); return; }
+      void this.compileFor(null).then(() => { if (job === this.postJob && !this.disposed) drop(); });
+    }
+  }
+
+  /** Compile every shader the given pipeline (null: drawing straight to the screen) will need. */
+  private async compileFor(post: PostFX | null): Promise<void> {
     const r = this.renderer;
     if (!r || !this.terrain) return;
-    const t0 = performance.now();
     // stand-ins for objects that only appear later (terrain chunks stream in from workers)
     const extra = new THREE.Group();
     const geo = new THREE.BufferGeometry();
@@ -370,15 +403,35 @@ export class Engine {
     if (this.envProbe && !this.scene.environment) this.scene.environment = this.envProbe.update();
     this.scene.updateMatrixWorld(true);
     try {
-      const job = this.post
-        ? this.post.warm(this.scene, this.rig.camera, extra)
+      const before = new Set(r.info.programs ?? []);
+      const job = post
+        ? post.warm(this.scene, this.rig.camera, extra)
         : Promise.all([r.compileAsync(this.scene, this.rig.camera), r.compileAsync(extra, this.rig.camera, this.scene)]);
-      // never hold the loading screen hostage: a driver without parallel compile just carries on
-      await Promise.race([job, new Promise((res) => setTimeout(res, 15000))]);
+      // compileAsync only watches each material's current program, and mid-flight the next frame
+      // switches materials back to the variant on screen: wait for every new program instead
+      const fresh = (r.info.programs ?? []).filter((pr) => !before.has(pr)) as unknown as { isReady(): boolean }[];
+      const linked = new Promise<void>((res) => {
+        // without KHR_parallel_shader_compile there is no way to ask, so don't wait
+        if (!r.extensions.has("KHR_parallel_shader_compile")) { res(); return; }
+        const check = () => { if (fresh.every((pr) => pr.isReady())) res(); else setTimeout(check, 16); };
+        check();
+      });
+      // never hold the game hostage: a driver without parallel compile just carries on
+      await Promise.race([Promise.all([job, linked]), new Promise((res) => setTimeout(res, 15000))]);
     } catch {
       // compiling early is an optimisation; the first draw compiles anything that failed here
     }
     geo.dispose();
+  }
+
+  /**
+   * Compiles the programs the first frames need in parallel (KHR_parallel_shader_compile) while the
+   * loading screen is up. Without this, each program links synchronously on its first draw, which
+   * froze the main thread for several seconds on a cold shader cache.
+   */
+  private async warmShaders(): Promise<void> {
+    const t0 = performance.now();
+    await this.compileFor(this.post);
     this.shaderWarmMs = Math.round(performance.now() - t0);
   }
 
@@ -408,6 +461,7 @@ export class Engine {
     this.combat?.dispose();
     this.detachNet();
     this.post?.dispose();
+    this.postNext?.dispose();
     this.envProbe?.dispose();
     if (this.renderer) {
       this.renderer.dispose();
@@ -482,7 +536,7 @@ export class Engine {
       this.trees, this.cityLights, this.runwayFx, this.plumes, this.beacons, this.remoteExplosion);
     this.combat = new CombatController(this.combatHost(), new CombatFx(this.env, puff));
     this.scene.add(this.combat.group);
-    this.applyTier();
+    this.applyTier(true);
   }
 
   // ---------------------------------------------------------------- settings / quality
@@ -512,7 +566,8 @@ export class Engine {
     if (s.view !== this.rig.mode && (this.state === "playing" || this.state === "paused")) this.rig.setMode(s.view, this.ac.pos);
   }
 
-  private applyTier(): void {
+  /** immediate: build the post pipeline now (at load, where warmShaders follows). */
+  private applyTier(immediate = false): void {
     const tier = TIERS[this.quality.tier];
     this.terrain?.setQuality(tier.terrain);
     this.jet.setDetail(this.quality.tier);
@@ -521,13 +576,7 @@ export class Engine {
     if (this.plumes) this.plumes.mesh.visible = tier.plumes;
     this.rig.camera.far = tier.far;
     this.env.uniforms.uFar.value = tier.far;
-    if (tier.postfx && !this.post && this.renderer) {
-      this.post = new PostFX(this.renderer, tier.msaa);
-      this.post.setGrade(this.settings.grade);
-    } else if (!tier.postfx && this.post) {
-      this.post.dispose();
-      this.post = null;
-    }
+    this.switchPost(tier.postfx, tier.msaa, immediate);
     if (this.post) this.post.bloom = this.settings.bloom ? this.env.params.bloom : 0;
     this.resize();
     this.events.emit("qualityChanged", { tier: this.quality.tier, scale: this.quality.scale });
@@ -553,13 +602,48 @@ export class Engine {
 
   // ---------------------------------------------------------------- runs
 
+  /** Switch to a mode's rules; the previous mode drops its own state. */
+  private enterMode(mode: GameMode): void {
+    const next = modeModule(mode);
+    if (next !== this.run) this.run.teardown(this.modeHost);
+    this.run = next;
+    this.mode = mode;
+  }
+
+  private buildModeHost(): ModeHost {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const self = this;
+    return {
+      get ac() { return self.ac; },
+      get audio() { return self.audio; },
+      get events() { return self.events; },
+      get fx() { return self.fx; },
+      get score() { return self.score; },
+      get places() { return self.places; },
+      get visited() { return self.visited; },
+      get state() { return self.state; },
+      get runTime() { return self.runTime; },
+      get touchedDown() { return self.touchedDown; },
+      get valley() { return self.valley; },
+      get race() { return self.race; },
+      get battle() { return self.battle; },
+      get net() { return self.net; },
+      get raceTm() { return self.raceTm; },
+      get completeTimer() { return self.completeTimer; },
+      set completeTimer(v: number) { self.completeTimer = v; },
+      get landedTimer() { return self.landedTimer; },
+      set landedTimer(v: number) { self.landedTimer = v; },
+      haptic: (pattern) => self.haptic(pattern),
+      finish: (outcome) => self.finish(outcome),
+      clearRace: () => { self.race = null; self.gates.setCourse(null); },
+      clearBattle: () => self.endCombat(),
+    };
+  }
+
   startRun(mode: GameMode, start: StartLocation): void {
     const hf = this.hf;
     if (!hf) return;
-    this.mode = mode;
-    this.race = null;
-    this.endCombat();
-    this.gates.setCourse(null);
+    this.enterMode(mode);
     let x = 0, z = 0, y = 0, heading = 0, speed = 0, onGround = true;
     if (start === "kathmandu" || start === "lukla") {
       const r = this.runways.find((rw) => rw.id === start)!;
@@ -622,8 +706,7 @@ export class Engine {
   startRace(opts: RaceOptions): void {
     const hf = this.hf;
     if (!hf) return;
-    this.mode = "race";
-    this.endCombat();
+    this.enterMode("race");
     const g = gridSlot(opts.course, opts.slot);
     this.ac.reset(g.x, g.y, g.z, g.heading, RACE_SPEED, false);
     this.input.reset(0.75);
@@ -682,9 +765,7 @@ export class Engine {
   startBattle(opts: BattleOptions): void {
     const hf = this.hf;
     if (!hf) return;
-    this.race = null;
-    this.gates.setCourse(null);
-    this.mode = opts.mode;
+    this.enterMode(opts.mode);
     this.spawnInArena(opts, opts.index);
     this.score.reset();
     this.visited = this.places.map(() => true); // no sightseeing bonuses in a fight
@@ -756,26 +837,6 @@ export class Engine {
     this.combat?.rearm();
     this.rig.setMode(this.settings.view, this.ac.pos, true);
     this.events.emit("popup", { text: "BACK IN THE FIGHT", points: 0, kind: "warn" });
-  }
-
-  /** Countdown beeps and the GO call for a battle. */
-  private updateBattle(): void {
-    const b = this.battle;
-    if (!b) return;
-    const now = b.clock();
-    if (now < b.startAt) {
-      const left = Math.ceil((b.startAt - now) / 1000);
-      if (left !== b.countdownShown && left <= 3) {
-        b.countdownShown = left;
-        this.audio.click();
-      }
-      return;
-    }
-    if (!b.goShown) {
-      b.goShown = true;
-      this.audio.bonus();
-      this.events.emit("popup", { text: b.mode === "combat" ? "FIGHTS ON" : "FIGHT!", points: 0, kind: "combo" });
-    }
   }
 
   /** Countdown to the battle start (s), or 0. */
@@ -1281,17 +1342,10 @@ export class Engine {
       maxSpeed: Math.round(this.stats.maxSpeed),
       minAgl: Number.isFinite(this.stats.minAgl) ? Math.round(this.stats.minAgl) : 0,
       maxAgl: Math.round(this.stats.maxAgl),
-      himals: this.mode === "race" ? [] : PLACES.filter((p, i) => this.visited[i] && p.kind === "himal").map((p) => p.id),
+      himals: PLACES.filter((p, i) => this.visited[i] && p.kind === "himal").map((p) => p.id),
       outcome,
     };
-    const r = this.race;
-    if (r) {
-      rec.race = {
-        course: r.course.def.id, laps: r.course.laps, timeMs: r.finishMs, gates: r.tracker.k, total: r.course.total, online: r.online,
-      };
-      rec.score = 0;
-      if (r.finishMs !== null) rec.duration = Math.round(r.finishMs / 1000);
-    }
+    this.run.results(this.modeHost, rec);
     this.events.emit("runEnd", { ...rec, newBest: false });
   }
 
@@ -1400,9 +1454,7 @@ export class Engine {
 
   private physicsStep(): void {
     const hf = this.hf!;
-    const r = this.race;
-    // free flight never crashes; neither does a racer who has already finished or is only spectating
-    const invulnerable = this.mode === "free" || (!!r && (r.finishMs !== null || !!r.spectating));
+    const invulnerable = this.run.invulnerable(this.modeHost);
     if (this.formSlot !== null && this.formValid && !this.ac.onGround && this.formationStep()) return;
     const sinkBefore = -this.ac.vel.y;
     const res = this.ac.step(STEP, this.input.controls, hf, invulnerable);
@@ -1462,54 +1514,6 @@ export class Engine {
     this.events.emit("popup", { text: "RESPAWNED", points: 0, kind: "warn" });
   }
 
-  /** Gate tracking, countdown and finish for the current race (every frame). */
-  private updateRace(): void {
-    const r = this.race;
-    if (!r) return;
-    const now = r.clock();
-    const c = r.course;
-    if (!r.spectating && now < r.startAt) {
-      const left = Math.ceil((r.startAt - now) / 1000);
-      if (left !== r.countdownShown && left <= 3) {
-        r.countdownShown = left;
-        this.audio.click();
-      }
-      return;
-    }
-    if (!r.goShown) {
-      r.goShown = true;
-      if (!r.spectating) {
-        this.audio.bonus();
-        this.events.emit("popup", { text: "GO!", points: 0, kind: "combo" });
-      }
-      r.lx = this.ac.pos.x; r.ly = this.ac.pos.y; r.lz = this.ac.pos.z; r.lt = now;
-    }
-    if (this.state !== "playing" || r.finishMs !== null) return;
-    const p = this.ac.pos;
-    const before = r.tracker.k;
-    const passed = r.tracker.advance(r.lx, r.ly, r.lz, r.lt, p.x, p.y, p.z, now);
-    r.lx = p.x; r.ly = p.y; r.lz = p.z; r.lt = now;
-    for (let i = 0; i < passed; i++) {
-      const k = before + i + 1;
-      const splitMs = Math.max(0, r.tracker.passTimes[k - 1] - r.startAt);
-      const finish = k >= c.total;
-      if (finish) {
-        r.finishMs = Math.round(splitMs);
-        this.audio.bonus();
-        this.fx.flash = 0.25;
-        this.haptic([60, 40, 60, 40, 120]);
-      } else {
-        this.audio.chime();
-        this.haptic(30);
-      }
-      if (!r.spectating) this.events.emit("gate", { k, total: c.total, splitMs, finish });
-    }
-    // solo: the run ends a moment after the finish line; online it ends when the room's results arrive
-    if (r.finishMs !== null && !r.online) {
-      this.completeTimer = 0;
-    }
-  }
-
   /** Streams our jet to the room at STATE_HZ. */
   private sendNetState(dt: number): void {
     const net = this.net;
@@ -1562,43 +1566,8 @@ export class Engine {
         this.valley = side(1) > ac.pos.y + 90 && side(-1) > ac.pos.y + 90;
       }
     }
-    if (this.mode !== "race" && !this.battle) this.score.update(dt, { agl: ac.agl, speedKmh, valley: this.valley, airborne });
-
-    // checkpoints
-    for (let i = 0; i < this.places.length && this.mode !== "race"; i++) {
-      if (this.visited[i]) continue;
-      const p = this.places[i];
-      const d = Math.hypot(ac.pos.x - p.x, ac.pos.z - p.z);
-      const ok = p.kind === "himal" ? d < 3000 && ac.pos.y < p.y + 2200 : d < 2600 && ac.agl < 1500;
-      if (!ok) continue;
-      this.visited[i] = true;
-      if (p.kind === "himal") {
-        this.score.addBonus(HIMAL_FIRST_VISIT, p.name.toUpperCase());
-        if (d < 1600 && ac.agl < 450) this.score.addBonus(HIMAL_LOW_PASS, "LOW PASS");
-      } else this.score.addBonus(LANDMARK_FIRST_VISIT, p.name.toUpperCase());
-      this.audio.chime();
-      this.haptic([40, 30, 40]);
-      this.events.emit("himal", { id: p.id, name: p.name, height: p.height });
-    }
-    const himalVisited = PLACES.reduce((n, p, i) => n + (p.kind === "himal" && this.visited[i] ? 1 : 0), 0);
-    if (this.mode === "mission" && himalVisited === HIMALS.length && this.completeTimer < 0) {
-      this.completeTimer = 0;
-      this.score.addBonus(MISSION_COMPLETE, "MISSION COMPLETE");
-    }
-    if (this.completeTimer >= 0) {
-      this.completeTimer += dt;
-      if (this.completeTimer > (this.mode === "race" ? 2.5 : 4)) this.finish("completed");
-    }
-    if (this.mode === "score" && this.runTime >= SCORE_ATTACK_SECONDS) this.finish("timeup");
-
-    // landing: rolled to a stop after having flown
-    if (this.mode !== "race" && !this.battle && ac.onGround && ac.everAirborne && this.touchedDown && ac.speed < 8) {
-      this.landedTimer += dt;
-      if (this.landedTimer > 1.2) {
-        this.score.addBonus(1500, "SAFE LANDING");
-        this.finish("landed");
-      }
-    } else this.landedTimer = 0;
+    // the mode's rules: scoring, landmarks, goals and what ends the run
+    this.run.step(this.modeHost, dt);
 
     // pull-up warning: predicted terrain impact along the velocity vector
     this.pullUpTimer -= dt;
@@ -1740,8 +1709,7 @@ export class Engine {
       this.updateReplay(dt);
     }
 
-    this.updateRace();
-    this.updateBattle();
+    this.run.update(this.modeHost);
     this.sendNetState(dt);
     this.updateWorld(dt);
     this.updateTelemetry();
@@ -1972,8 +1940,9 @@ export class Engine {
     t.stall = ac.stalling && !ac.onGround && this.state === "playing";
     t.mach = ac.mach;
     t.fps = this.quality.fps;
-    t.timeLeft = this.mode === "score" && this.isRunning ? Math.max(0, SCORE_ATTACK_SECONDS - this.runTime) : -1;
-    t.race = this.race ? this.raceTelemetry() : null;
+    t.timeLeft = -1;
+    t.race = null;
+    this.run.hud(this.modeHost, t);
     t.combat = this.combat?.active ? this.combat.tm : null;
     t.crew = this.seat.aboard ? this.crewTm : null;
     if (this.formSlot !== null) {
@@ -2007,31 +1976,6 @@ export class Engine {
       t.nearest.bearing = brg;
       t.nearest.height = p.height;
     } else t.nearest = null;
-  }
-
-  private raceTelemetry(): RaceTelemetry {
-    const r = this.race!, rt = this.raceTm, c = r.course, ac = this.ac;
-    const now = r.clock();
-    const k = r.tracker.k;
-    rt.k = k;
-    rt.lap = lapFor(c, Math.max(1, k));
-    rt.respawnIn = r.respawnIn;
-    rt.countdown = Math.max(0, (r.startAt - now) / 1000);
-    rt.online = r.online;
-    rt.phase = r.spectating ? "spectating" : r.finishMs !== null ? "finished" : now < r.startAt ? "countdown" : "racing";
-    rt.timeMs = r.finishMs ?? Math.max(0, now - r.startAt);
-    if (k < c.total) {
-      const g = c.gates[gateIndexFor(c, k)];
-      rt.gateDist = Math.hypot(g.x - ac.pos.x, g.y - ac.pos.y, g.z - ac.pos.z);
-      rt.gateBearing = wrap360(Math.atan2(g.x - ac.pos.x, -(g.z - ac.pos.z)) / DEG);
-      rt.gateDy = g.y - ac.pos.y;
-    } else rt.gateDist = 0;
-    const net = this.net;
-    if (r.online && net?.room) {
-      rt.position = net.players.get(net.slot)?.rank ?? 0;
-      rt.racers = net.room.players.filter((p) => !p.spectating).length;
-    } else { rt.position = 0; rt.racers = 1; }
-    return rt;
   }
 
   /** Screen position of the next race gate: x, y (CSS px), on-screen (0/1), behind camera (0/1). */

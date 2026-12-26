@@ -1,0 +1,15 @@
+import type { GameMode } from "../types";
+import { DOGFIGHT, STRIKE } from "./battle";
+import { FREE, MISSION, SCORE_ATTACK } from "./explore";
+import { RACE } from "./race";
+import type { ModeModule } from "./types";
+
+export type { ModeHost, ModeModule } from "./types";
+
+const MODES: Record<GameMode, ModeModule> = {
+  free: FREE, mission: MISSION, score: SCORE_ATTACK, race: RACE, combat: STRIKE, dogfight: DOGFIGHT,
+};
+
+export function modeModule(mode: GameMode): ModeModule {
+  return MODES[mode];
+}

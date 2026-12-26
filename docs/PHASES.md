@@ -922,6 +922,80 @@ Not tested:
 - Flown by hand.
 - The Khumbu Run in the browser. The rail driver hits the Everest face 2 km before the summit gate, because it climbs a straight line rather than flying the valley. The run has no other new rules.
 
+### 5. Search & Rescue ✅
+
+Flag `rescue`, now on by default. Solo. A shared search would need the server to agree on who found each survivor and to check the landing, so it waits.
+
+- **Areas** (`src/game/challenge/rescue.ts`), each with five survivor sites at real places and a base runway to come home to:
+
+  | Area | Base | Sites, in the order the levels add them |
+  |---|---|---|
+  | Kathmandu Valley | Kathmandu | Chandragiri, Shivapuri, Nagarkot, Phulchowki, Dakshinkali |
+  | Langtang | Kathmandu | Dhunche, Gosaikunda, Kutumsang, Kyanjin Gompa, Melamchi |
+  | Khumbu | Lukla | Phakding, Khumjung, Thame, Pangboche, Dingboche |
+
+- **Finding a survivor:** a pass close to the smoke, low over the site and slow enough.
+
+  | | Cadet | Pilot | Ace |
+  |---|---|---|---|
+  | Survivors | 3 | 4 | 5 |
+  | Within | 450 m | 320 m | 230 m |
+  | Under, above the site | 400 m | 300 m | 220 m |
+  | Slower than | 520 km/h | 450 km/h | 400 km/h |
+  | Hoops home | yes | yes | no |
+  | Time limit | 12 min | 12 min | 11 min |
+
+  - Over high sites the speed limit rises so it stays at least 1.25 × the jet's stall speed there. On Khumbu Ace it is 440–450 km/h.
+  - The HUD panel names the nearest survivor not yet found and its limits.
+  - Near a site, the cue says what is missing: lower, slower or closer.
+- **Going home:** once all are found, the approach hoops for Kathmandu 02 or Lukla 06 appear (Cadet and Pilot), and the landing flaps come down with the gear, as in the Landing Challenge.
+  - The attempt ends when the jet stops on the base runway.
+  - Stopping anywhere else fails it: "Landed away from base".
+  - Landing before everyone is found still ends the attempt, and scores the survivors found so far.
+- **Score** out of 10,000:
+  - Survivors, 6,000, shared equally.
+  - Landing, 2,000: full under 1 m/s sink, nothing at 4 m/s.
+  - Time, 2,000: full at par, nothing at twice par. Par is the route from the start through the sites (nearest first) to the runway at 500 km/h, plus 90 s.
+  - Running out of time fails the attempt.
+- **Visuals:** smoke puffs that rise, spread and lighten, and turn green once that survivor is found. All sites share one instanced draw. Each site also has a flashing flare.
+- **Real terrain tests:**
+  - Every site can be passed on a straight line that dives in and climbs out at 24°, keeps 60 m off the ground and is still at least 60 m under the Ace height limit. This check replaced Syabrubesi, Langtang village and Helambu, which sit in gorges too steep for that.
+  - The speed limit stays a margin over every jet's stall speed at every site.
+  - The start is at least 300 m above the ground.
+  - Par fits inside 75% of the time limit.
+- **Hoops fix found in testing:** the approach hoops counted as passed whenever the jet was beyond a hoop's plane. Coming home from the north (Langtang) puts the jet beyond every hoop at once, so the guidance skipped to the runway. A hoop now counts only when the jet crosses its plane forwards within 700 m of it. Flying through a later hoop also moves past ones missed before it.
+
+Measured (local production build):
+
+- **The whole attempt in the real game.** A rail driver moves the jet towards each site at 342 km/h and 150 m above it, then follows the hoops, or on Ace the Lukla 06 waypoints. Near the runway it hands over to the flight physics for the touchdown and rollout, at idle. That covers finding, the HUD, the hoops, the landing, the stop on the runway, scoring, results and the save. It does not show how hard the search is to fly.
+
+  | Run | Size | Result |
+  |---|---|---|
+  | Kathmandu Valley Cadet | 1280×720 | 8,625: 3/3 found, 176 s against a 247 s par |
+  | Langtang Pilot | 844×390 | 8,625: 4/4 found, 365 s against a 450 s par |
+  | Khumbu Ace, no hoops | 640×360 | 8,427: 5/5 found, 192 s against a 258 s par |
+
+  - Every run lost landing points: the handover to the physics touches down at 3.1–3.4 m/s.
+  - 59–60 fps throughout, and no page errors.
+- **Problems in the test driver along the way** (not game bugs):
+  - It hit the Kyanjin valley wall climbing out.
+  - It dived for the runway as soon as the last survivor was found.
+  - It flew a straight-in final into Lukla, which the terrain does not allow.
+- **UX audit** (now covering the Search & Rescue briefing): 0 failures and 0 warnings at all three sizes in the dark, light and high-contrast themes.
+- **Performance**, interleaved with the Sky Trials build, two rounds each, GPU idle (about 3%):
+
+  | | Sky Trials | Search & Rescue |
+  |---|---|---|
+  | Menu ready, High | 3.17–3.18 s | 2.84–3.25 s |
+  | Frame rate, Low / High | 60.0–60.1 / 60.0–60.1 fps | 60.0 / 60.0 fps |
+  | p99 frame time | 17.0–17.1 ms | 17.0–17.1 ms |
+  | JS | 475 KB | 479 KB |
+
+Not tested:
+
+- Flown by hand.
+- A missed pass (too high or too fast) in the browser. The unit tests cover the limits.
+
 ---
 
 ## Phase 11: world detail ⏳

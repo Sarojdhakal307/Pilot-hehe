@@ -3,8 +3,8 @@
 import { MEDAL_AT, type Medal } from "../landing/landing";
 import type { FlagName } from "../flags";
 
-export type ChallengeKind = "airshow" | "formation" | "trials";
-export const CHALLENGE_KINDS: ChallengeKind[] = ["airshow", "formation", "trials"];
+export type ChallengeKind = "airshow" | "formation" | "trials" | "rescue";
+export const CHALLENGE_KINDS: ChallengeKind[] = ["airshow", "formation", "trials", "rescue"];
 export type ChallengeDifficulty = "cadet" | "pilot" | "ace";
 export const CHALLENGE_DIFFICULTIES: ChallengeDifficulty[] = ["cadet", "pilot", "ace"];
 
@@ -133,6 +133,41 @@ export const CHALLENGES: Record<ChallengeKind, ChallengeDef> = {
     ],
     failText: { ...COMMON_FAIL, quit: "Left the course" },
   },
+  rescue: {
+    kind: "rescue", name: "Search & Rescue", line: "Find the survivors, then land at base", icon: "rescue", color: "#ff8a5c",
+    flag: "rescue",
+    intro: "Trekkers are missing in the hills. Smoke columns mark where they are: fly a low, slow pass over each one to find them, then fly home and land at the base runway. Find them all, land softly and be quick.",
+    how: (d) => [
+      "The marker points at the nearest survivor you have not found. Head for the smoke.",
+      `Slow down early: a pass counts within ${RESCUE_HOW[d].radius} m of the smoke, under ${RESCUE_HOW[d].agl} m above the site and ${RESCUE_HOW[d].speed} km/h (a little faster over the highest sites, where the air is thin).`,
+      "The panel says what is missing: lower, slower or closer. Climb away before the next one.",
+      d === "ace" ? "With everyone found, fly home: no hoops on Ace, so line up with the runway yourself." : "With everyone found, follow the hoops to the runway.",
+      "Gear down (G) for the landing: the flaps come with it. Throttle to idle on the ground to brake, and stop on the runway.",
+    ],
+    variants: [
+      { id: "valley", name: "Kathmandu Valley", blurb: "The hills round the valley rim, home to Kathmandu.", tips: ["The valley rim is gentle: the place to learn the low pass.", "Shivapuri and Nagarkot sit on ridges: come in along the ridge, not across it."] },
+      { id: "langtang", name: "Langtang", blurb: "North of Kathmandu: a long flight to the Langtang valley and back.", tips: ["The survivors are 15–20 km out: climb over the hills on the way.", "The Langtang valley is narrow: fly along it, not across it."] },
+      { id: "khumbu", name: "Khumbu", blurb: "Villages in the Everest valleys, home to Lukla's short strip.", tips: ["Steep valleys and thin air: slow down early and keep power on.", "Lukla is only 1,500 m long: land on the first third."] },
+    ],
+    levels: {
+      cadet: { name: "Cadet", blurb: "Three survivors, a wide search pass, hoops home.", timeLimit: 720 },
+      pilot: { name: "Pilot", blurb: "Four survivors, a lower and slower pass, hoops home.", timeLimit: 720 },
+      ace: { name: "Ace", blurb: "Five survivors, a strict pass and no hoops home.", timeLimit: 660 },
+    },
+    objectives: (d) => [
+      `Find all ${d === "cadet" ? "three" : d === "pilot" ? "four" : "five"} survivors with a low, slow pass`,
+      "Fly home and land on the base runway",
+      "Stop on the runway, inside the par time",
+    ],
+    failText: { ...COMMON_FAIL, quit: "Called off the search", offbase: "Landed away from base" },
+  },
+};
+
+/** Search & Rescue: a pass finds a survivor within `radius` m, under `agl` m above the site and `speed` km/h. */
+export const RESCUE_HOW: Record<ChallengeDifficulty, { radius: number; agl: number; speed: number }> = {
+  cadet: { radius: 450, agl: 400, speed: 520 },
+  pilot: { radius: 320, agl: 300, speed: 450 },
+  ace: { radius: 230, agl: 220, speed: 400 },
 };
 
 export const isChallengeKind = (v: unknown): v is ChallengeKind => typeof v === "string" && (CHALLENGE_KINDS as string[]).includes(v);

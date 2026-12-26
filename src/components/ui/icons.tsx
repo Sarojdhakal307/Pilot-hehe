@@ -6,7 +6,7 @@ export type IconName =
   | "user" | "play" | "back" | "chevron" | "restart" | "stop" | "close" | "home" | "eye" | "sun" | "map" | "bolt"
   | "plus" | "join" | "runway" | "cloud" | "check" | "star" | "starFill" | "headset" | "peak" | "terrain" | "crew"
   | "radio" | "formation" | "device" | "gauge" | "shield" | "target" | "share" | "pause" | "gear" | "palette" | "dice" | "mic" | "link" | "trash" | "rotate"
-  | "camera" | "film" | "download";
+  | "camera" | "film" | "download" | "rescue" | "storm";
 
 const P: Record<IconName, React.ReactNode> = {
   // a summit with a snow line
@@ -40,6 +40,10 @@ const P: Record<IconName, React.ReactNode> = {
   join: <><path d="M10 7 15 12l-5 5" /><path d="M15 12H3.5" /><path d="M13 3.5h5.5a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H13" /></>,
   runway: <><path d="M8 21 10 3h4l2 18z" /><path d="M12 6v2M12 11v2M12 16v2" /></>,
   cloud: <path d="M7 18.5a4 4 0 0 1-.6-8 5.5 5.5 0 0 1 10.6-1.3A4.5 4.5 0 0 1 17 18.5z" />,
+  // a life ring
+  rescue: <><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="3.5" /><path d="m6.3 6.3 3.2 3.2M14.5 14.5l3.2 3.2M17.7 6.3l-3.2 3.2M9.5 14.5l-3.2 3.2" /></>,
+  // a cloud with a lightning bolt
+  storm: <><path d="M7 15.5a4 4 0 0 1-.6-8 5.5 5.5 0 0 1 10.6-1.3A4.5 4.5 0 0 1 17 15.5" /><path d="m12.5 12-2.5 4.5h3.5L11 21" /></>,
   check: <path d="m4.5 12.5 5 5 10-11" />,
   star: <path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" />,
   starFill: <path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" fill="currentColor" />,

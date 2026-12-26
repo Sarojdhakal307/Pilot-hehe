@@ -4,9 +4,11 @@ import type { SessionFactory } from "./session";
 import { airshowSession } from "./airshowSession";
 import { formationSession } from "./formationSession";
 import { trialsSession } from "./trialsSession";
+import { rescueSession } from "./rescueSession";
 
 export const SESSIONS: Record<ChallengeKind, SessionFactory> = {
   airshow: airshowSession,
   formation: formationSession,
   trials: trialsSession,
+  rescue: rescueSession,
 };

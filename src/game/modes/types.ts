@@ -9,7 +9,8 @@ import type { BattleRun, PlaceWorld, RaceRun, ScreenFx } from "../engine";
 import type { NetClient } from "../net/client";
 import type { Aircraft } from "../physics/flight";
 import type { ScoreKeeper } from "../scoring/scoring";
-import type { EngineEvents, FlightRecord, GameMode, RaceTelemetry, Telemetry } from "../types";
+import type { EngineEvents, FlightRecord, GameMode, LandingTelemetry, RaceTelemetry, Telemetry } from "../types";
+import type { LandingRun } from "./landing";
 
 /** What a mode module may read and change on the engine. Built once by the engine. */
 export interface ModeHost {
@@ -30,6 +31,10 @@ export interface ModeHost {
   readonly net: NetClient | null;
   /** Reused race HUD object (no per-frame allocation). */
   readonly raceTm: RaceTelemetry;
+  readonly landing: LandingRun | null;
+  readonly landingTm: LandingTelemetry;
+  /** Sink rate (m/s) at the last touchdown. */
+  readonly lastSink: number;
   /** Seconds since the run's goal was met, or -1. The run ends a moment after. */
   completeTimer: number;
   /** Seconds the jet has sat still on the ground after landing. */
@@ -40,6 +45,8 @@ export interface ModeHost {
   clearRace(): void;
   /** Drop the battle state and stop combat. */
   clearBattle(): void;
+  /** Drop the Landing Challenge state and its hoops. */
+  clearLanding(): void;
 }
 
 export interface ModeModule {

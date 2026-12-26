@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { Emitter } from "./core/events";
 import { clamp, damp, DEG, angleDiff, wrap360 } from "./core/math";
 import type {
-  EngineEvents, GameMode, GradeId, Settings, StartLocation, Telemetry, ViewMode, WorldThemeId, FlightRecord, Action,
+  EngineEvents, GameMode, GradeId, LandingTelemetry, Settings, StartLocation, Telemetry, ViewMode, WorldThemeId, FlightRecord, Action,
 } from "./types";
 import { VIEW_MODES, WORLD_THEMES } from "./types";
 import { loadTerrain } from "./terrain/format";
@@ -19,7 +19,7 @@ import { Trail } from "./effects/trails";
 import { Trees, CityLights, Runways, Beacons } from "./effects/ground";
 import { PostFX, type PhotoPass } from "./effects/postfx";
 import { Aircraft } from "./physics/flight";
-import { msToKmh, speedOfSound } from "./physics/aero";
+import { airDensity, msToKmh, speedOfSound } from "./physics/aero";
 import { JetModel } from "./aircraft/jetModel";
 import { EnvProbe } from "./effects/envmap";
 import { AIRCRAFT, isAircraft, isSkin, paintKey, type AircraftId, type PaintMod, type SkinId } from "./aircraft/catalog";
@@ -38,6 +38,9 @@ import { RemotePlayers } from "./net/remotes";
 import { GhostRecorder, ghostPose, type GhostData, type GhostPose } from "./race/ghost";
 import { TAPE_HZ, TapeRecorder, tapePose, tapeDuration, emptyPose, TF_AB, TF_GEAR, TF_GROUND, type Tape, type TapeEvent } from "./replay/tape";
 import type { ReplayCam } from "./camera/cameraRig";
+import { APPROACHES, DIFFICULTY, approachSpeed, approachStart, fullPath, landingFrame, pathMarks, withFlaps, type ApproachId, type LandingDifficulty } from "./landing/landing";
+import { ApproachHoops } from "./landing/hoops";
+import type { LandingRun } from "./modes/landing";
 import type { NetClient } from "./net/client";
 import { FLAG_AB, FLAG_CRASHED, FLAG_GEAR, FLAG_GROUND, FLAG_RESPAWN, STATE_HZ, type Handoff, type StateTuple } from "./net/protocol";
 import { INTERP_DELAY_MS, type Pose } from "./net/interp";
@@ -208,7 +211,7 @@ export class Engine {
   readonly telemetry: Telemetry = {
     score: 0, multiplier: 1, combo: 0, agl: 0, msl: 0, speed: 0, heading: 0, pitch: 0, roll: 0, throttle: 0, afterburner: false,
     gForce: 1, gearDown: true, onGround: false, stall: false, pullUp: false, outOfBounds: false, mach: 0, fps: 60, timeLeft: -1,
-    x: 0, z: 0, nearest: null, visited: 0, totalHimals: HIMALS.length, race: null, combat: null, crew: null, formation: null,
+    x: 0, z: 0, nearest: null, visited: 0, totalHimals: HIMALS.length, race: null, combat: null, crew: null, formation: null, landing: null,
   };
   readonly fx: ScreenFx = { sunX: 0, sunY: 0, sunVis: 0, gTunnel: 0, redout: 0, flash: 0 };
   /** Per place: screen x, screen y (CSS px), visible (0/1), distance (m). */
@@ -258,6 +261,12 @@ export class Engine {
   /** National accent on a jet of our own (others see us in our player colour). */
   private static readonly OWN_ACCENT = 0xc8102e;
   private gates = new Gates();
+  /** Landing Challenge: the attempt in progress, its approach hoops and HUD data. */
+  private landing: LandingRun | null = null;
+  private hoops = new ApproachHoops();
+  private landingTm: LandingTelemetry = {
+    name: "", difficulty: "", phase: "approach", guidance: true, toAim: 0, glideDots: 0, locDots: 0, steer: 0, refKmh: 0, sink: 0, timeLeft: -1, hoops: 0, hoopsTotal: 0,
+  };
   private remotes: RemotePlayers;
   private remoteExplosion: Explosion | null = null;
   private net: NetClient | null = null;
@@ -552,6 +561,7 @@ export class Engine {
     this.ghostJet?.dispose();
     this.ghostMat?.dispose();
     this.gates.dispose();
+    this.hoops.dispose();
     this.remotes.dispose();
     this.combat?.dispose();
     this.detachNet();
@@ -624,7 +634,7 @@ export class Engine {
     this.beacons = new Beacons(this.places.map((p) => new THREE.Vector3(p.x, p.y + 50, p.z)));
     for (const o of [this.sky.mesh, this.clouds.mesh, this.explosion.mesh, this.snow.points, this.speedLines.mesh, this.trailL.mesh,
       this.trailR.mesh, this.contrail.mesh, this.trees.group, this.cityLights.points, this.runwayFx.group, this.plumes.mesh, this.beacons.group, this.jet.group,
-      this.gates.group, this.remotes.group, this.remoteExplosion.mesh]) {
+      this.gates.group, this.hoops.group, this.remotes.group, this.remoteExplosion.mesh]) {
       this.scene.add(o);
     }
     this.disposables.push(this.sky, this.clouds, this.explosion, this.snow, this.speedLines, this.trailL, this.trailR, this.contrail,
@@ -726,6 +736,9 @@ export class Engine {
       get battle() { return self.battle; },
       get net() { return self.net; },
       get raceTm() { return self.raceTm; },
+      get landing() { return self.landing; },
+      get landingTm() { return self.landingTm; },
+      get lastSink() { return self.lastSink; },
       get completeTimer() { return self.completeTimer; },
       set completeTimer(v: number) { self.completeTimer = v; },
       get landedTimer() { return self.landedTimer; },
@@ -734,6 +747,7 @@ export class Engine {
       finish: (outcome) => self.finish(outcome),
       clearRace: () => { self.race = null; self.gates.setCourse(null); },
       clearBattle: () => self.endCombat(),
+      clearLanding: () => self.clearLanding(),
     };
   }
 
@@ -796,6 +810,70 @@ export class Engine {
     this.audio.unlock();
     const where = start === "kathmandu" ? "Kathmandu runway 02" : start === "lukla" ? "Lukla runway 06" : "the air";
     this.events.emit("hint", { text: onGround ? `Cleared for take-off from ${where}. Full throttle, then pull up gently.` : "You have control. Dive low for maximum points!" });
+  }
+
+  /**
+   * Landing Challenge: airborne at the start of the approach, on the path, at approach speed.
+   * Cadet starts with the gear down and hoops to fly through; Ace has neither hoops nor guidance.
+   */
+  startLanding(approachId: ApproachId, difficulty: LandingDifficulty): void {
+    const hf = this.hf;
+    const a = APPROACHES[approachId], diff = DIFFICULTY[difficulty];
+    const rw = this.runways.find((r) => r.id === a.runway);
+    if (!hf || !a || !diff || !rw) return;
+    this.enterMode("landing");
+    const frame = landingFrame(rw, a.reverse);
+    const s = approachStart(a, frame);
+    const baseSpec = AIRCRAFT[this.settings.aircraft].spec, flapSpec = withFlaps(baseSpec);
+    const ref = approachSpeed(flapSpec, frame.level);
+    // gear up (Pilot, Ace) means no flaps yet, so the start is faster: slowing down is part of the job
+    this.ac.reset(s.x, s.y, s.z, s.heading, (diff.gearDown ? ref : approachSpeed(baseSpec, frame.level)) + 8, false);
+    this.ac.spec = diff.gearDown ? flapSpec : baseSpec;
+    // start trimmed: nose up at the angle of attack that holds the jet on the path
+    {
+      const sp = this.ac.spec, v = this.ac.speed;
+      const cl = (sp.mass * 9.81) / (0.5 * airDensity(s.y) * v * v * sp.wingArea);
+      const alpha = Math.min(sp.alphaStall * 0.7, cl / sp.clAlpha);
+      const n = fullPath(a)[1], descent = Math.atan2(a.path[0][2] - n[2], Math.hypot(n[0] - a.path[0][0], n[1] - a.path[0][1]));
+      _euler.set(alpha - descent, -s.heading, 0, "YXZ");
+      this.ac.quat.setFromEuler(_euler);
+      this.ac.vel.set(Math.sin(s.heading) * Math.cos(descent), -Math.sin(descent), -Math.cos(s.heading) * Math.cos(descent)).multiplyScalar(v);
+      this.ac.prevQuat.copy(this.ac.quat);
+    }
+    if (diff.gearDown) { this.ac.gearDown = true; this.ac.gearT = 1; }
+    this.input.reset(0.4);
+    this.score.reset();
+    const hoops = diff.guidance ? pathMarks(a, frame, 420, 250) : null;
+    this.hoops.set(hoops);
+    this.landing = {
+      approach: a, difficulty, frame, refSpeed: ref, baseSpec, flapSpec, hoops: hoops ? this.hoops : null, nextHoop: 0, hoopsHit: 0,
+      touchdown: null, bounces: 0, inAir: false, stopTimer: 0, stopped: false, rollout: 0, fail: null, endTimer: -1, score: null, gustT: 0,
+    };
+    this.visited = this.places.map(() => false); // the landing mode never visits places: no bonuses, no passport stamps
+    this.runTime = 0;
+    this.stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0, distance: 0 };
+    this.crashTimer = 0;
+    this.landedTimer = 0;
+    this.completeTimer = -1;
+    this.hintTimer = 9999;
+    this.highTimer = 0;
+    this.touchedDown = false;
+    this.runEnded = false;
+    this.boomArmed = true;
+    this.tape.clear();
+    this.trailL.clear();
+    this.trailR.clear();
+    this.contrail.clear();
+    this.jet.group.visible = true;
+    this.acc = 0;
+    this.renderPos.copy(this.ac.pos);
+    this.renderQuat.copy(this.ac.quat);
+    this.rig.setMode(this.settings.view, this.ac.pos, true);
+    this.state = "playing";
+    this.input.flightEnabled = true;
+    this.input.actionsEnabled = true;
+    this.audio.unlock();
+    this.events.emit("hint", { text: diff.gearDown ? `${a.name}: follow the hoops down to the runway.` : `${a.name}: lower the gear (G) and follow the path down.` });
   }
 
   /** Time trial (solo) or a networked race: grid start, countdown, gates, respawns. */
@@ -1420,11 +1498,19 @@ export class Engine {
     if (this.state === "playing" || this.state === "paused") this.finish("ended");
   }
 
+  /** Drops the Landing Challenge state and puts the flaps away. */
+  private clearLanding(): void {
+    if (this.landing) this.ac.spec = this.landing.baseSpec;
+    this.landing = null;
+    this.hoops.set(null);
+  }
+
   /** Back to the menu flyover. */
   toMenu(): void {
     this.stopReplay();
     this.setPhoto(false);
     this.race = null;
+    this.clearLanding();
     this.endCombat();
     this.formation.reset();
     this.gates.setCourse(null);
@@ -2153,6 +2239,7 @@ export class Engine {
     this.explosion.update(simDt);
     this.remoteExplosion?.update(dt);
     if (this.race) this.gates.update(this.race.tracker.k, cam.position, this.time);
+    if (this.landing) this.hoops.update(this.landing.nextHoop, this.time);
     this.updateGhost(p.night);
     if (this.net) this.remotes.update(this.net, dt, this.time, p.night, cam, this.viewport.w, this.viewport.h);
     if (this.combat?.active && this.net) {
@@ -2315,6 +2402,7 @@ export class Engine {
     t.fps = this.quality.fps;
     t.timeLeft = -1;
     t.race = null;
+    t.landing = null;
     this.run.hud(this.modeHost, t);
     t.combat = this.combat?.active ? this.combat.tm : null;
     t.crew = this.seat.aboard ? this.crewTm : null;

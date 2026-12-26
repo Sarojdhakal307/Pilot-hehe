@@ -34,6 +34,8 @@ const RACE_FINISH = 100;
 const RACE_GATE = 3;
 const RACE_BEST = 60;
 const RACE_CLEAN = 50;
+const LANDING_MEDAL = { gold: 300, silver: 200, bronze: 100 } as const;
+const LANDING_BEST = 60;
 
 const kindOf = new Map(PLACES.map((p) => [p.id, p.kind]));
 
@@ -47,6 +49,16 @@ function gain(items: XpItem[]): XpGain {
  * visits pay more than repeats. `raceBest` marks a new personal best time.
  */
 export function flightXp(rec: FlightRecord, stamped: ReadonlySet<string>, raceBest = false): XpGain {
+  if (rec.landing) {
+    // a landing challenge pays for the landing itself, not for sightseeing on the approach
+    const l = rec.landing;
+    if (l.fail !== null) return { total: 0, items: [] };
+    const items: XpItem[] = [{ label: "Landing", xp: LANDED }];
+    if (l.sink !== null && l.sink < SMOOTH_SINK) items.push({ label: "Smooth touchdown", xp: SMOOTH });
+    if (l.medal) items.push({ label: `${l.medal[0].toUpperCase()}${l.medal.slice(1)} medal`, xp: LANDING_MEDAL[l.medal] });
+    if (raceBest) items.push({ label: "Personal best", xp: LANDING_BEST });
+    return gain(items);
+  }
   if (rec.duration < MIN_FLIGHT_S && !(rec.race && rec.race.timeMs !== null)) return { total: 0, items: [] };
   const items: XpItem[] = [{ label: "Air time", xp: Math.min(AIRTIME_CAP, Math.floor(rec.duration / AIRTIME_S_PER_XP)) }];
   if (rec.race) {

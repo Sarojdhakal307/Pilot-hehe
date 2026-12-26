@@ -41,9 +41,11 @@ import { COURSE_IDS } from "@/game/race/courses";
 import { START_NAME } from "./ui/meta";
 import { ReplayControls, PhotoPanel } from "./ui/replay";
 import { deleteReplay, listReplays, loadReplay, saveReplay, type ReplayMeta } from "@/game/replay/tape";
+import { LandingSelect } from "./ui/landing";
+import { APPROACHES, DIFFICULTY, landingKey, nextApproach, type ApproachId, type LandingDifficulty } from "@/game/landing/landing";
 
 type Screen = "loading" | "menu" | "modes" | "settings" | "guide" | "history" | "game" | "pause" | "gameover" | "replay" | "photo" | "layout" | "error"
-  | "race" | "online" | "lobby" | "netresults" | "account" | "boards" | "strike" | "dogfight" | "hangar" | "pilot";
+  | "race" | "online" | "lobby" | "netresults" | "account" | "boards" | "strike" | "dogfight" | "hangar" | "pilot" | "landing";
 
 const PROGRESSION = flag("progression");
 const achievementCtx = (): AchievementContext => ({ strike: loadStrikeProgress() });
@@ -52,11 +54,16 @@ const achievementCtx = (): AchievementContext => ({ strike: loadStrikeProgress()
 type NetAction = { kind: "create"; mode: RoomMode; opts: RoomOptions; solo: boolean } | { kind: "quick"; mode: RoomMode };
 interface BattleOutcome { results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number; winner: number | null; teamKills: [number, number] | null }
 
-type LastRun = { kind: "run"; mode: GameMode; start: StartLocation } | { kind: "race"; course: CourseId; laps: number };
+type LastRun = { kind: "run"; mode: GameMode; start: StartLocation } | { kind: "race"; course: CourseId; laps: number }
+  | { kind: "landing"; approach: ApproachId; difficulty: LandingDifficulty };
 const STARTS = Object.keys(START_NAME) as StartLocation[];
 
 /** The run after this one: the next course, or the next start location in the same mode. */
 function nextRun(r: LastRun): { run: LastRun; label: string } | null {
+  if (r.kind === "landing") {
+    const n = nextApproach(r.approach, r.difficulty);
+    return n && { run: { kind: "landing", ...n }, label: `Next: ${APPROACHES[n.approach].name}${n.difficulty !== r.difficulty ? ` · ${DIFFICULTY[n.difficulty].name}` : ""}` };
+  }
   if (r.kind === "race") {
     const c = COURSE_IDS[(COURSE_IDS.indexOf(r.course) + 1) % COURSE_IDS.length];
     return { run: { kind: "race", course: c, laps: COURSES[c].defaultLaps }, label: `Next: ${COURSES[c].name}` };
@@ -88,6 +95,7 @@ export default function GameApp() {
     setNetXp(merged);
   }, []);
   const [prevRaceBest, setPrevRaceBest] = useState<number | undefined>(undefined);
+  const [prevLandingBest, setPrevLandingBest] = useState<number | undefined>(undefined);
   const [nextUp, setNextUp] = useState<{ run: LastRun; label: string } | null>(null);
   const settings = save.settings;
   const [screen, setScreen] = useState<Screen>("loading");
@@ -314,10 +322,26 @@ export default function GameApp() {
     void wake.current.acquire();
   }, [engine, device.touch]);
 
+  const startLanding = useCallback((approach: ApproachId, difficulty: LandingDifficulty) => {
+    if (!engine) return;
+    engine.audio.unlock();
+    engine.audio.click();
+    if (device.touch) void enterImmersive(latest.current.settings.orientation === "landscape");
+    lastRun.current = { kind: "landing", approach, difficulty };
+    engine.startLanding(approach, difficulty);
+    analytics.feature("landing");
+    setTutorial(false);
+    setSummary(null);
+    setMapOpen(false);
+    setScreen("game");
+    void wake.current.acquire();
+  }, [engine, device.touch]);
+
   const startLast = useCallback((r: LastRun) => {
     if (r.kind === "race") startSoloRace(r.course, r.laps);
+    else if (r.kind === "landing") startLanding(r.approach, r.difficulty);
     else startRun(r.mode, r.start, false);
-  }, [startRun, startSoloRace]);
+  }, [startRun, startSoloRace, startLanding]);
   const runAgain = useCallback(() => startLast(lastRun.current), [startLast]);
 
   const toMenu = useCallback(() => {
@@ -333,7 +357,8 @@ export default function GameApp() {
   const savedReplays = useMemo(() => (screen === "history" ? listReplays() : []), [screen, replayVer]); // eslint-disable-line react-hooks/exhaustive-deps
   const runLabel = useCallback((): string => {
     const r = lastRun.current;
-    return r.kind === "race" ? `${COURSES[r.course]?.name ?? r.course}${r.laps > 1 ? ` · ${r.laps} laps` : ""}` : START_NAME[r.start];
+    return r.kind === "race" ? `${COURSES[r.course]?.name ?? r.course}${r.laps > 1 ? ` · ${r.laps} laps` : ""}` 
+      : r.kind === "landing" ? `${APPROACHES[r.approach].name} · ${DIFFICULTY[r.difficulty].name}` : START_NAME[r.start];
   }, []);
   const watchReplay = useCallback(() => {
     if (!engine) return;
@@ -798,6 +823,7 @@ export default function GameApp() {
         const { save: cur, me: who } = latest.current;
         const ranked = sum.mode !== "free";
         setPrevRaceBest(sum.race ? cur.raceBests[raceKey(sum.race.course, sum.race.laps)] : undefined);
+        setPrevLandingBest(sum.landing ? cur.landingBests?.[landingKey(sum.landing.approach, sum.landing.difficulty)] : undefined);
         setNextUp(sum.race?.online ? null : nextRun(lastRun.current));
         // a finished solo race becomes the ghost to beat, if it is the fastest kept
         if (sum.race && !sum.race.online && sum.race.timeMs !== null) {
@@ -892,7 +918,7 @@ export default function GameApp() {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== "Escape" || engine.input.capturing) return;
       if (screen === "settings" || screen === "guide") setScreen(returnTo);
-      else if (screen === "history" || screen === "modes" || screen === "race" || screen === "boards" || screen === "online" || screen === "strike" || screen === "dogfight" || screen === "pilot") setScreen("menu");
+      else if (screen === "history" || screen === "modes" || screen === "race" || screen === "boards" || screen === "online" || screen === "strike" || screen === "dogfight" || screen === "pilot" || screen === "landing") setScreen("menu");
       else if (screen === "account") setScreen(accountFrom);
       else if (screen === "layout") setScreen("settings");
     };
@@ -1019,7 +1045,7 @@ export default function GameApp() {
       {screen === "gameover" && summary && engine && (
         <GameOver summary={summary} settings={settings} best={save.stats.highScore} canReplay={canReplay}
           raceBest={summary.race ? save.raceBests[raceKey(summary.race.course, summary.race.laps)] : undefined}
-          prevRaceBest={prevRaceBest}
+          prevRaceBest={prevRaceBest} prevLandingBest={prevLandingBest}
           next={!inRoom && nextUp ? { label: nextUp.label, run: () => { lastRun.current = nextUp.run; startLast(nextUp.run); } } : null}
           onHangar={inRoom ? undefined : () => {
             // the hangar needs the jet on show: back to the flyover, then return here (the replay is gone)
@@ -1042,6 +1068,9 @@ export default function GameApp() {
         <PhotoPanel engine={engine} onClose={() => { engine.setPhoto(false); setScreen("pause"); }} onToast={(text) => toast(text, "info")} />
       )}
 
+      {screen === "landing" && engine && (
+        <LandingSelect settings={settings} bests={save.landingBests ?? {}} onBack={() => setScreen("menu")} onStart={startLanding} />
+      )}
       {screen === "race" && engine && (
         <RaceSelect settings={settings} engine={engine} bests={save.raceBests} onBack={() => setScreen("menu")} onStart={startSoloRace} />
       )}

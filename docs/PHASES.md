@@ -663,6 +663,94 @@ Order:
 
 Each mode ships behind a feature flag until it is complete.
 
+### 1. Landing Challenge ✅
+
+Flag `landingChallenge`, now on by default (`?flags=-landingChallenge` turns it off). Solo only. Online would need the game server to referee touchdowns, which it can't do today without trusting the client, so it waits.
+
+- **Menu:** a fifth mode card. On screens 521–820 px tall the main menu now puts the modes in a second column, and on very short phones the rows tighten, so all five fit.
+- **Select screen** (`src/components/ui/landing.tsx`):
+  - Three approaches:
+    - Kathmandu 02: a straight-in final.
+    - Kathmandu circuit: downwind, then a 180° turn back to a short final.
+    - Lukla 06: up the Dudh Koshi gorge, a cut across the valley and a late right turn.
+  - Three difficulties:
+    - Cadet: gear down, hoops and guidance.
+    - Pilot: starts fast and clean, you lower the gear.
+    - Ace: no hoops or cues, gusts, strict scoring.
+  - A briefing with a sketch of the path, the objectives, the tips, the final approach speed, the medal scores and your best on each.
+- **Approaches** (`src/game/landing/landing.ts`):
+  - Each approach is a list of waypoints in runway terms.
+  - The corners are rounded into arcs a jet can fly: 900 m radius, or 700 m at Lukla, shrunk where legs are short. The last part is a straight final.
+  - Every path was fitted to the real terrain file. The terrain was not changed.
+  - Unit tests check each path against the terrain, 50 m either side. Lowest clearances: Kathmandu 02 47 m, circuit 63 m, Lukla 29 m. No leg is steeper than 6°.
+  - Lukla's extended centreline climbs to nearly 400 m above the runway within 1.2 km, with mountains on the left. A late turn out of the gorge is the only way in, as at the real airport.
+- **Landing flaps** (Landing Challenge only): with the gear down the wing makes twice the lift, for some extra drag. Without them the jet's stall speed at the alpha limit is about 84 m/s at Kathmandu and 90 m/s at Lukla, and none of the approaches could be flown.
+  - The target speed is 1.22 × the stall speed with flaps, for the jet being flown at that runway's height. For the Himal F-7 that is 259 km/h at Kathmandu and 283 km/h at Lukla.
+  - The aircraft physics for other modes is unchanged.
+- **HUD** (`src/components/hud/LandingHud.tsx`, written about 12 times a second like the combat layer):
+  - A panel with the approach, distance to the aim point, time left and hoops.
+  - Glide-path and centreline diamonds, and a steering cue (Cadet and Pilot only).
+  - Target speed against current speed, sink rate, a FLAPS tag and a GEAR DOWN reminder.
+  - Hoops along the path, with the next one highlighted.
+- **Rules and scoring** (`src/game/modes/landing.ts`), out of 10,000:
+
+  | Part | Points | Full marks at |
+  |---|---|---|
+  | Touchdown sink | 3,000 | 0.6 m/s |
+  | Distance from the aim point | 2,500 | within 30 m |
+  | Centreline | 1,500 | within 1.5 m |
+  | Alignment | 1,000 | within 1.5° |
+  | Stopped on the runway | 2,000 | — |
+  | Each bounce | −1,000 | — |
+
+  - Tolerances scale with difficulty.
+  - Medals: gold 8,500, silver 7,000, bronze 5,000.
+  - The attempt fails on a crash, a touchdown short of the runway, running off the side or the end, or running out of time. A climb-away after touching down counts as a touch-and-go.
+- **Results:** score and medal, the next medal, the touchdown numbers (sink, distance from the aim point, centreline, alignment, rollout, hoops), a breakdown of the score, the reason for a failure, and the change against your best.
+  - Buttons: Fly again; Next, which moves to the next approach and then the next difficulty; and Replay.
+- **Progress:**
+  - Bests are kept per approach and difficulty, and never count as the flight high score.
+  - XP: landing 60, smooth touchdown 40, medal 100/200/300, beating your best 60. A failed attempt earns nothing.
+  - An approach never stamps the passport.
+
+Measured (local production build):
+
+- **Flyability.** A simple autopilot that only follows the HUD cues flew all nine approach and difficulty combinations with the real physics and terrain in Node. It banked at most 40°, flew Ace with gusts, landed every time and stopped on the runway. Scores ranged from gold on Kathmandu 02 Cadet (9,145) to below bronze on Lukla Ace (4,640).
+- **Real game.** In the browser, the same autopilot flew through the game's own controls:
+
+  | Approach | Size | Score | Medal | Hoops |
+  |---|---|---|---|---|
+  | Kathmandu 02 Cadet | 1280×720 | 8,914 | gold | 14/14 |
+  | Lukla 06 Cadet | 1280×720 | 8,161 | silver | — |
+  | Kathmandu circuit Pilot | 844×390 | 7,699 | silver | — |
+
+  The result was saved as a best and earned XP. No passport stamps and no page errors.
+- **What the autopilot runs caught, and what changed:**
+  - The first approach speeds were at the stall, so landing flaps were added.
+  - Sharp corners in the paths were rounded into arcs.
+  - Lukla's final was too short to line up on, so the aim point moved to 300 m.
+  - The steering cue now looks closer ahead near the runway.
+- **Tests:** 222 unit tests pass (was 194). New ones cover geometry, guidance, scoring, medals, the approach order, path smoothing, approach speeds and flaps, terrain clearance, bests, save sanitising and XP.
+- **Browser checks** at 1280×720, 844×390 and 640×360 passed: menu card, select screen and briefing, HUD in flight, a trimmed hands-off start, quit and results, Next, Fly again, back to the menu.
+  - The first run found a landing attempt stamping the whole passport, the briefing showing the clean-wing speed, the HUD vanishing after a crash, and the steering cue hidden behind the touch buttons. All four are fixed.
+- **Automated layout and contrast checks** (`uxcheck`, dark, light and high-contrast themes): 0 failures and 0 warnings. The first run found the tools row pushed off a 1280×720 screen by the fifth mode, and 42 px targets on phones. Both are fixed.
+- **Landing flight frame pacing** (1280×720, 20 s on the approach with hoops and the landing HUD): Low 59.5 fps, p99 17.4 ms; High 59.6 fps, p99 17.2 ms. There were 4 and 1 frames over 33 ms (max 50 ms), in the first second after the approach started.
+- **Load and frame pacing**, Phase 10 against the Phase 9 build, two runs each, taking turns:
+
+  | | Phase 9 | Phase 10 |
+  |---|---|---|
+  | Menu ready, Low / High | 4.09–4.66 / 3.91–4.48 s | 4.60–4.78 / 4.05–4.45 s |
+  | Frame rate, Low / High | 60.1 / 60.0–60.1 fps | 60.1 / 60.1 fps |
+  | p99 frame time | 16.9–17.0 ms | 16.9–17.1 ms |
+  | JS / CSS | 453 / 17 KB | 462 / 17 KB |
+
+  **Not on an idle GPU:** another Chrome window outside the tests held the GPU at about 35% the whole time (it was 3.5% when testing began; the first runs, with it starting up, were thrown away). Both builds ran under the same load, taking turns, and came out the same. Menu-ready times are about 1 s slower than the Phase 9 notes for both builds because of that load. The landing code only runs in the Landing Challenge, so the Explore flight measured here does no new work.
+
+Not tested:
+
+- Flown by hand with real fingers on a phone, or with a real gamepad. The autopilot tests went through the touch stick input.
+- Ace on Lukla has only been flown by the autopilot in Node, not in the browser.
+
 ---
 
 ## Phase 11: world detail ⏳

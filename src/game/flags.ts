@@ -9,8 +9,8 @@ export const FLAG_DEFAULTS = {
   progression: true,
   /** Phase 9: free camera and photo export. */
   photoMode: false,
-  /** Phase 10: the Landing Challenge mode. */
-  landingChallenge: false,
+  /** Phase 10: the Landing Challenge mode (finished: on). */
+  landingChallenge: true,
 } as const satisfies Record<string, boolean>;
 
 export type FlagName = keyof typeof FLAG_DEFAULTS;

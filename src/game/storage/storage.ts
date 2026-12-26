@@ -21,6 +21,8 @@ export interface SaveData {
   profile?: PilotProfile;
   /** v3: XP, achievements, passport, records and cosmetics (progression/progress.ts). */
   progress: Progress;
+  /** Best Landing Challenge score per "approach:difficulty" (optional: older saves have none). */
+  landingBests?: Record<string, number>;
 }
 
 export interface PilotProfile {
@@ -34,6 +36,15 @@ function sanitizeBests(v: unknown): Record<string, number> {
   if (!v || typeof v !== "object" || Array.isArray(v)) return out;
   for (const [k, ms] of Object.entries(v as Record<string, unknown>)) {
     if (/^[a-z]{2,16}:[1-5]$/.test(k) && typeof ms === "number" && Number.isFinite(ms) && ms > 0) out[k] = Math.round(ms);
+  }
+  return out;
+}
+
+function sanitizeLandingBests(v: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [k, n] of Object.entries(v as Record<string, unknown>)) {
+    if (/^[a-z0-9]{2,16}:(cadet|pilot|ace)$/.test(k) && typeof n === "number" && Number.isFinite(n) && n > 0) out[k] = Math.min(10_000, Math.round(n));
   }
   return out;
 }
@@ -133,6 +144,7 @@ export function parseSave(defaults: Settings, text: string, now = Date.now(), ct
     history,
     raceBests,
     modeBests: sanitizeModeBests(raw.modeBests),
+    landingBests: sanitizeLandingBests(raw.landingBests),
     profile,
     progress: raw.progress && typeof raw.progress === "object"
       ? sanitizeProgress(raw.progress)
@@ -181,13 +193,26 @@ export function recordFlight(data: SaveData, rec: FlightRecord, ranked: boolean,
       bests[key] = rec.race.timeMs;
     }
   }
-  const scoreBest = !rec.race && ranked && rec.score > data.stats.highScore && rec.score > 0;
+  // landing scores are out of 10,000 and kept per approach: they never count as the flight high score
+  const landingBests = { ...(data.landingBests ?? {}) };
+  let landingBest = false;
+  let landingBeaten = false;
+  if (rec.landing && rec.landing.score > 0) {
+    const key = `${rec.landing.approach}:${rec.landing.difficulty}`;
+    if (rec.landing.score > (landingBests[key] ?? 0)) {
+      landingBeaten = landingBests[key] !== undefined;
+      landingBests[key] = Math.round(rec.landing.score);
+      landingBest = true;
+    }
+  }
+  const scored = !rec.race && !rec.landing;
+  const scoreBest = scored && ranked && rec.score > data.stats.highScore && rec.score > 0;
   const modeBests = { ...(data.modeBests ?? {}) };
-  if (!rec.race && ranked && rec.score > 0 && rec.score > (modeBests[rec.mode] ?? 0)) modeBests[rec.mode] = Math.round(rec.score);
-  const newBest = scoreBest || raceBest;
+  if (scored && ranked && rec.score > 0 && rec.score > (modeBests[rec.mode] ?? 0)) modeBests[rec.mode] = Math.round(rec.score);
+  const newBest = scoreBest || raceBest || landingBest;
   const discovered = new Set(data.stats.himalsDiscovered);
   rec.himals.forEach((h) => discovered.add(h));
-  const progress = applyFlight(data.progress, rec, ctx, raceBest);
+  const progress = applyFlight(data.progress, rec, ctx, raceBest || landingBeaten);
   return {
     newBest,
     progress,
@@ -202,6 +227,7 @@ export function recordFlight(data: SaveData, rec: FlightRecord, ranked: boolean,
       history: [...data.history, rec].slice(-MAX_HISTORY),
       raceBests: bests,
       modeBests,
+      landingBests,
       progress: progress.progress,
     },
   };

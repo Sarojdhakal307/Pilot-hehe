@@ -9,7 +9,7 @@ import { formatDuration } from "../device";
 import { Icon, type IconName } from "./icons";
 import { REPLAY_BUDGET, type ReplayMeta } from "@/game/replay/tape";
 
-const MODE_NAME: Record<string, string> = { mission: "Mission", score: "Score", free: "Free flight", race: "Race", strike: "Strike", dogfight: "Dogfight" };
+const MODE_NAME: Record<string, string> = { mission: "Mission", score: "Score", free: "Free flight", race: "Race", combat: "Strike", dogfight: "Dogfight", landing: "Landing" };
 
 /** Replays kept in this browser: play or delete. */
 function SavedReplays({ replays, onPlay, onDelete }: { replays: ReplayMeta[]; onPlay: (m: ReplayMeta) => void; onDelete: (m: ReplayMeta) => void }) {
@@ -115,7 +115,7 @@ export function HistoryScreen({ settings, stats, history, onBack, onClear, repla
               {sorted.map((f) => (
                 <tr key={f.id} className="border-t" style={{ borderColor: "var(--border)" }}>
                   <td className="py-2">{new Date(f.date).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</td>
-                  <td>{f.mode === "mission" ? "Mission" : f.mode === "score" ? "Score" : "Free"}</td>
+                  <td>{MODE_NAME[f.mode] ?? f.mode}</td>
                   <td className="text-right font-bold tabular-nums">
                     {f.score.toLocaleString()} {f.score === stats.highScore && f.mode !== "free" && f.score > 0 && <Icon name="trophy" size={14} label="Personal best" className="inline-block align-[-2px]" style={{ color: "var(--gold)" }} />}
                   </td>

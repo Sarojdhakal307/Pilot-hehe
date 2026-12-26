@@ -7,6 +7,7 @@ import { PLACES, HIMALS } from "@/game/himals/himals";
 import { t } from "../i18n";
 import { drawMinimap, type MapImage } from "./mapDraw";
 import { CombatOverlay, CrewOverlay, bindCombatHud } from "./CombatHud";
+import { LandingOverlay, bindLandingHud } from "./LandingHud";
 import { Icon } from "../ui/icons";
 
 interface Props {
@@ -88,6 +89,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
     let goodColor = css.getPropertyValue("--good").trim() || "#3ddc84";
     let textAcc = 1, mapAcc = 1, labelAcc = 1, colorAcc = 0;
     const combatHud = bindCombatHud(el, engine);
+    const landingHud = bindLandingHud(el);
 
     const sink: HudSink = {
       update(tm: Telemetry, L: Float32Array, fx: ScreenFx, dt: number) {
@@ -102,6 +104,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
         }
 
         combatHud(tm, dt, s);
+        landingHud(tm, dt, s);
         // every frame: transforms
         const hdg = tm.heading;
         n.tape.style.transform = `translateX(${-(hdg + 180) * TAPE_PX + TAPE_W / 2}px)`;
@@ -233,8 +236,8 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
 
         // ~12 Hz: numbers
         if (textAcc >= 0.08) {
-          n.scorebox.style.display = race || tm.combat ? "none" : "";
-          n.himals.style.display = race || tm.combat ? "none" : "";
+          n.scorebox.style.display = race || tm.combat || tm.landing ? "none" : "";
+          n.himals.style.display = race || tm.combat || tm.landing ? "none" : "";
           n.race.style.display = race ? "" : "none";
           if (race) {
             n.rpos.textContent = race.phase === "spectating" ? t("spectating", s.language)
@@ -277,7 +280,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
           n.gear.textContent = tm.gearDown ? `${t("gear", s.language)} ▼` : `${t("gear", s.language)} ▲`;
           n.gear.style.opacity = tm.gearDown ? "1" : "0.45";
           n.himals.textContent = `${t("himals", s.language)} ${tm.visited}/${HIMALS.length}`;
-          if (tm.nearest && !race && !tm.combat) {
+          if (tm.nearest && !race && !tm.combat && !tm.landing) {
             const rel = ((tm.nearest.bearing - hdg + 540) % 360) - 180;
             const arrow = Math.abs(rel) < 15 ? "▲" : rel > 0 ? (rel > 120 ? "▼" : "▶") : (rel < -120 ? "▼" : "◀");
             const d = ft ? `${(tm.nearest.dist / 1609).toFixed(0)} mi` : `${(tm.nearest.dist / 1000).toFixed(0)} km`;
@@ -385,6 +388,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
       </div>
 
       <CombatOverlay />
+      <LandingOverlay />
       <CrewOverlay />
 
       {/* next race gate */}

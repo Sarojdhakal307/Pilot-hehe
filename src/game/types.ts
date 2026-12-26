@@ -1,7 +1,7 @@
 import type { AircraftId, PaintMod, SkinId } from "./aircraft/catalog";
 // Shared types between the engine (src/game) and the React shell. No React or Three imports here.
 
-export type GameMode = "mission" | "score" | "free" | "race" | "combat" | "dogfight";
+export type GameMode = "mission" | "score" | "free" | "race" | "combat" | "dogfight" | "landing";
 export type StartLocation = "kathmandu" | "lukla" | "pokhara-air" | "everest-air";
 export type ViewMode = "chase-near" | "chase-far" | "cockpit" | "wingtip" | "topdown" | "cinematic" | "freelook";
 export const VIEW_MODES: ViewMode[] = ["chase-near", "chase-far", "cockpit", "wingtip", "topdown", "cinematic", "freelook"];
@@ -130,6 +130,51 @@ export interface FlightRecord {
   race?: { course: string; laps: number; timeMs: number | null; gates: number; total: number; online: boolean; clean?: boolean };
   /** Distance flown (m). Absent in old saves. */
   distance?: number;
+  /** Landing Challenge runs. */
+  landing?: LandingRecord;
+}
+
+/** A Landing Challenge attempt, as the results screen and the save keep it. */
+export interface LandingRecord {
+  approach: string;
+  difficulty: string;
+  /** 0..10,000. */
+  score: number;
+  medal: "gold" | "silver" | "bronze" | null;
+  /** Why it failed, if it did (crash, short, offside, overrun, timeup). */
+  fail: string | null;
+  /** Touchdown: sink (m/s), metres from the aim point (+ past it), metres off the centreline (+ right), heading error (degrees). */
+  sink: number | null;
+  zone: number | null;
+  centre: number | null;
+  align: number | null;
+  bounces: number;
+  /** Metres rolled from touchdown to the stop (null if it never stopped). */
+  rollout: number | null;
+  hoops: number;
+  hoopsTotal: number;
+  /** Score breakdown for the results screen. */
+  parts: Array<{ label: string; points: number; max: number; detail: string }>;
+}
+
+/** Landing Challenge HUD data (reused object). */
+export interface LandingTelemetry {
+  name: string;
+  difficulty: string;
+  phase: "approach" | "final" | "rollout" | "done";
+  guidance: boolean;
+  /** Metres to fly to the aim point. */
+  toAim: number;
+  glideDots: number;
+  locDots: number;
+  /** Turn to follow the path (degrees, + right). */
+  steer: number;
+  refKmh: number;
+  /** Sink rate now (m/s, + down). */
+  sink: number;
+  timeLeft: number;
+  hoops: number;
+  hoopsTotal: number;
 }
 
 export interface Stats {
@@ -174,6 +219,8 @@ export interface Telemetry {
   crew: CrewTelemetry | null;
   /** Formation autopilot (null when not in formation). */
   formation: FormationTelemetry | null;
+  /** Landing Challenge (null outside it). */
+  landing: LandingTelemetry | null;
 }
 
 export interface CrewTelemetry {

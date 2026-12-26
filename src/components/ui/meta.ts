@@ -2,7 +2,7 @@ import type { StartLocation } from "@/game/types";
 import { COURSES } from "@/game/race/courses";
 import type { IconName } from "./icons";
 
-export type MenuMode = "explore" | "race" | "strike" | "dogfight";
+export type MenuMode = "explore" | "race" | "strike" | "dogfight" | "landing";
 
 /** Mode names, one-line pitches, icons and the accent colour each mode wears across the menus. */
 export const MODE_META: Record<MenuMode, { icon: IconName; label: string; line: string; color: string }> = {
@@ -10,6 +10,7 @@ export const MODE_META: Record<MenuMode, { icon: IconName; label: string; line: 
   race: { icon: "race", label: "Race", line: `${Object.keys(COURSES).length} courses · solo or live`, color: "#f2a93b" },
   strike: { icon: "strike", label: "Strike", line: "Story campaign vs the Black Talon", color: "#ef5560" },
   dogfight: { icon: "dogfight", label: "Dogfight", line: "Pilots vs pilots · teams or all-out", color: "#5b95ff" },
+  landing: { icon: "runway", label: "Landing Challenge", line: "Real approaches into Kathmandu and Lukla", color: "#3cc6d8" },
 };
 
 export const START_NAME: Record<StartLocation, string> = {

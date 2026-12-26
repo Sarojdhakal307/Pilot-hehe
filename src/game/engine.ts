@@ -35,6 +35,7 @@ import { geoToWorld, runwaysWorld, runwayZones, crestLine, headingVector, type R
 import { Gates } from "./race/gates";
 import { COURSES, RaceTracker, buildCourse, gateIndexFor, gridSlot, respawnPoint, type BuiltCourse, type CourseId } from "./race/courses";
 import { RemotePlayers } from "./net/remotes";
+import { GhostRecorder, ghostPose, type GhostData, type GhostPose } from "./race/ghost";
 import type { NetClient } from "./net/client";
 import { FLAG_AB, FLAG_CRASHED, FLAG_GEAR, FLAG_GROUND, FLAG_RESPAWN, STATE_HZ, type Handoff, type StateTuple } from "./net/protocol";
 import { INTERP_DELAY_MS, type Pose } from "./net/interp";
@@ -111,6 +112,13 @@ export interface RaceOptions {
 export interface RaceRun extends RaceOptions {
   tracker: RaceTracker;
   finishMs: number | null;
+  /** Solo runs: records this run as a ghost, and the personal-best ghost to race against. */
+  rec: GhostRecorder | null;
+  ghost: GhostData | null;
+  /** The finished run's ghost (solo, once over the line). */
+  ghostOut: GhostData | null;
+  /** No crash or terrain strike so far. */
+  clean: boolean;
   /** Last tracked point (for gate crossing). */
   lx: number; ly: number; lz: number; lt: number;
   respawnIn: number;
@@ -193,6 +201,11 @@ export class Engine {
   private stateAcc = 0;
   private respawnFlagUntil = 0;
   private race: RaceRun | null = null;
+  /** Ghost for the next solo race (set before startRace), and its see-through jet. */
+  private nextGhost: GhostData | null = null;
+  private ghostJet: JetModel | null = null;
+  private ghostMat: THREE.MeshBasicMaterial | null = null;
+  private ghostPose: GhostPose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1 };
   private battle: BattleRun | null = null;
   private combat: CombatController | null = null;
   /** Which seat we're in: the jet's owner slot, and whether we fly it / work its weapons. */
@@ -240,7 +253,7 @@ export class Engine {
 
   // run state
   private runTime = 0;
-  private stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0 };
+  private stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0, distance: 0 };
   private valleyTimer = 0;
   private valley = false;
   private pullUpTimer = 0;
@@ -459,6 +472,8 @@ export class Engine {
     this.terrain?.dispose();
     for (const d of this.disposables) d.dispose();
     this.jet.dispose();
+    this.ghostJet?.dispose();
+    this.ghostMat?.dispose();
     this.gates.dispose();
     this.remotes.dispose();
     this.combat?.dispose();
@@ -680,7 +695,7 @@ export class Engine {
     // the landmark you start at counts as already visited: no free bonus for spawning there
     this.visited = this.places.map((p) => p.kind !== "himal" && Math.hypot(x - p.x, z - p.z) < 2600);
     this.runTime = 0;
-    this.stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0 };
+    this.stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0, distance: 0 };
     this.crashTimer = 0;
     this.landedTimer = 0;
     this.completeTimer = -1;
@@ -718,7 +733,7 @@ export class Engine {
     this.score.reset();
     this.visited = this.places.map(() => false); // checkpoints are skipped in races (see gameplay)
     this.runTime = 0;
-    this.stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0 };
+    this.stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0, distance: 0 };
     this.crashTimer = 0;
     this.landedTimer = 0;
     this.completeTimer = -1;
@@ -748,8 +763,10 @@ export class Engine {
       this.soloMs = 0;
       opts = { ...opts, clock: () => this.soloMs, startAt: lead };
     }
+    const solo = !opts.online && !opts.spectating;
     this.race = {
       ...opts, tracker: new RaceTracker(opts.course), finishMs: null,
+      rec: solo ? new GhostRecorder() : null, ghost: solo ? this.nextGhost : null, ghostOut: null, clean: true,
       lx: g.x, ly: g.y, lz: g.z, lt: opts.clock(), respawnIn: 0, countdownShown: 99, goShown: false,
     };
     this.gates.setCourse(opts.course);
@@ -758,6 +775,51 @@ export class Engine {
     this.raceTm.laps = opts.course.laps;
     this.raceTm.loop = opts.course.def.loop;
     if (opts.spectating) this.events.emit("hint", { text: "A race is under way: fly the course — you'll race in the next round." });
+  }
+
+  /** The personal-best ghost to race against in the next solo race (null for none). */
+  setGhost(g: GhostData | null): void {
+    this.nextGhost = g;
+  }
+
+  /** The ghost of the solo race that just finished, if it was completed. */
+  get finishedGhost(): GhostData | null {
+    return this.race?.ghostOut ?? null;
+  }
+
+  /** The see-through jet that flies the ghost's line (built once, on first use). */
+  private updateGhost(night: number): void {
+    const r = this.race;
+    const show = !!r?.ghost && (this.state === "playing" || this.state === "crashed" || this.state === "paused") && r.goShown
+      && ghostPose(r.ghost, r.clock() - r.startAt, this.ghostPose);
+    if (!show) { if (this.ghostJet) this.ghostJet.group.visible = false; return; }
+    if (this.ghostJet && this.ghostJet.aircraft !== this.settings.aircraft) {
+      this.scene.remove(this.ghostJet.group);
+      this.ghostJet.dispose();
+      this.ghostJet = null;
+    }
+    if (!this.ghostJet) {
+      const jet = new JetModel({ aircraft: this.settings.aircraft, skin: "himal", flag: false });
+      jet.setDetail(0);
+      this.ghostMat = new THREE.MeshBasicMaterial({ color: 0xa8ecff, transparent: true, opacity: 0.42, depthWrite: false });
+      // keep the airframe, drop flames, lights and glows: one shared translucent material
+      jet.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (!m.isMesh) return;
+        const mat = m.material as THREE.Material;
+        if (mat instanceof THREE.MeshStandardMaterial) m.material = this.ghostMat!;
+        else m.visible = false;
+        m.castShadow = false;
+        m.receiveShadow = false;
+      });
+      jet.update({ aileron: 0, elevator: 0, rudder: 0 }, 0, 0.8, false, 0, night);
+      this.ghostJet = jet;
+      this.scene.add(jet.group);
+    }
+    const g = this.ghostJet, p = this.ghostPose;
+    g.group.visible = true;
+    g.group.position.set(p.x, p.y, p.z);
+    g.group.quaternion.set(p.qx, p.qy, p.qz, p.qw);
   }
 
   /** True while the race countdown holds the jet on the grid. */
@@ -775,7 +837,7 @@ export class Engine {
     this.score.reset();
     this.visited = this.places.map(() => true); // no sightseeing bonuses in a fight
     this.runTime = 0;
-    this.stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0 };
+    this.stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0, distance: 0 };
     this.completeTimer = -1;
     this.hintTimer = 9999;
     this.runEnded = false;
@@ -1348,6 +1410,7 @@ export class Engine {
       maxSpeed: Math.round(this.stats.maxSpeed),
       minAgl: Number.isFinite(this.stats.minAgl) ? Math.round(this.stats.minAgl) : 0,
       maxAgl: Math.round(this.stats.maxAgl),
+      distance: Math.round(this.stats.distance),
       himals: PLACES.filter((p, i) => this.visited[i] && p.kind === "himal").map((p) => p.id),
       outcome,
     };
@@ -1472,6 +1535,7 @@ export class Engine {
     if (grounded && !this.ac.onGround && !this.tookOff) { this.tookOff = true; this.events.emit("takeoff", undefined); }
     if (res === "crash") this.crash();
     else if (res === "bump") {
+      if (this.race) this.race.clean = false;
       this.rig.shake(1.5);
       this.audio.thump();
       this.events.emit("popup", { text: "TERRAIN!", points: 0, kind: "warn" });
@@ -1498,7 +1562,7 @@ export class Engine {
     this.haptic([80, 40, 200]);
     this.events.emit("crash", undefined);
     if (this.rig.mode !== "cinematic") this.rig.setMode("chase-far", this.ac.pos);
-    if (this.race) this.race.respawnIn = RESPAWN_SECONDS;
+    if (this.race) { this.race.respawnIn = RESPAWN_SECONDS; this.race.clean = false; }
     if (this.battle) this.battle.respawnIn = RESPAWN_MS / 1000;
     if (this.formSlot !== null) this.breakFormation("FORMATION LOST");
   }
@@ -1566,6 +1630,7 @@ export class Engine {
       this.stats.maxAgl = Math.max(this.stats.maxAgl, ac.agl);
     }
     this.stats.maxSpeed = Math.max(this.stats.maxSpeed, speedKmh);
+    this.stats.distance += ac.speed * dt;
 
     // valley detection: terrain rising above us on both sides
     this.valleyTimer -= dt;
@@ -1796,6 +1861,7 @@ export class Engine {
     this.explosion.update(dt);
     this.remoteExplosion?.update(dt);
     if (this.race) this.gates.update(this.race.tracker.k, cam.position, this.time);
+    this.updateGhost(p.night);
     if (this.net) this.remotes.update(this.net, dt, this.time, p.night, cam, this.viewport.w, this.viewport.h);
     if (this.combat?.active && this.net) {
       const trigger = this.state === "playing" && !this.battleHold && this.input.isHeld("fire");

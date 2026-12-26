@@ -32,10 +32,13 @@ import { HOSTILE_FORCE } from "@/game/combat/weapons";
 import { COURSES, type CourseId } from "@/game/race/courses";
 import { raceKey } from "@/game/storage/storage";
 import { flag } from "@/game/flags";
-import { applyBattle, applyRacePlace, equip, mergeVerified, type Progress, type ProgressResult } from "@/game/progression/progress";
+import { applyBattle, applyRacePlace, equip, mergeResults, mergeVerified, type Progress, type ProgressResult } from "@/game/progression/progress";
 import type { AchievementContext } from "@/game/progression/achievements";
 import { levelFor, rankFor } from "@/game/progression/levels";
 import { PilotScreen } from "./ui/pilot";
+import { loadGhost, saveGhostIfBest } from "@/game/race/ghost";
+import { COURSE_IDS } from "@/game/race/courses";
+import { START_NAME } from "./ui/meta";
 
 type Screen = "loading" | "menu" | "modes" | "settings" | "guide" | "history" | "game" | "pause" | "gameover" | "replay" | "layout" | "error"
   | "race" | "online" | "lobby" | "netresults" | "account" | "boards" | "strike" | "dogfight" | "hangar" | "pilot";
@@ -48,6 +51,18 @@ type NetAction = { kind: "create"; mode: RoomMode; opts: RoomOptions; solo: bool
 interface BattleOutcome { results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number; winner: number | null; teamKills: [number, number] | null }
 
 type LastRun = { kind: "run"; mode: GameMode; start: StartLocation } | { kind: "race"; course: CourseId; laps: number };
+const STARTS = Object.keys(START_NAME) as StartLocation[];
+
+/** The run after this one: the next course, or the next start location in the same mode. */
+function nextRun(r: LastRun): { run: LastRun; label: string } | null {
+  if (r.kind === "race") {
+    const c = COURSE_IDS[(COURSE_IDS.indexOf(r.course) + 1) % COURSE_IDS.length];
+    return { run: { kind: "race", course: c, laps: COURSES[c].defaultLaps }, label: `Next: ${COURSES[c].name}` };
+  }
+  if (r.mode === "race" || r.mode === "combat" || r.mode === "dogfight") return null;
+  const s = STARTS[(STARTS.indexOf(r.start) + 1) % STARTS.length];
+  return { run: { kind: "run", mode: r.mode, start: s }, label: `Next: ${START_NAME[s]}` };
+}
 
 const TERRAIN_URL = "/terrain/nepal-v1.bin";
 
@@ -60,10 +75,22 @@ export default function GameApp() {
   const [save, setSave] = useState<SaveData>(() => loadSave(defaultSettings(device.touch, device.lowEnd), achievementCtx()));
   /** What the last flight earned (results screen). */
   const [lastXp, setLastXp] = useState<ProgressResult | null>(null);
+  /** Results extras: the course best before this run, and the run after this one. */
+  /** What the last online round earned: the flight plus its place or battle, merged when close together. */
+  const [netXp, setNetXp] = useState<ProgressResult | null>(null);
+  const netXpRef = useRef<{ r: ProgressResult; at: number } | null>(null);
+  const pushNetXp = useCallback((r: ProgressResult) => {
+    const prev = netXpRef.current, now = Date.now();
+    const merged = prev && now - prev.at < 20_000 ? mergeResults(prev.r, r) : r;
+    netXpRef.current = { r: merged, at: now };
+    setNetXp(merged);
+  }, []);
+  const [prevRaceBest, setPrevRaceBest] = useState<number | undefined>(undefined);
+  const [nextUp, setNextUp] = useState<{ run: LastRun; label: string } | null>(null);
   const settings = save.settings;
   const [screen, setScreen] = useState<Screen>("loading");
   const [returnTo, setReturnTo] = useState<Screen>("menu");
-  const [hangarFrom, setHangarFrom] = useState<"menu" | "lobby">("menu");
+  const [hangarFrom, setHangarFrom] = useState<"menu" | "lobby" | "gameover">("menu");
   const [progress, setProgress] = useState({ value: 0, label: "Starting…" });
   const [error, setError] = useState<string | null>(null);
   const [engine, setEngine] = useState<Engine | null>(null);
@@ -225,6 +252,8 @@ export default function GameApp() {
     html.dataset.ui = settings.uiTheme;
     html.dataset.hud = settings.hudColor;
     html.dataset.cb = String(settings.colorBlind);
+    // the text size setting scales menus too (globals.css: --ui-zoom)
+    html.style.setProperty("--ui-zoom", String(settings.hudScale));
     html.lang = settings.language === "ne" ? "ne" : "en";
   }, [engine, settings]);
 
@@ -267,6 +296,8 @@ export default function GameApp() {
     engine.audio.click();
     if (device.touch) void enterImmersive(latest.current.settings.orientation === "landscape");
     lastRun.current = { kind: "race", course, laps };
+    // race against your personal best, kept in this browser
+    engine.setGhost(latest.current.settings.raceGhost ? loadGhost(course, laps) : null);
     engine.startRace({ course: built, slot: 0, startAt: performance.now() + 3600, clock: () => performance.now(), online: false });
     setTutorial(false);
     setSummary(null);
@@ -275,11 +306,11 @@ export default function GameApp() {
     void wake.current.acquire();
   }, [engine, device.touch]);
 
-  const runAgain = useCallback(() => {
-    const r = lastRun.current;
+  const startLast = useCallback((r: LastRun) => {
     if (r.kind === "race") startSoloRace(r.course, r.laps);
     else startRun(r.mode, r.start, false);
   }, [startRun, startSoloRace]);
+  const runAgain = useCallback(() => startLast(lastRun.current), [startLast]);
 
   const toMenu = useCallback(() => {
     engine?.stopReplay();
@@ -392,7 +423,7 @@ export default function GameApp() {
     net.events.on("results", (r) => {
       setNetResults({ results: r.results, course: r.course });
       const mine = r.results.find((x) => x.slot === net.slot);
-      if (mine) addProgress((p) => applyRacePlace(p, mine.place, r.results.length, achievementCtx()));
+      if (mine) pushNetXp(addProgress((p) => applyRacePlace(p, mine.place, r.results.length, achievementCtx())));
     });
     // battles: results, kill feed and wave calls
     net.events.on("battle", (b) => {
@@ -407,10 +438,10 @@ export default function GameApp() {
           : b.teamKills ? b.winner !== null && mine.team === b.winner
           : !!top && top.score > 0 && (top.slot === mine.slot || top.jet === mine.jet);
         const jets = new Set(r.players.map((x) => x.crewOf ?? x.slot));
-        addProgress((p) => applyBattle(p, {
+        pushNetXp(addProgress((p) => applyBattle(p, {
           mode: b.mode as "combat" | "dogfight", kills: mine.kills, won, difficulty: r.difficulty,
           coop: jets.size >= 2, crewed: !!me && (me.crewOf !== null || me.seat2 !== null),
-        }, achievementCtx()));
+        }, achievementCtx())));
       }
     });
     const nameOf = (id: number | null) => {
@@ -446,7 +477,7 @@ export default function GameApp() {
     });
     net.events.on("crew", () => setCrewReq(null));
     return net;
-  }, [refreshMe, toast, addProgress]);
+  }, [refreshMe, toast, addProgress, pushNetXp]);
 
   // the engine renders remote jets once a connection exists
   useEffect(() => {
@@ -709,11 +740,19 @@ export default function GameApp() {
       engine.events.on("runEnd", (sum) => {
         const { save: cur, me: who } = latest.current;
         const ranked = sum.mode !== "free";
+        setPrevRaceBest(sum.race ? cur.raceBests[raceKey(sum.race.course, sum.race.laps)] : undefined);
+        setNextUp(sum.race?.online ? null : nextRun(lastRun.current));
+        // a finished solo race becomes the ghost to beat, if it is the fastest kept
+        if (sum.race && !sum.race.online && sum.race.timeMs !== null) {
+          const g = engine.finishedGhost;
+          if (g && latest.current.settings.raceGhost && saveGhostIfBest(g)) toast("Ghost saved: race this run next time.", "info");
+        }
         const { data, newBest, progress: gained } = recordFlight(cur, sum, ranked, achievementCtx());
         latest.current.save = data;
         setSave(data);
         setSummary({ ...sum, newBest });
         setLastXp(gained);
+        if (sum.race?.online || sum.mode === "combat" || sum.mode === "dogfight") pushNetXp(gained);
         celebrate(gained);
         // global leaderboards (signed-in or guest accounts); online races are saved by the game server
         if (who?.online && who.user) {
@@ -734,10 +773,15 @@ export default function GameApp() {
         setScreen("gameover");
         void wake.current.release();
       }),
-      engine.events.on("gate", ({ k, total, splitMs, finish }) => {
-        if (finish) return;
+      engine.events.on("gate", ({ k, total, splitMs, finish, deltaMs }) => {
+        // split against the personal-best ghost: green when ahead
+        const split = deltaMs === null ? "" : ` · ${deltaMs <= 0 ? "−" : "+"}${(Math.abs(deltaMs) / 1000).toFixed(2)}`;
+        if (finish) {
+          if (split) engine.events.emit("popup", { text: `FINISH${split}`, points: 0, kind: deltaMs! <= 0 ? "combo" : "warn" });
+          return;
+        }
         const m = Math.floor(splitMs / 60000), sec = ((splitMs % 60000) / 1000).toFixed(1).padStart(4, "0");
-        engine.events.emit("popup", { text: `${t("gate", latest.current.settings.language)} ${k}/${total} · ${m}:${sec}`, points: 0, kind: "bonus" });
+        engine.events.emit("popup", { text: `${t("gate", latest.current.settings.language)} ${k}/${total} · ${m}:${sec}${split}`, points: 0, kind: deltaMs !== null && deltaMs > 0 ? "warn" : "bonus" });
       }),
       engine.events.on("hint", ({ text }) => {
         const s = latest.current.settings;
@@ -755,7 +799,7 @@ export default function GameApp() {
       }),
     ];
     return () => offs.forEach((off) => off());
-  }, [engine, onAction, toast, celebrate]);
+  }, [engine, onAction, toast, celebrate, pushNetXp]);
 
   // pause when the tab is hidden or loses focus; keep audio and wake lock in sync
   useEffect(() => {
@@ -917,6 +961,13 @@ export default function GameApp() {
       {screen === "gameover" && summary && engine && (
         <GameOver summary={summary} settings={settings} best={save.stats.highScore} canReplay={canReplay}
           raceBest={summary.race ? save.raceBests[raceKey(summary.race.course, summary.race.laps)] : undefined}
+          prevRaceBest={prevRaceBest}
+          next={!inRoom && nextUp ? { label: nextUp.label, run: () => { lastRun.current = nextUp.run; startLast(nextUp.run); } } : null}
+          onHangar={inRoom ? undefined : () => {
+            // the hangar needs the jet on show: back to the flyover, then return here (the replay is gone)
+            engine.audio.click(); engine.stopReplay(); engine.toMenu(); setCanReplay(false);
+            setHangarFrom("gameover"); setScreen("hangar");
+          }}
           medals={summary.race ? engine.course(summary.race.course as CourseId, summary.race.laps)?.medals : undefined}
           onAgain={inRoom ? leaveRoom : runAgain}
           onReplay={() => { if (engine.startReplay()) setScreen("replay"); else setCanReplay(false); }}
@@ -955,18 +1006,18 @@ export default function GameApp() {
       {screen === "hangar" && (
         <HangarScreen settings={settings} engine={engine} onShowcase={showcase} level={PROGRESSION ? levelFor(save.progress.xp).level : null}
           onUpdate={(patch) => updateSettings((x) => ({ ...x, ...patch }))}
-          onBack={() => setScreen(hangarFrom === "lobby" && room ? "lobby" : "menu")} />
+          onBack={() => setScreen(hangarFrom === "lobby" && room ? "lobby" : hangarFrom === "gameover" && summary ? "gameover" : "menu")} />
       )}
       {screen === "netresults" && room && battleResults && (
         <BattleResults settings={settings} results={battleResults.results} victory={battleResults.victory} mode={battleResults.mode}
           waves={battleResults.waves} start={room.start} difficulty={room.difficulty as Difficulty}
           winnerTeam={battleResults.winner} teamKills={battleResults.teamKills} slot={slot} isHost={room.hostSlot === slot}
-          onRematch={() => netRef.current?.rematch()} onLeave={leaveRoom} />
+          onRematch={() => netRef.current?.rematch()} onLeave={leaveRoom} xp={PROGRESSION ? netXp : null} />
       )}
       {screen === "netresults" && room && netResults && !battleResults && (
         <NetResults settings={settings} results={netResults.results} slot={slot} isHost={room.hostSlot === slot}
           courseName={COURSES[netResults.course as CourseId]?.name ?? netResults.course}
-          onRematch={() => netRef.current?.rematch()} onLeave={leaveRoom} />
+          onRematch={() => netRef.current?.rematch()} onLeave={leaveRoom} xp={PROGRESSION ? netXp : null} />
       )}
       {screen === "account" && (
         <AccountScreen settings={settings} me={me} onBack={() => setScreen(accountFrom)}

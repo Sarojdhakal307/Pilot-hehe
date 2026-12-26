@@ -72,7 +72,7 @@ export interface Settings {
   colorBlind: boolean;
   /** Less camera shake, gentler field-of-view changes and no screen flashes. */
   reducedMotion: boolean;
-  /** HUD and label text size (0.85..1.4). */
+  /** Text size for the HUD, labels and menus (0.85..1.4). */
   hudScale: number;
   /** Send anonymous usage statistics (off also when the browser sends Do Not Track). */
   analytics: boolean;
@@ -92,6 +92,8 @@ export interface Settings {
     volume: number;
   };
   hints: boolean;
+  /** Solo races: fly against a see-through ghost of your best run (kept in this browser). */
+  raceGhost: boolean;
   startLocation: StartLocation;
   tutorialDone: boolean;
   /** Hangar: the aircraft type and paint scheme to fly. */
@@ -125,7 +127,9 @@ export interface FlightRecord {
   landingSink?: number;
   outcome: "crashed" | "landed" | "completed" | "ended" | "timeup";
   /** Race runs: course, laps and finish time (ms, null when not finished). */
-  race?: { course: string; laps: number; timeMs: number | null; gates: number; total: number; online: boolean };
+  race?: { course: string; laps: number; timeMs: number | null; gates: number; total: number; online: boolean; clean?: boolean };
+  /** Distance flown (m). Absent in old saves. */
+  distance?: number;
 }
 
 export interface Stats {
@@ -307,7 +311,8 @@ export interface EngineEvents {
   error: { message: string };
   popup: { text: string; points: number; kind: "bonus" | "himal" | "combo" | "warn" };
   himal: { id: string; name: string; height: number };
-  gate: { k: number; total: number; splitMs: number; finish: boolean };
+  /** deltaMs: against the personal-best ghost at this gate (negative = ahead), when there is one. */
+  gate: { k: number; total: number; splitMs: number; finish: boolean; deltaMs: number | null };
   runEnd: RunSummary;
   crash: void;
   hint: { text: string };

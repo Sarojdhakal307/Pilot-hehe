@@ -18,7 +18,7 @@ export function ScreenFrame({ title, onBack, backLabel, children, wide = false, 
   }, []);
   return (
     <div className="absolute inset-0 z-30 flex items-center justify-center p-3 sm:p-6 safe-t safe-b safe-l safe-r" style={{ background: "radial-gradient(ellipse at center, rgba(4,8,20,0.35), rgba(4,8,20,0.62))" }} role="dialog" aria-label={title}>
-      <div ref={ref} className={`panel screen-enter flex max-h-full w-full flex-col ${wide ? "max-w-4xl" : "max-w-xl"}`}>
+      <div ref={ref} className={`panel screen-enter ui-zoom flex w-full flex-col ${wide ? "max-w-4xl" : "max-w-xl"}`}>
         <div className="flex items-center gap-3 border-b px-3 py-2.5 sm:px-4" style={{ borderColor: "var(--border)" }}>
           {onBack && (
             <button type="button" data-back className="btn btn-ghost h-11 w-11 min-h-0 shrink-0 px-0" onClick={onBack} aria-label={backLabel ?? "Back"}>

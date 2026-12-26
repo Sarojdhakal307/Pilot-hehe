@@ -14,7 +14,7 @@ import { Icon, type IconName } from "./icons";
 import { skinBackground } from "./hangar";
 import { MODE_META, START_NAME, type MenuMode } from "./meta";
 import { RankChip, XpSummary } from "./pilot";
-import type { Progress, ProgressResult } from "@/game/progression/progress";
+import { recordsBroken, type BrokenRecord, type Progress, type ProgressResult } from "@/game/progression/progress";
 
 export type { MenuMode };
 
@@ -192,67 +192,110 @@ export function PauseMenu({ settings, onResume, onRestart, onEnd, onSettings, on
   );
 }
 
-export function GameOver({ summary, settings, best, onAgain, onReplay, onMenu, canReplay, raceBest, medals, xp }: {
+/** A quick action on the results screen. */
+export interface NextAction {
+  label: string;
+  run: () => void;
+}
+
+const MODE_NAME: Record<string, string> = { mission: "Explore", score: "Score Attack", free: "Free Flight", race: "Race", combat: "Strike", dogfight: "Dogfight" };
+
+function recordText(r: BrokenRecord, mph: boolean, ft: boolean): [string, string] {
+  const f = (v: number) => {
+    switch (r.unit) {
+      case "kmh": return mph ? `${Math.round(v * 0.621).toLocaleString()} mph` : `${Math.round(v).toLocaleString()} km/h`;
+      case "s": return formatDuration(v);
+      case "km": return mph ? `${(v / 1609).toFixed(1)} mi` : `${(v / 1000).toFixed(1)} km`;
+      case "m": return ft ? `${Math.round(v * 3.281).toLocaleString()} ft` : `${Math.round(v).toLocaleString()} m`;
+      case "mps": return `${v.toFixed(2)} m/s`;
+      case "kills": return String(v);
+    }
+  };
+  return [f(r.value), f(r.before)];
+}
+
+export function GameOver({ summary, settings, best, onAgain, onReplay, onMenu, onHangar, next, canReplay, raceBest, prevRaceBest, medals, xp }: {
   summary: RunSummary; settings: Settings; best: number; onAgain: () => void; onReplay: () => void; onMenu: () => void; canReplay: boolean;
-  /** Solo race: the stored best for this course (after this run) and the medal times. */
-  raceBest?: number; medals?: { gold: number; silver: number; bronze: number };
+  /** Open the hangar (and come back here). */
+  onHangar?: () => void;
+  /** The next race or mission, if there is one. */
+  next?: NextAction | null;
+  /** Solo race: the stored best for this course after this run, the best before it, and the medal times. */
+  raceBest?: number; prevRaceBest?: number; medals?: { gold: number; silver: number; bronze: number };
   /** What this flight earned, when progression is switched on. */
   xp?: ProgressResult | null;
 }) {
   const L = settings.language;
   const race = summary.race;
-  const heading = race ? (race.timeMs !== null ? t("raceFinished", L) : summary.outcome === "crashed" ? t("crashed", L) : t("ended", L)) : null;
   const ft = settings.units.alt === "ft", mph = settings.units.speed === "mph";
-  const title = t(summary.outcome === "crashed" ? "crashed" : summary.outcome === "landed" ? "landed" : summary.outcome === "completed" ? "completed" : summary.outcome === "timeup" ? "timeup" : "ended", L);
-  const stat = (k: string, v: string) => (
-    <div className="rounded-[var(--radius)] border p-3" style={{ background: "var(--panel-2)", borderColor: "var(--border)" }}>
-      <div className="ui-cap">{k}</div>
-      <div className="ui-num mt-0.5 text-lg font-bold">{v}</div>
-    </div>
+  const outcome = t(summary.outcome === "crashed" ? "crashed" : summary.outcome === "landed" ? "landed" : summary.outcome === "completed" ? "completed" : summary.outcome === "timeup" ? "timeup" : "ended", L);
+  const heading = race ? (race.timeMs !== null ? t("raceFinished", L) : summary.outcome === "crashed" ? t("crashed", L) : t("ended", L)) : outcome;
+  const kicker = race ? `${MODE_NAME.race} · ${COURSES[race.course as CourseId]?.name ?? race.course}${race.laps > 1 ? ` · ${race.laps} laps` : ""}` : MODE_NAME[summary.mode] ?? summary.mode;
+  const medal = race && race.timeMs !== null && medals ? medalFor(race.timeMs, medals) : null;
+  const delta = race && race.timeMs !== null && prevRaceBest !== undefined ? race.timeMs - prevRaceBest : null;
+  const broken = xp ? recordsBroken(xp) : [];
+  const dist = summary.distance ?? 0;
+  const stats: Array<[string, string]> = [
+    [t("duration", L), race && race.timeMs !== null ? formatRaceTime(race.timeMs) : formatDuration(summary.duration)],
+    [t("maxSpeed", L), mph ? `${Math.round(summary.maxSpeed * 0.621)} mph` : `${summary.maxSpeed} km/h`],
+    ["Distance", dist ? (mph ? `${(dist / 1609).toFixed(1)} mi` : `${(dist / 1000).toFixed(1)} km`) : "—"],
+    [t("lowest", L), ft ? `${Math.round(summary.minAgl * 3.281)} ft` : `${summary.minAgl} m`],
+    [t("highest", L), ft ? `${Math.round(summary.maxAgl * 3.281).toLocaleString()} ft` : `${summary.maxAgl.toLocaleString()} m`],
+    race ? [t("gate", L), `${race.gates}/${race.total}`] : [t("visited", L), `${summary.himals.length}/${HIMALS.length}`],
+  ];
+  const chip = (icon: IconName, text: string, tone: "gold" | "good" | "plain" = "plain") => (
+    <span className={`rs-chip rs-${tone}`}><Icon name={icon} size={14} /> {text}</span>
   );
   return (
-    <ScreenFrame title={heading ?? title}
+    <ScreenFrame title={heading} kicker={kicker} wide
       footer={
-        <div className="grid grid-cols-3 gap-2">
-          <button type="button" className="btn btn-primary" onClick={onAgain}><Icon name="restart" size={17} /> {race ? t("raceAgain", L) : t("flyAgain", L)}</button>
-          <button type="button" className="btn" onClick={onReplay} disabled={!canReplay}><Icon name="eye" size={17} /> {t("watchReplay", L)}</button>
-          <button type="button" className="btn" onClick={onMenu}><Icon name="home" size={17} /> {t("mainMenu", L)}</button>
+        // two rows (main actions, then the rest); one row on short screens (globals.css .rs-actions)
+        <div className="rs-actions">
+          <button type="button" className="btn btn-primary" style={{ gridColumn: next ? "span 3" : "span 6" }} onClick={onAgain}><Icon name="restart" size={17} /> <span className="truncate">{race ? t("raceAgain", L) : t("flyAgain", L)}</span></button>
+          {next && <button type="button" className="btn" style={{ gridColumn: "span 3" }} onClick={next.run}><span className="truncate">{next.label}</span> <Icon name="chevron" size={16} /></button>}
+          <button type="button" className="btn rs-minor" style={{ gridColumn: onHangar ? "span 2" : "span 3" }} onClick={onReplay} disabled={!canReplay} aria-label="Replay"><Icon name="eye" size={17} /> <span className="rs-lbl truncate">Replay</span></button>
+          {onHangar && <button type="button" className="btn rs-minor" style={{ gridColumn: "span 2" }} onClick={onHangar} aria-label="Hangar"><Icon name="hangar" size={17} /> <span className="rs-lbl truncate">Hangar</span></button>}
+          <button type="button" className="btn rs-minor" style={{ gridColumn: onHangar ? "span 2" : "span 3" }} onClick={onMenu} aria-label={t("mainMenu", L)}><Icon name="home" size={17} /> <span className="rs-lbl truncate">{t("mainMenu", L)}</span></button>
         </div>
       }>
-      {race ? (
-        <div className="mb-4 text-center">
-          <div className="ui-cap">{COURSES[race.course as CourseId]?.name ?? race.course}</div>
-          <div className="ui-num mt-1 text-5xl font-black">{race.timeMs !== null ? formatRaceTime(race.timeMs) : t("dnf", L)}</div>
-          {race.timeMs !== null && medals && (() => {
-            const m = medalFor(race.timeMs, medals);
-            return <div className="mt-1 inline-flex items-center gap-1.5 text-lg font-bold">{m ? <><Medal kind={m} size={22} /> {t(m === "gold" ? "medalGold" : m === "silver" ? "medalSilver" : "medalBronze", L)}</> : <><Medal kind="bronze" size={22} /> in {formatRaceTime(medals.bronze * 1000)}</>}</div>;
-          })()}
-          {summary.newBest ? (
-            <div className="mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-bold" style={{ background: "var(--gold)", color: "#1a1200" }}><Icon name="trophy" size={15} /> {t("newBest", L)}</div>
-          ) : raceBest !== undefined ? <div className="field-label mt-1">{t("bestTime", L)}: {formatRaceTime(raceBest)}</div> : null}
-          <div className="field-label mt-1">{t("gate", L)} {race.gates}/{race.total}</div>
+      <div className="rs-hero">
+        <div className="min-w-0">
+          <div className="ui-cap">{race ? "Time" : t("score", L)}</div>
+          <div className="ui-num rs-big">{race ? (race.timeMs !== null ? formatRaceTime(race.timeMs) : t("dnf", L)) : summary.score.toLocaleString()}</div>
+          <div className="field-label mt-0.5">
+            {race
+              ? delta !== null ? <span className="ui-num" style={{ color: delta < 0 ? "var(--good)" : "var(--muted)" }}>{delta < 0 ? "−" : "+"}{(Math.abs(delta) / 1000).toFixed(2)} s against your best</span>
+                : raceBest !== undefined ? `${t("bestTime", L)}: ${formatRaceTime(raceBest)}` : race.timeMs !== null ? "First finish on this course" : `${race.gates} of ${race.total} gates`
+              : `${t("best", L)}: ${best.toLocaleString()}${summary.mode === "free" ? " · Free Flight is unranked" : ""}`}
+          </div>
         </div>
-      ) : (
-      <div className="mb-4 text-center">
-        <div className="ui-cap">{t("score", L)}</div>
-        <div className="ui-num mt-1 text-5xl font-black">{summary.score.toLocaleString()}</div>
-        {summary.newBest ? (
-          <div className="mt-2 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-bold" style={{ background: "var(--gold)", color: "#1a1200" }}><Icon name="trophy" size={15} /> {t("newBest", L)}</div>
-        ) : (
-          <div className="field-label mt-1">{t("best", L)}: {best.toLocaleString()}{summary.mode === "free" ? " · Free Flight is unranked" : ""}</div>
-        )}
+        <div className="flex flex-wrap justify-end gap-1.5">
+          {summary.newBest && chip("trophy", race ? "Personal best" : t("newBest", L).replace(/!$/, ""), "gold")}
+          {medal && <span className="rs-chip rs-plain"><Medal kind={medal} size={15} /> {t(medal === "gold" ? "medalGold" : medal === "silver" ? "medalSilver" : "medalBronze", L)}</span>}
+          {!medal && race && race.timeMs !== null && medals && <span className="rs-chip rs-plain"><Medal kind="bronze" size={15} /> in {formatRaceTime(medals.bronze * 1000)}</span>}
+          {race?.clean && chip("check", "Clean flight", "good")}
+          {summary.outcome === "landed" && summary.landingSink !== undefined && chip("runway", `${summary.landingSink.toFixed(1)} m/s touchdown`, summary.landingSink < 1.5 ? "good" : "plain")}
+        </div>
       </div>
-      )}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {stat(t("duration", L), formatDuration(summary.duration))}
-        {stat(t("maxSpeed", L), mph ? `${Math.round(summary.maxSpeed * 0.621)} mph` : `${summary.maxSpeed} km/h`)}
-        {stat(t("lowest", L), ft ? `${Math.round(summary.minAgl * 3.281)} ft` : `${summary.minAgl} m`)}
-        {stat(t("highest", L), ft ? `${Math.round(summary.maxAgl * 3.281).toLocaleString()} ft` : `${summary.maxAgl.toLocaleString()} m`)}
-        {!race && stat(t("visited", L), `${summary.himals.length}/${HIMALS.length}`)}
-        {stat(t("mode", L), summary.mode === "mission" ? "Mission" : summary.mode === "score" ? "Score Attack" : summary.mode === "race" ? t("modeRace", L) : "Free Flight")}
-      </div>
+
+      <dl className="rs-stats">
+        {stats.map(([k, v]) => <div key={k}><dt className="ui-cap">{k}</dt><dd className="ui-num">{v}</dd></div>)}
+      </dl>
+
       {summary.himals.length > 0 && (
         <p className="field-label mt-3">{summary.himals.map((id) => HIMALS.find((h) => h.id === id)?.name).join(" · ")}</p>
+      )}
+
+      {broken.length > 0 && (
+        <section className="mt-4" aria-label="Records broken">
+          <h3 className="ui-cap mb-1">Records broken</h3>
+          <ul className="pl-spec">
+            {broken.map((r) => {
+              const [now, was] = recordText(r, mph, ft);
+              return <li key={r.label}><span className="inline-flex items-center gap-1.5"><Icon name="star" size={14} style={{ color: "var(--gold)" }} /> {r.label}</span><span className="ui-num font-bold">{now} <span className="font-normal" style={{ color: "var(--muted)" }}>was {was}</span></span></li>;
+            })}
+          </ul>
+        </section>
       )}
       {xp && <XpSummary result={xp} />}
     </ScreenFrame>

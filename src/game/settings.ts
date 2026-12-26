@@ -81,6 +81,7 @@ export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
     copilotVoice: false,
     voice: { enabled: false, intercom: "open", formationOpen: true, radioFx: true, volume: 1 },
     hints: true,
+    raceGhost: true,
     startLocation: "kathmandu",
     tutorialDone: false,
     aircraft: "fighter",

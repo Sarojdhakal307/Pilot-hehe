@@ -170,7 +170,7 @@ export function SettingsScreen({ settings, isTouch, onChange, onBack, onEditLayo
             <Select label="HUD colour" value={settings.hudColor} onChange={(v) => set("hudColor", v)} options={[["green", "Green"], ["amber", "Amber"], ["cyan", "Cyan"]]} />
           </Row>
           <Row label="Colour-blind friendly" hint="Blue/orange instead of green/red for good/warning states."><Toggle label="Colour-blind" checked={settings.colorBlind} onChange={(v) => set("colorBlind", v)} /></Row>
-          <Row label="HUD text size"><Slider label="HUD text size" min={0.85} max={1.4} step={0.05} value={settings.hudScale} onChange={(v) => set("hudScale", v)} format={(v) => `${Math.round(v * 100)}%`} /></Row>
+          <Row label="Text size" hint="HUD, labels and menus."><Slider label="Text size" min={0.85} max={1.4} step={0.05} value={settings.hudScale} onChange={(v) => set("hudScale", v)} format={(v) => `${Math.round(v * 100)}%`} /></Row>
           <Row label="Reduce motion" hint="Less camera shake, gentler zoom with speed and no screen flashes."><Toggle label="Reduce motion" checked={settings.reducedMotion} onChange={(v) => set("reducedMotion", v)} /></Row>
           <Row label="Share usage statistics" hint="Anonymous counts of which modes and features are used, load times, frame rates and errors. Never your position, chat or IP address. Off automatically if your browser sends Do Not Track. Details on the Privacy page (/privacy).">
             <Toggle label="Share usage statistics" checked={settings.analytics} onChange={(v) => set("analytics", v)} />
@@ -183,6 +183,7 @@ export function SettingsScreen({ settings, isTouch, onChange, onBack, onEditLayo
           <Row label="Altitude units"><Select label="Altitude units" value={settings.units.alt} onChange={(v) => set("units", { ...settings.units, alt: v })} options={[["m", "metres"], ["ft", "feet"]]} /></Row>
           <Row label="Language"><Select label="Language" value={settings.language} onChange={(v) => set("language", v)} options={[["en", "English"], ["ne", "नेपाली (Nepali)"]]} /></Row>
           <Row label="Phone orientation" hint="Landscape asks you to rotate; Any lets you play in portrait."><Select label="Orientation" value={settings.orientation} onChange={(v) => set("orientation", v)} options={[["landscape", "Landscape"], ["any", "Any"]]} /></Row>
+          <Row label="Race your ghost" hint="Solo races show a see-through jet flying your best run, and gate splits against it. Kept only in this browser."><Toggle label="Race your ghost" checked={settings.raceGhost} onChange={(v) => set("raceGhost", v)} /></Row>
           <Row label="Co-pilot hints"><Toggle label="Hints" checked={settings.hints} onChange={(v) => set("hints", v)} /></Row>
           <Row label="Co-pilot voice" hint="Reads hints aloud with your device's speech voice."><Toggle label="Voice" checked={settings.copilotVoice} onChange={(v) => set("copilotVoice", v)} /></Row>
           <Row label="Replay tutorial"><button type="button" className="btn min-h-0 py-1.5 text-sm" onClick={() => set("tutorialDone", false)}>Reset</button></Row>

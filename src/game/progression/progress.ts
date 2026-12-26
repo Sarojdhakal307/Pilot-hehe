@@ -22,6 +22,11 @@ export interface PilotRecords {
   softestLanding: number;
   /** Most kills in one battle. */
   mostKills: number;
+  /** Metres flown in total, and the farthest single flight. */
+  distance: number;
+  farthestFlight: number;
+  /** Races finished without a crash or terrain strike. */
+  cleanRaces: number;
 }
 
 export interface Progress {
@@ -42,7 +47,9 @@ export interface Progress {
   verified: { xp: number; at: number } | null;
 }
 
-export const EMPTY_RECORDS: PilotRecords = { airtime: 0, longestFlight: 0, topSpeed: 0, lowestPass: 0, highestAgl: 0, softestLanding: 0, mostKills: 0 };
+export const EMPTY_RECORDS: PilotRecords = {
+  airtime: 0, longestFlight: 0, topSpeed: 0, lowestPass: 0, highestAgl: 0, softestLanding: 0, mostKills: 0, distance: 0, farthestFlight: 0, cleanRaces: 0,
+};
 
 export function emptyProgress(): Progress {
   return {
@@ -85,6 +92,7 @@ export function sanitizeProgress(v: unknown): Progress {
     records: {
       airtime: int(r.airtime), longestFlight: int(r.longestFlight), topSpeed: int(r.topSpeed, 5000), lowestPass: int(r.lowestPass, 100000),
       highestAgl: int(r.highestAgl, 100000), softestLanding: Math.round(num(r.softestLanding, 50) * 100) / 100, mostKills: int(r.mostKills, 1000),
+      distance: int(r.distance, 1e12), farthestFlight: int(r.farthestFlight, 1e8), cleanRaces: int(r.cleanRaces),
     },
     landings: { total: int(l.total), smooth: int(l.smooth) },
     missions: int(o.missions),
@@ -116,6 +124,8 @@ export function sanitizeEquipped(p: Progress, q: Record<string, unknown>): Progr
 
 export interface ProgressResult {
   progress: Progress;
+  /** Records before this result, to show which were broken. */
+  recordsBefore: PilotRecords;
   gain: XpGain;
   /** Levels before and after (a level-up when they differ). */
   levelBefore: number;
@@ -127,7 +137,7 @@ function finishUp(before: Progress, next: Progress, gain: XpGain, ctx: Achieveme
   next.xp = Math.min(MAX_XP, before.xp + gain.total);
   const earned = newlyEarned(next, ctx);
   if (earned.length) next.achievements = { ...next.achievements, ...Object.fromEntries(earned.map((a) => [a.id, now])) };
-  return { progress: next, gain, levelBefore: levelFor(before.xp).level, levelAfter: levelFor(next.xp).level, earned };
+  return { progress: next, recordsBefore: before.records, gain, levelBefore: levelFor(before.xp).level, levelAfter: levelFor(next.xp).level, earned };
 }
 
 /** A finished solo flight or race run. `raceBest` marks a new personal best time. */
@@ -149,6 +159,9 @@ export function applyFlight(p: Progress, rec: FlightRecord, ctx: AchievementCont
       lowestPass: !crashed && rec.minAgl > 0 && rec.duration >= 30 && (r.lowestPass === 0 || rec.minAgl < r.lowestPass) ? rec.minAgl : r.lowestPass,
       softestLanding: rec.outcome === "landed" && rec.landingSink !== undefined && (r.softestLanding === 0 || rec.landingSink < r.softestLanding)
         ? Math.max(0.01, Math.round(rec.landingSink * 100) / 100) : r.softestLanding,
+      distance: r.distance + Math.max(0, Math.min(1e8, rec.distance ?? 0)),
+      farthestFlight: Math.max(r.farthestFlight, Math.min(1e8, rec.distance ?? 0)),
+      cleanRaces: r.cleanRaces + (rec.race?.clean && rec.race.timeMs !== null ? 1 : 0),
     },
     landings: rec.outcome === "landed"
       ? { total: p.landings.total + 1, smooth: p.landings.smooth + (rec.landingSink !== undefined && rec.landingSink < 1.5 ? 1 : 0) }
@@ -246,4 +259,39 @@ export function equip(p: Progress, change: Partial<Progress["equipped"]>): Progr
   const ok = sanitizeEquipped(p, want as unknown as Record<string, unknown>);
   if (ok.title !== want.title || ok.banner !== want.banner || ok.badges.length !== want.badges.length) return p;
   return { ...p, equipped: ok };
+}
+
+export interface BrokenRecord {
+  label: string;
+  /** New value and the old one (the old one is never zero: a first value isn't a record). */
+  value: number;
+  before: number;
+  unit: "s" | "kmh" | "m" | "mps" | "km" | "kills";
+}
+
+/** Personal records this result beat. First values don't count: there was nothing to beat. */
+export function recordsBroken(r: ProgressResult): BrokenRecord[] {
+  const a = r.recordsBefore, b = r.progress.records, out: BrokenRecord[] = [];
+  const up = (label: string, k: keyof PilotRecords, unit: BrokenRecord["unit"]) => { if (a[k] > 0 && b[k] > a[k]) out.push({ label, value: b[k], before: a[k], unit }); };
+  const down = (label: string, k: keyof PilotRecords, unit: BrokenRecord["unit"]) => { if (a[k] > 0 && b[k] > 0 && b[k] < a[k]) out.push({ label, value: b[k], before: a[k], unit }); };
+  up("Top speed", "topSpeed", "kmh");
+  up("Longest flight", "longestFlight", "s");
+  up("Farthest flight", "farthestFlight", "km");
+  down("Lowest pass", "lowestPass", "m");
+  up("Highest above ground", "highestAgl", "m");
+  down("Softest touchdown", "softestLanding", "mps");
+  up("Most kills in a battle", "mostKills", "kills");
+  return out;
+}
+
+/** Two results from one round (the flight, then its race place or battle), shown as one. */
+export function mergeResults(a: ProgressResult, b: ProgressResult): ProgressResult {
+  return {
+    progress: b.progress,
+    recordsBefore: a.recordsBefore,
+    gain: { total: a.gain.total + b.gain.total, items: [...a.gain.items, ...b.gain.items] },
+    levelBefore: a.levelBefore,
+    levelAfter: b.levelAfter,
+    earned: [...a.earned, ...b.earned],
+  };
 }

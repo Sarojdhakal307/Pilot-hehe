@@ -16,7 +16,8 @@ import { CoursePicker, Medal } from "./race";
 import { Icon, type IconName } from "./icons";
 import { formatRaceTime } from "../hud/Hud";
 import { hex, type Me } from "../net/api";
-import { RankInsignia } from "./pilot";
+import { RankInsignia, XpSummary } from "./pilot";
+import type { ProgressResult } from "@/game/progression/progress";
 import { titleById } from "@/game/progression/cosmetics";
 
 export interface ChatLine { id: number; slot: number; name: string; text: string; color: number; system?: boolean }
@@ -549,10 +550,12 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
 }
 
 /** Battle results: mission outcome (co-op) or the dogfight table. */
-export function BattleResults({ settings, results, victory, mode, waves, start, difficulty, winnerTeam, teamKills, slot, isHost, onRematch, onLeave }: {
+export function BattleResults({ settings, results, victory, mode, waves, start, difficulty, winnerTeam, teamKills, slot, isHost, onRematch, onLeave, xp }: {
   settings: Settings; results: BattleRow[]; victory: boolean; mode: RoomMode; waves: number; start: StartLocation; difficulty: Difficulty;
   winnerTeam: number | null; teamKills: [number, number] | null; slot: number; isHost: boolean;
   onRematch: () => void; onLeave: () => void;
+  /** What this battle earned (progression on). */
+  xp?: ProgressResult | null;
 }) {
   const L = settings.language;
   const coop = mode === "combat";
@@ -599,13 +602,16 @@ export function BattleResults({ settings, results, victory, mode, waves, start, 
           </li>
         ))}
       </ol>
+      {xp && <XpSummary result={xp} />}
     </ScreenFrame>
   );
 }
 
 /** Online race results (podium + table). */
-export function NetResults({ settings, results, slot, isHost, courseName, onRematch, onLeave }: {
+export function NetResults({ settings, results, slot, isHost, courseName, onRematch, onLeave, xp }: {
   settings: Settings; results: RaceResult[]; slot: number; isHost: boolean; courseName: string; onRematch: () => void; onLeave: () => void;
+  /** What this race earned (progression on). */
+  xp?: ProgressResult | null;
 }) {
   const L = settings.language;
   const mine = results.find((r) => r.slot === slot);
@@ -636,6 +642,7 @@ export function NetResults({ settings, results, slot, isHost, courseName, onRema
           </li>
         ))}
       </ol>
+      {xp && <XpSummary result={xp} />}
     </ScreenFrame>
   );
 }

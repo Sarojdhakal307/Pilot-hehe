@@ -489,7 +489,7 @@ Not tested:
 
 ---
 
-## Phase 8: results screens and race upgrades ⏳
+## Phase 8: results screens and race upgrades ✅
 
 **Goal:** a satisfying end to every flight, and more reasons to race again.
 
@@ -506,6 +506,55 @@ Scope:
   - ghost racing against your personal best, with ghosts stored only in your browser
 
 Server impact: none beyond the existing results checks.
+
+What was built:
+
+- **Results screen** (`GameOver` in `src/components/ui/menus.tsx`), the same layout for every solo mode:
+  - A heading with the mode, course and laps.
+  - A large time or score, with the gap to your previous best.
+  - Chips for a new best, the medal, a clean flight and the touchdown sink rate.
+  - A stats grid: duration, top speed, distance flown, lowest and highest above ground, and gates or places visited.
+  - "Records broken": each pilot record the flight beat, with the old and new values. A record set for the first time is not listed.
+  - The XP earned, level-ups and new achievements (from Phase 7).
+  - Online race and battle results also show the XP earned. If the server credits verified XP a few seconds later, it is merged into the same list.
+- **Quick actions:** Again, Next, Replay, Hangar and Menu.
+  - Next starts the next course (with its usual laps) after a race, or the next start location after a mission, score run or free flight.
+  - Hangar opens the hangar and Back returns to the results.
+  - On short landscape phones the actions fold into one row of icon buttons that keep their labels for screen readers.
+- **Race upgrades:**
+  - *Split times:* at each gate the popup shows how far ahead or behind your best run you are (amber when behind). The finish shows the gap too.
+  - *Clean flight:* a race with no bumps and no crash shows a "Clean flight" chip and earns 50 XP. Clean races are counted in the pilot's records.
+  - *Ghost:* solo races record your path 10 times a second (`src/game/race/ghost.ts`). A new best saves the ghost in the browser only, as compact binary text: about 19 KB for a 72-second lap. Old ghosts are removed first once 600 KB is used. Next time, a translucent jet flies your best run beside you. "Race your ghost" in Settings turns it off.
+- **Distance flown** is now tracked for every flight. It feeds a new "farthest flight" record and the lifetime distance.
+- **Text size now scales the menus too** (carried over from Phase 6). The setting is renamed "Text size: HUD, labels and menus". Screens scale with it. The main menu scales only on tall screens (860 px or more), so short screens keep their layout.
+
+Measured (local production build, GPU idle):
+
+- **Tests:** 179 unit tests pass (was 168). New tests cover ghost recording timing, playback, split deltas, encoding and rejecting corrupt data, the storage budget, records broken and merging results.
+- **Browser race run** at 1280×720 and 640×360, with a ghost made along the real Phewa course:
+  - The ghost jet was visible in the race.
+  - The results screen offered "Next: Kathmandu Valley Circuit", and Next started that race.
+  - Hangar from the results and Back returned to the results.
+  - No page errors.
+- **Automated layout and contrast checks** (`uxcheck`): 0 failures and 0 warnings at 1280×720, 844×390 and 640×360.
+  - Same result in the default, light and high-contrast themes (light and high contrast with colour-blind mode on), and at 140% text size.
+  - At 140%, screen titles grow from 23 to 32 px and panels still fit.
+  - The first runs found the main menu going off a 720 px screen at 140%, and the results actions taking too much of a 640×360 screen. Both are fixed as described above.
+- **Race frame pacing** (Phewa, High, 15 s, two runs each): 60.0 fps and p99 17.0 ms both with and without the ghost; no frames over 33 ms.
+- **Load and frame pacing**, Phase 8 build against Phase 7:
+
+  | | Phase 7 | Phase 8 |
+  |---|---|---|
+  | Menu ready, Low / High | 3.23 / 2.67 s | 3.26 / 2.66 s |
+  | Frame rate, Low / High | 60.0 / 60.0 fps | 60.0 / 60.0 fps |
+  | p99 frame time | 17.1 ms | 17.1 ms |
+  | JS / CSS | 439 / 16 KB | 443 / 16 KB |
+
+Not tested:
+
+- Ghosts on a real phone, and the ghost with Low quality on a weak GPU.
+- XP on the online race and battle results was not checked in a live room with several browsers.
+- No real phones.
 
 ---
 

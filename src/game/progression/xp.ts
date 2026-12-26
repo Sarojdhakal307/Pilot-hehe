@@ -33,6 +33,7 @@ const SCORE_CAP = 250;
 const RACE_FINISH = 100;
 const RACE_GATE = 3;
 const RACE_BEST = 60;
+const RACE_CLEAN = 50;
 
 const kindOf = new Map(PLACES.map((p) => [p.id, p.kind]));
 
@@ -53,6 +54,7 @@ export function flightXp(rec: FlightRecord, stamped: ReadonlySet<string>, raceBe
     if (r.timeMs !== null) items.push({ label: "Race finished", xp: RACE_FINISH });
     items.push({ label: `Gates ×${r.gates}`, xp: r.gates * RACE_GATE });
     if (raceBest && r.timeMs !== null) items.push({ label: "Personal best", xp: RACE_BEST });
+    if (r.clean && r.timeMs !== null) items.push({ label: "Clean flight", xp: RACE_CLEAN });
     return gain(items);
   }
   const places = rec.places ?? rec.himals;

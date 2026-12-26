@@ -1,6 +1,7 @@
 /** Race: time trial (solo) or a networked race through gates, with countdown and respawns. */
 import { DEG, wrap360 } from "../core/math";
 import { gateIndexFor, lapFor } from "../race/courses";
+import { splitDelta } from "../race/ghost";
 import { tickComplete, type ModeModule } from "./types";
 
 export const RACE: ModeModule = {
@@ -31,7 +32,8 @@ export const RACE: ModeModule = {
       r.lx = h.ac.pos.x; r.ly = h.ac.pos.y; r.lz = h.ac.pos.z; r.lt = now;
     }
     if (h.state !== "playing" || r.finishMs !== null) return;
-    const p = h.ac.pos;
+    const p = h.ac.pos, q = h.ac.quat;
+    r.rec?.sample(now - r.startAt, p.x, p.y, p.z, q.x, q.y, q.z, q.w);
     const before = r.tracker.k;
     const passed = r.tracker.advance(r.lx, r.ly, r.lz, r.lt, p.x, p.y, p.z, now);
     r.lx = p.x; r.ly = p.y; r.lz = p.z; r.lt = now;
@@ -41,6 +43,10 @@ export const RACE: ModeModule = {
       const finish = k >= c.total;
       if (finish) {
         r.finishMs = Math.round(splitMs);
+        if (r.rec) {
+          r.rec.sample(splitMs, p.x, p.y, p.z, q.x, q.y, q.z, q.w);
+          r.ghostOut = r.rec.finish(c.def.id, c.laps, r.finishMs, r.tracker.passTimes.slice(0, c.total).map((t) => t - r.startAt));
+        }
         h.audio.bonus();
         h.fx.flash = 0.25;
         h.haptic([60, 40, 60, 40, 120]);
@@ -48,7 +54,7 @@ export const RACE: ModeModule = {
         h.audio.chime();
         h.haptic(30);
       }
-      if (!r.spectating) h.events.emit("gate", { k, total: c.total, splitMs, finish });
+      if (!r.spectating) h.events.emit("gate", { k, total: c.total, splitMs, finish, deltaMs: splitDelta(r.ghost, k, splitMs) });
     }
     // solo: the run ends a moment after the finish line; online it ends when the room's results arrive
     if (r.finishMs !== null && !r.online) h.completeTimer = 0;
@@ -92,6 +98,7 @@ export const RACE: ModeModule = {
     if (!r) return;
     rec.race = {
       course: r.course.def.id, laps: r.course.laps, timeMs: r.finishMs, gates: r.tracker.k, total: r.course.total, online: r.online,
+      clean: r.finishMs !== null && r.clean,
     };
     rec.score = 0;
     if (r.finishMs !== null) rec.duration = Math.round(r.finishMs / 1000);

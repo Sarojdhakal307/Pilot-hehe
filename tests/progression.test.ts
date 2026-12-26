@@ -4,7 +4,7 @@ import { flightXp, battleXp, onlineRaceXp, racePlaceXp, MIN_FLIGHT_S } from "../
 import { ACHIEVEMENTS } from "../src/game/progression/achievements";
 import { PAINT_LEVEL, TITLES, paintUnlocked, titleUnlocked } from "../src/game/progression/cosmetics";
 import {
-  applyBattle, applyFlight, applyRacePlace, emptyProgress, equip, mergeVerified, rebuildProgress, sanitizeProgress,
+  applyBattle, applyFlight, applyRacePlace, emptyProgress, equip, mergeResults, mergeVerified, rebuildProgress, recordsBroken, sanitizeProgress,
 } from "../src/game/progression/progress";
 import { parseSave, freshSave } from "../src/game/storage/storage";
 import { defaultSettings } from "../src/game/settings";
@@ -205,5 +205,30 @@ describe("migration to v3", () => {
   it("every achievement has a unique id and an instruction", () => {
     expect(new Set(ACHIEVEMENTS.map((a) => a.id)).size).toBe(ACHIEVEMENTS.length);
     for (const a of ACHIEVEMENTS) expect(a.how.endsWith(".")).toBe(true);
+  });
+});
+
+describe("Phase 8 results", () => {
+  it("a clean finished race earns the clean-flight bonus", () => {
+    const race = (clean: boolean) => flight({ mode: "race", duration: 90, race: { course: "phewa", laps: 1, timeMs: 90000, gates: 8, total: 8, online: false, clean } });
+    expect(flightXp(race(true), new Set()).total - flightXp(race(false), new Set()).total).toBe(50);
+    const p = applyFlight(emptyProgress(), race(true), ctx).progress;
+    expect(p.records.cleanRaces).toBe(1);
+  });
+  it("lists records broken, but not first values", () => {
+    const first = applyFlight(emptyProgress(), flight({ maxSpeed: 800, distance: 50_000 }), ctx);
+    expect(recordsBroken(first)).toEqual([]);
+    const second = applyFlight(first.progress, flight({ maxSpeed: 950, distance: 20_000, duration: 100 }), ctx);
+    expect(recordsBroken(second).map((r) => r.label)).toEqual(["Top speed"]);
+    expect(second.progress.records.distance).toBe(70_000);
+    expect(second.progress.records.farthestFlight).toBe(50_000);
+  });
+  it("merges a flight and its race place into one result", () => {
+    const a = applyFlight(emptyProgress(), flight({ mode: "race", duration: 90, race: { course: "phewa", laps: 1, timeMs: 90000, gates: 8, total: 8, online: true } }), ctx);
+    const b = applyRacePlace(a.progress, 1, 4, ctx);
+    const m = mergeResults(a, b);
+    expect(m.gain.total).toBe(a.gain.total + b.gain.total);
+    expect(m.progress).toBe(b.progress);
+    expect(m.earned.map((x) => x.id)).toEqual([...a.earned, ...b.earned].map((x) => x.id));
   });
 });

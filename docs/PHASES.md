@@ -558,7 +558,7 @@ Not tested:
 
 ---
 
-## Phase 9: replay and photo mode ⏳
+## Phase 9: replay and photo mode ✅
 
 **Goal:** watch, film and photograph flights.
 
@@ -577,6 +577,70 @@ Done when:
 
 - Recording costs under 0.2 ms per frame.
 - Storage stays within the limit.
+
+What was built:
+
+- **Flight recorder** (`src/game/replay/tape.ts`), replacing the old 20-second buffer:
+  - Keeps the last 5 minutes of every flight, 20 samples a second, in fixed-size buffers (nothing is allocated while flying).
+  - Each sample holds position, rotation, speed, throttle, and afterburner, gear and ground flags: 24 bytes.
+  - It also marks moments on the timeline: gates, the finish, crashes, respawns, touchdowns, sonic booms and new places.
+- **Replay player** (`src/components/ui/replay.tsx`), from the results screen:
+  - A timeline with the flight's moments marked on it, and scrubbing.
+  - Play and pause, 5-second skips, and speeds ¼×, ½×, 1× and 2× (slow motion slows trails and explosions too).
+  - The crash plays out: the jet is gone from the crash until the respawn.
+  - Keyboard: Space play/pause, ←/→ skip, `,`/`.` speed, C camera, H HUD, U clean view, P photo, Esc close.
+- **Seven cameras** (`src/game/camera/cameraRig.ts`):
+  - Auto (the cinematic orbit and flyby mix), plus chase and cockpit, reused from flight.
+  - Formation: a wingman's view off the right wing.
+  - Flyby: parked ahead of the jet, which flies past.
+  - Tracking: a fixed spot the jet flies past; it turns and zooms to keep the jet the same size, then cuts ahead.
+  - Free: drag to orbit, scroll or pinch to zoom.
+- **HUD and clean view:** the flight HUD can be shown over a replay (speed, altitude and so on from the tape). Clean view hides everything until a tap or key.
+- **Saved replays:**
+  - Save keeps a replay in this browser.
+  - History lists saved replays with Play and Delete, and how much of the replay space is used.
+  - A saved replay plays with the aircraft and paint it was flown with.
+  - Limits: 1.5 million characters (about 3 MB of browser storage) and at most 12 replays. The oldest go first, and the player is told how many were removed. A full browser storage fails cleanly with a message.
+- **Photo mode**, from a replay or the pause menu of a solo flight. The moment freezes and a free camera orbits the jet. Effects exist only in photo mode:
+  - Depth of field, focused on the jet or at a chosen distance.
+  - Motion blur as a panning shot: the ground streaks behind a camera that follows the jet, and the jet streaks past a fixed camera.
+  - Colour grade presets, exposure and vignette.
+  - Depth of field and motion blur are one extra pass that reads a depth texture (`src/game/effects/postfx.ts`). It is created on entering photo mode and freed on leaving. On Low quality the effects chain is switched on for photo mode and off again afterwards.
+- **Photos:** Take photo draws the frame again and saves a PNG in the browser (a download, or the share sheet on phones). The HUD and menus are never in the photo.
+
+Measured (local production build, GPU idle):
+
+- **Recording cost:** about 0.00003 ms per frame (0.017–0.027 µs per call, measured in Node with 2 million calls; target 0.2 ms). Copying a full 5-minute tape out for playback takes 0.26 ms, once per replay.
+- **Storage:**
+  - A 16-second flight is stored as 10,364 characters.
+  - A full 5-minute tape is under 200,000 characters, so at least 7 fit the limit (unit test).
+  - Unit tests check that the stored replays never pass the limit and that what the list shows matches what is stored.
+- **Tests:** 194 unit tests pass (was 179). New ones cover the recording rate at different frame rates, the 5-minute window, events, playback, encoding, damaged data, the storage limits, full storage and a tampered list.
+- **Browser run** at 1280×720, 844×390 and 640×360, Medium and Low quality, and in the light and high-contrast themes. All checks passed with no page errors:
+  - Playback: 1× played 2.05 s in 2 s; ¼× played 0.50 s in 2 s.
+  - Pause held, seeking landed on 6.00 s, and all seven cameras rendered.
+  - The flight HUD, clean view, and photo mode from both the replay and the pause menu all worked.
+  - The photo downloaded as a 1.5 MB PNG.
+  - Save, play from History, and delete all worked.
+  - The first runs found photo mode inheriting a far camera (the jet a speck), the formation view too tight, the tracking camera looking up at empty sky, and the controls running off a 640 px screen. All four are fixed.
+- **Automated layout and contrast checks** (`uxcheck`): 0 failures and 0 warnings at 1280×720, 844×390 and 640×360.
+- **Replay and photo frame pacing** (1280×720): 60 fps, p99 17.0–17.1 ms, no frames over 33 ms on High and Low. This includes photo mode with depth of field and motion blur at maximum.
+- **Load and frame pacing**, Phase 9 against the Phase 8 build, two runs each, taking turns, GPU idle:
+
+  | | Phase 8 | Phase 9 |
+  |---|---|---|
+  | Menu ready, Low / High | 3.41 / 2.96 s | 3.26 / 2.73 s |
+  | Frame rate, Low / High | 60.0 / 60.0 fps | 60.0 / 60.0 fps |
+  | p99 frame time | 17.0–17.1 ms | 17.1 ms |
+  | JS / CSS | 443 / 16 KB | 453 / 17 KB |
+
+  An earlier run, with the machine busy, showed both builds far slower (Phase 8 down to 15 fps). Those runs were thrown away.
+
+Not tested:
+
+- The share sheet on a real phone (the download path was tested), and pinch-to-zoom with real fingers.
+- Replays that wrap past 5 minutes were tested in unit tests, not in a 5-minute browser flight.
+- Saved replays don't keep the world theme or paint tweaks; they play in the current theme.
 
 ---
 

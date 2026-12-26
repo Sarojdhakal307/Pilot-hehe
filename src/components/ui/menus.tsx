@@ -153,9 +153,11 @@ const VIEW_NAMES: Record<ViewMode, string> = {
   "chase-near": "Chase (near)", "chase-far": "Chase (far)", cockpit: "Cockpit", wingtip: "Wingtip", topdown: "Top-down", cinematic: "Cinematic", freelook: "Free-look",
 };
 
-export function PauseMenu({ settings, onResume, onRestart, onEnd, onSettings, onGuide, onTheme, onView, online = false }: {
+export function PauseMenu({ settings, onResume, onRestart, onEnd, onSettings, onGuide, onTheme, onView, onPhoto, online = false }: {
   settings: Settings; onResume: () => void; onRestart: () => void; onEnd: () => void; onSettings: () => void; onGuide: () => void;
   onTheme: (id: WorldThemeId) => void; onView: (v: ViewMode) => void; online?: boolean;
+  /** Solo only: the world stops, so the moment can be photographed. */
+  onPhoto?: () => void;
 }) {
   const L = settings.language;
   return (
@@ -168,6 +170,7 @@ export function PauseMenu({ settings, onResume, onRestart, onEnd, onSettings, on
           <button type="button" className="btn" onClick={onGuide}><Icon name="guide" size={18} /> {t("guide", L)}</button>
           {!online && <button type="button" className="btn" onClick={onRestart}><Icon name="restart" size={18} /> {t("restart", L)}</button>}
           <button type="button" className={`btn ${online ? "col-span-2" : ""}`} onClick={onEnd}><Icon name="stop" size={16} /> {online ? t("leaveRoom", L) : t("endFlight", L)}</button>
+          {onPhoto && <button type="button" className="btn col-span-2" onClick={onPhoto}><Icon name="camera" size={18} /> Photo mode</button>}
         </div>
         <div className="mt-3">
           <div className="ui-cap mb-1.5">{t("theme", L)}</div>

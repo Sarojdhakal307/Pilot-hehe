@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { Emitter } from "./core/events";
-import { clamp, damp, DEG, lerp, angleDiff, wrap360 } from "./core/math";
+import { clamp, damp, DEG, angleDiff, wrap360 } from "./core/math";
 import type {
-  EngineEvents, GameMode, Settings, StartLocation, Telemetry, ViewMode, WorldThemeId, FlightRecord, Action,
+  EngineEvents, GameMode, GradeId, Settings, StartLocation, Telemetry, ViewMode, WorldThemeId, FlightRecord, Action,
 } from "./types";
 import { VIEW_MODES, WORLD_THEMES } from "./types";
 import { loadTerrain } from "./terrain/format";
@@ -17,12 +17,12 @@ import { Clouds, SnowPlumes, createPuffTexture } from "./effects/clouds";
 import { Explosion, Snowfall, SpeedLines } from "./effects/particles";
 import { Trail } from "./effects/trails";
 import { Trees, CityLights, Runways, Beacons } from "./effects/ground";
-import { PostFX } from "./effects/postfx";
+import { PostFX, type PhotoPass } from "./effects/postfx";
 import { Aircraft } from "./physics/flight";
 import { msToKmh, speedOfSound } from "./physics/aero";
 import { JetModel } from "./aircraft/jetModel";
 import { EnvProbe } from "./effects/envmap";
-import { AIRCRAFT, paintKey, type AircraftId, type PaintMod, type SkinId } from "./aircraft/catalog";
+import { AIRCRAFT, isAircraft, isSkin, paintKey, type AircraftId, type PaintMod, type SkinId } from "./aircraft/catalog";
 import { CameraRig } from "./camera/cameraRig";
 import { Input } from "./input/input";
 import { buffetAmount, rollAmount, touchdownIntensity } from "./audio/mix";
@@ -36,6 +36,8 @@ import { Gates } from "./race/gates";
 import { COURSES, RaceTracker, buildCourse, gateIndexFor, gridSlot, respawnPoint, type BuiltCourse, type CourseId } from "./race/courses";
 import { RemotePlayers } from "./net/remotes";
 import { GhostRecorder, ghostPose, type GhostData, type GhostPose } from "./race/ghost";
+import { TAPE_HZ, TapeRecorder, tapePose, tapeDuration, emptyPose, TF_AB, TF_GEAR, TF_GROUND, type Tape, type TapeEvent } from "./replay/tape";
+import type { ReplayCam } from "./camera/cameraRig";
 import type { NetClient } from "./net/client";
 import { FLAG_AB, FLAG_CRASHED, FLAG_GEAR, FLAG_GROUND, FLAG_RESPAWN, STATE_HZ, type Handoff, type StateTuple } from "./net/protocol";
 import { INTERP_DELAY_MS, type Pose } from "./net/interp";
@@ -49,8 +51,6 @@ import { FormationAutopilot, type LeaderState } from "./flight/formation";
 const STEP = 1 / 120;
 const RESPAWN_SECONDS = 2.5;
 const RACE_SPEED = 190;
-const REPLAY_SECONDS = 20;
-const REPLAY_HZ = 30;
 
 export interface PlaceWorld extends Place {
   x: number;
@@ -127,6 +127,70 @@ export interface RaceRun extends RaceOptions {
 }
 
 type State = "loading" | "attract" | "playing" | "paused" | "crashed" | "ended" | "replay";
+
+interface ReplayRun {
+  tape: Tape;
+  /** Seconds into the tape. */
+  t: number;
+  speed: number;
+  paused: boolean;
+  /** Next event to fire. */
+  ev: number;
+  /** State to return to. */
+  from: State;
+  /** Between a crash and a respawn the jet is gone. */
+  hidden: boolean;
+  cam: ReplayCam;
+  endsInCrash: boolean;
+}
+
+/** Replay playback, for the controls. */
+export interface ReplayInfo {
+  t: number;
+  duration: number;
+  paused: boolean;
+  speed: number;
+  cam: ReplayCam;
+  events: readonly TapeEvent[];
+}
+
+/** Photo mode settings (photo mode only: none of this touches normal play). */
+export interface PhotoSettings {
+  /** Depth of field: 0 off .. 1 strongest. */
+  aperture: number;
+  /** Focus distance in metres; 0 focuses on the jet. */
+  focus: number;
+  /** Motion blur: shutter open time, 0 off .. 1 (1/15 s). */
+  shutter: number;
+  grade: GradeId;
+  /** Exposure in stops, -2..2. */
+  exposure: number;
+  /** Vignette 0..1 (added to the grade's own). */
+  vignette: number;
+}
+
+export const DEFAULT_PHOTO: PhotoSettings = { aperture: 0.35, focus: 0, shutter: 0.4, grade: "natural", exposure: 0, vignette: 0 };
+
+interface AcSnap {
+  pos: THREE.Vector3; vel: THREE.Vector3; quat: THREE.Quaternion; prevPos: THREE.Vector3; prevQuat: THREE.Quaternion; rates: THREE.Vector3;
+  throttle: number; afterburner: boolean; gearDown: boolean; gearT: number; onGround: boolean; agl: number; mach: number; gForce: number; alpha: number;
+  surfaces: { aileron: number; elevator: number; rudder: number };
+}
+
+function snapAircraft(ac: Aircraft): AcSnap {
+  return {
+    pos: ac.pos.clone(), vel: ac.vel.clone(), quat: ac.quat.clone(), prevPos: ac.prevPos.clone(), prevQuat: ac.prevQuat.clone(), rates: ac.rates.clone(),
+    throttle: ac.throttle, afterburner: ac.afterburner, gearDown: ac.gearDown, gearT: ac.gearT, onGround: ac.onGround, agl: ac.agl, mach: ac.mach,
+    gForce: ac.gForce, alpha: ac.alpha, surfaces: { ...ac.surfaces },
+  };
+}
+
+function restoreAircraft(ac: Aircraft, s: AcSnap): void {
+  ac.pos.copy(s.pos); ac.vel.copy(s.vel); ac.quat.copy(s.quat); ac.prevPos.copy(s.prevPos); ac.prevQuat.copy(s.prevQuat); ac.rates.copy(s.rates);
+  ac.throttle = s.throttle; ac.afterburner = s.afterburner; ac.gearDown = s.gearDown; ac.gearT = s.gearT; ac.onGround = s.onGround;
+  ac.agl = s.agl; ac.mach = s.mach; ac.gForce = s.gForce; ac.alpha = s.alpha;
+  Object.assign(ac.surfaces, s.surfaces);
+}
 
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _q = new THREE.Quaternion(), _euler = new THREE.Euler(0, 0, 0, "YXZ");
 const _up = new THREE.Vector3(), _right = new THREE.Vector3(), _fwd = new THREE.Vector3();
@@ -279,13 +343,19 @@ export class Engine {
   private attractBank = 0;
   private attractPrevHeading = 0;
 
-  // replay ring buffer: x y z qx qy qz qw
-  private replayBuf = new Float32Array(REPLAY_SECONDS * REPLAY_HZ * 7);
-  private replayHead = 0;
-  private replayCount = 0;
-  private replayAcc = 0;
-  private replayT = 0;
-  private replayFrom: State = "ended";
+  /** The flight so far (last 5 minutes), for replays. */
+  private tape = new TapeRecorder();
+  private replay: ReplayRun | null = null;
+  private replayPose = emptyPose();
+  /** Aircraft state before a replay took it over, put back afterwards. */
+  private acSnap: AcSnap | null = null;
+  /** A saved replay put on the aircraft it was flown with. */
+  private replayLook = false;
+  /** Photo mode (from a replay or a paused solo flight). */
+  private photo: PhotoSettings | null = null;
+  private photoPass: PhotoPass = { aperture: 0, focus: 30, jetDist: 30, shift: new THREE.Vector3(), jetShift: new THREE.Vector3(), exposure: 1, vignette: 0 };
+  private pointers = new Map<number, { x: number; y: number }>();
+  private pinch = 0;
 
   constructor(opts: EngineOptions) {
     this.opts = opts;
@@ -302,6 +372,9 @@ export class Engine {
       this.events.emit("popup", { text, points, kind });
       if (kind !== "warn") this.audio.bonus();
     });
+    // moments worth finding on the replay timeline
+    this.events.on("gate", (e) => this.tape.mark(e.finish ? "finish" : "gate"));
+    this.events.on("himal", () => this.tape.mark("place"));
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -322,6 +395,8 @@ export class Engine {
     canvas.addEventListener("webglcontextlost", this.onContextLost);
     canvas.addEventListener("webglcontextrestored", this.onContextRestored);
     canvas.addEventListener("pointerdown", this.onCanvasPointerDown);
+    canvas.addEventListener("wheel", this.onCanvasWheel, { passive: false });
+    window.addEventListener("pointercancel", this.onCanvasPointerUp);
     window.addEventListener("pointermove", this.onCanvasPointerMove);
     window.addEventListener("pointerup", this.onCanvasPointerUp);
 
@@ -463,11 +538,13 @@ export class Engine {
     this.audio.dispose();
     window.removeEventListener("pointermove", this.onCanvasPointerMove);
     window.removeEventListener("pointerup", this.onCanvasPointerUp);
+    window.removeEventListener("pointercancel", this.onCanvasPointerUp);
     if (this.renderer) {
       const c = this.renderer.domElement;
       c.removeEventListener("webglcontextlost", this.onContextLost);
       c.removeEventListener("webglcontextrestored", this.onContextRestored);
       c.removeEventListener("pointerdown", this.onCanvasPointerDown);
+      c.removeEventListener("wheel", this.onCanvasWheel);
     }
     this.terrain?.dispose();
     for (const d of this.disposables) d.dispose();
@@ -594,7 +671,7 @@ export class Engine {
     if (this.plumes) this.plumes.mesh.visible = tier.plumes;
     this.rig.camera.far = tier.far;
     this.env.uniforms.uFar.value = tier.far;
-    this.switchPost(tier.postfx, tier.msaa, immediate);
+    this.switchPost(tier.postfx || !!this.photo, tier.msaa, immediate);
     if (this.post) this.post.bloom = this.settings.bloom ? this.env.params.bloom : 0;
     this.resize();
     this.events.emit("qualityChanged", { tier: this.quality.tier, scale: this.quality.scale, auto });
@@ -704,8 +781,7 @@ export class Engine {
     this.touchedDown = false;
     this.runEnded = false;
     this.boomArmed = true;
-    this.replayCount = 0;
-    this.replayHead = 0;
+    this.tape.clear();
     this.trailL.clear();
     this.trailR.clear();
     this.contrail.clear();
@@ -742,8 +818,7 @@ export class Engine {
     this.touchedDown = false;
     this.runEnded = false;
     this.boomArmed = true;
-    this.replayCount = 0;
-    this.replayHead = 0;
+    this.tape.clear();
     this.trailL.clear();
     this.trailR.clear();
     this.contrail.clear();
@@ -841,8 +916,7 @@ export class Engine {
     this.completeTimer = -1;
     this.hintTimer = 9999;
     this.runEnded = false;
-    this.replayCount = 0;
-    this.replayHead = 0;
+    this.tape.clear();
     this.onlineHold = false;
     this.battle = { ...opts, respawnIn: 0, deaths: 0, goShown: false, countdownShown: 99 };
     this.combat?.start(opts.mode);
@@ -902,6 +976,7 @@ export class Engine {
     this.respawnFlagUntil = this.time + 0.5;
     b.respawnIn = 0;
     this.combat?.rearm();
+    this.tape.markNext("respawn");
     this.rig.setMode(this.settings.view, this.ac.pos, true);
     this.events.emit("popup", { text: "BACK IN THE FIGHT", points: 0, kind: "warn" });
   }
@@ -1328,6 +1403,7 @@ export class Engine {
   }
 
   resume(): void {
+    this.setPhoto(false);
     if (this.onlineHold) {
       this.onlineHold = false;
       if (this.state === "playing") this.input.flightEnabled = true;
@@ -1346,6 +1422,8 @@ export class Engine {
 
   /** Back to the menu flyover. */
   toMenu(): void {
+    this.stopReplay();
+    this.setPhoto(false);
     this.race = null;
     this.endCombat();
     this.formation.reset();
@@ -1423,47 +1501,253 @@ export class Engine {
 
   // ---------------------------------------------------------------- replay
 
-  startReplay(): boolean {
-    if (this.replayCount < REPLAY_HZ) return false;
-    this.replayFrom = this.state;
+  /** Whether there is enough of this flight to replay. */
+  get canReplay(): boolean {
+    return this.tape.samples >= TAPE_HZ;
+  }
+
+  /** A copy of this flight's tape (for saving), or null when too short. */
+  flightTape(): Tape | null {
+    return this.tape.snapshot();
+  }
+
+  /**
+   * Plays a tape (default: this flight). The jet and camera follow it until stopReplay. A saved
+   * replay can bring the aircraft and paint it was flown with (the paint tweaks are not kept).
+   */
+  startReplay(tape?: Tape | null, look?: { aircraft: string; paint?: string }): boolean {
+    const t = tape ?? this.tape.snapshot();
+    if (!t || tapeDuration(t) < 0.5) return false;
+    if (this.state === "replay") this.stopReplay();
+    if (this.state === "loading") return false;
+    this.acSnap = snapAircraft(this.ac);
+    if (look && isAircraft(look.aircraft)) {
+      const skin = isSkin(look.paint) ? look.paint : this.settings.skin;
+      this.setLook(look.aircraft, skin, Engine.OWN_ACCENT, skin === this.settings.skin && look.aircraft === this.settings.aircraft ? this.ownMod() : undefined);
+      this.replayLook = true;
+    }
+    const crash = t.events.findIndex((e) => e.k === "crash");
+    this.replay = { tape: t, t: 0, speed: 1, paused: false, ev: 0, from: this.state, hidden: false, cam: "auto", endsInCrash: crash >= 0 && !t.events.slice(crash).some((e) => e.k === "respawn") };
     this.state = "replay";
-    this.replayT = 0;
-    this.jet.group.visible = true;
-    this.rig.setMode("cinematic", this.ac.pos, true);
+    this.rig.attract = false;
+    this.rig.setReplayCam("auto", this.ac.pos);
+    this.clearTrails();
+    this.updateReplay(0);
+    this.renderPos.copy(this.ac.pos);
     return true;
   }
 
   stopReplay(): void {
-    if (this.state !== "replay") return;
-    this.state = this.replayFrom;
+    const r = this.replay;
+    if (this.state !== "replay" || !r) return;
+    this.setPhoto(false);
+    this.state = r.from;
+    this.replay = null;
+    if (this.replayLook) {
+      this.replayLook = false;
+      this.setLook(this.settings.aircraft, this.settings.skin, Engine.OWN_ACCENT, this.ownMod());
+    }
+    if (this.acSnap) restoreAircraft(this.ac, this.acSnap);
+    this.acSnap = null;
+    this.renderPos.copy(this.ac.pos);
+    this.renderQuat.copy(this.ac.quat);
+    this.clearTrails();
+    this.rig.setReplayCam(null, this.ac.pos);
     this.jet.group.visible = this.state !== "crashed";
   }
 
+  /** Playback state for the controls (read every frame; the object is reused). */
+  get replayInfo(): ReplayInfo | null {
+    const r = this.replay;
+    if (!r) return null;
+    const i = this.replayInfoObj;
+    i.t = r.t; i.duration = tapeDuration(r.tape); i.paused = r.paused; i.speed = r.speed; i.cam = r.cam; i.events = r.tape.events;
+    return i;
+  }
+  private replayInfoObj: ReplayInfo = { t: 0, duration: 0, paused: false, speed: 1, cam: "auto", events: [] };
+
+  setReplayPaused(paused: boolean): void {
+    if (this.replay) this.replay.paused = paused;
+  }
+
+  /** Playback speed: 0.125 (slow motion) to 2. */
+  setReplaySpeed(speed: number): void {
+    if (this.replay) this.replay.speed = clamp(speed, 0.125, 2);
+  }
+
+  /** Jumps to `t` seconds into the replay. */
+  seekReplay(t: number): void {
+    const r = this.replay;
+    if (!r) return;
+    r.t = clamp(t, 0, tapeDuration(r.tape));
+    // events before the new time have happened; nothing is replayed for them except whether the jet is gone
+    r.ev = 0;
+    r.hidden = false;
+    while (r.ev < r.tape.events.length && r.tape.events[r.ev].t <= r.t) {
+      const k = r.tape.events[r.ev].k;
+      if (k === "crash") r.hidden = true;
+      else if (k === "respawn") r.hidden = false;
+      r.ev++;
+    }
+    this.clearTrails();
+    this.updateReplay(0);
+  }
+
+  setReplayCam(cam: ReplayCam): void {
+    if (!this.replay) return;
+    this.replay.cam = cam;
+    this.rig.setReplayCam(cam, this.renderPos);
+  }
+
+  /** Camera drag in the replay's free camera and photo mode (pixels). */
+  orbitCamera(dx: number, dy: number): void {
+    this.rig.orbit(dx, dy);
+  }
+
+  /** Zoom in the replay's free camera and photo mode (<1 closer). */
+  zoomCamera(f: number): void {
+    this.rig.orbitZoom(f);
+  }
+
+  private clearTrails(): void {
+    this.trailL.clear();
+    this.trailR.clear();
+    this.contrail.clear();
+  }
+
   private recordReplay(dt: number): void {
-    this.replayAcc += dt;
-    if (this.replayAcc < 1 / REPLAY_HZ) return;
-    this.replayAcc -= 1 / REPLAY_HZ;
-    const n = this.replayBuf.length / 7, o = this.replayHead * 7, p = this.ac.pos, q = this.ac.quat;
-    this.replayBuf[o] = p.x; this.replayBuf[o + 1] = p.y; this.replayBuf[o + 2] = p.z;
-    this.replayBuf[o + 3] = q.x; this.replayBuf[o + 4] = q.y; this.replayBuf[o + 5] = q.z; this.replayBuf[o + 6] = q.w;
-    this.replayHead = (this.replayHead + 1) % n;
-    this.replayCount = Math.min(n, this.replayCount + 1);
+    const ac = this.ac, p = ac.pos, q = ac.quat;
+    const flags = (ac.afterburner ? TF_AB : 0) | (ac.gearDown ? TF_GEAR : 0) | (ac.onGround ? TF_GROUND : 0);
+    this.tape.sample(dt, p.x, p.y, p.z, q.x, q.y, q.z, q.w, ac.speed, ac.throttle, flags);
   }
 
   private updateReplay(dt: number): void {
-    const n = this.replayBuf.length / 7;
-    this.replayT += dt * REPLAY_HZ;
-    if (this.replayT >= this.replayCount - 1) {
-      if (this.replayFrom === "crashed") this.explosion.trigger(this.ac.pos);
-      this.replayT = 0;
+    const r = this.replay;
+    if (!r) return;
+    const tape = r.tape, dur = tapeDuration(tape);
+    if (!r.paused && !this.photo) r.t += dt * r.speed;
+    if (r.t >= dur) {
+      // hold the end for a moment after a crash, then loop
+      if (r.t >= dur + (r.endsInCrash ? 2.5 : 0.6)) { this.seekReplay(0); return; }
     }
-    const i0 = Math.floor(this.replayT), f = this.replayT - i0;
-    const start = (this.replayHead - this.replayCount + n) % n;
-    const a = ((start + i0) % n) * 7, b = ((start + i0 + 1) % n) * 7, B = this.replayBuf;
-    this.renderPos.set(lerp(B[a], B[b], f), lerp(B[a + 1], B[b + 1], f), lerp(B[a + 2], B[b + 2], f));
-    this.renderQuat.set(B[a + 3], B[a + 4], B[a + 5], B[a + 6]);
-    _q.set(B[b + 3], B[b + 4], B[b + 5], B[b + 6]);
-    this.renderQuat.slerp(_q, f);
+    const ev = tape.events;
+    while (r.ev < ev.length && ev[r.ev].t <= r.t) {
+      const e = ev[r.ev++];
+      if (e.k === "crash") {
+        r.hidden = true;
+        tapePose(tape, e.t, this.replayPose);
+        _v.set(this.replayPose.x, this.replayPose.y, this.replayPose.z);
+        this.explosion.trigger(_v);
+        this.rig.shake(1.5);
+      } else if (e.k === "respawn") {
+        r.hidden = false;
+        this.clearTrails();
+      }
+    }
+    const pose = tapePose(tape, Math.min(r.t, dur), this.replayPose), ac = this.ac;
+    ac.pos.set(pose.x, pose.y, pose.z);
+    ac.quat.set(pose.qx, pose.qy, pose.qz, pose.qw);
+    ac.prevPos.copy(ac.pos);
+    ac.prevQuat.copy(ac.quat);
+    ac.vel.set(pose.vx, pose.vy, pose.vz);
+    // the stored speed is exact; the difference only gives the direction
+    if (ac.vel.lengthSq() > 1) ac.vel.setLength(pose.speed);
+    ac.throttle = pose.throttle;
+    ac.afterburner = (pose.flags & TF_AB) !== 0;
+    ac.gearDown = (pose.flags & TF_GEAR) !== 0;
+    ac.gearT = clamp(ac.gearT + (ac.gearDown ? 1 : -1) * dt * r.speed * 0.6, 0, 1);
+    if (dt === 0) ac.gearT = ac.gearDown ? 1 : 0;
+    ac.onGround = (pose.flags & TF_GROUND) !== 0;
+    ac.surfaces.aileron = 0; ac.surfaces.elevator = 0; ac.surfaces.rudder = 0;
+    ac.rates.set(0, 0, 0);
+    ac.gForce = 1;
+    ac.alpha = 0;
+    ac.mach = pose.speed / speedOfSound(pose.y);
+    ac.agl = this.hf ? pose.y - this.hf.heightAt(pose.x, pose.z) : 1000;
+    this.renderPos.copy(ac.pos);
+    this.renderQuat.copy(ac.quat);
+  }
+
+  // ---------------------------------------------------------------- photo mode
+
+  get photoActive(): boolean {
+    return !!this.photo;
+  }
+
+  /** Photo effects are drawn (the post chain is on; on Low quality it is switched on for photo mode). */
+  get photoEffects(): boolean {
+    return !!this.photo && !!this.post;
+  }
+
+  /**
+   * Photo mode: the moment freezes, a free camera orbits the jet, and depth of field, motion blur
+   * and grading become available. Only from a replay or a paused solo flight. Returns whether it is on.
+   */
+  setPhoto(on: boolean): boolean {
+    if (on === !!this.photo) return on;
+    if (on) {
+      if (this.state !== "replay" && this.state !== "paused") return false;
+      this.photo = { ...DEFAULT_PHOTO, grade: this.settings.grade };
+      this.rig.setReplayCam("free", this.renderPos);
+    } else {
+      this.photo = null;
+      this.post?.dropPhoto();
+      this.post?.setGrade(this.settings.grade);
+      this.rig.setReplayCam(this.replay ? this.replay.cam : null, this.renderPos);
+    }
+    const tier = TIERS[this.quality.tier];
+    this.switchPost(tier.postfx || !!this.photo, tier.msaa, false);
+    this.last = performance.now();
+    return !!this.photo;
+  }
+
+  get photoSettings(): PhotoSettings | null {
+    return this.photo ? { ...this.photo } : null;
+  }
+
+  setPhotoSettings(patch: Partial<PhotoSettings>): void {
+    if (!this.photo) return;
+    Object.assign(this.photo, patch);
+    this.photo.aperture = clamp(this.photo.aperture, 0, 1);
+    this.photo.focus = clamp(this.photo.focus, 0, 20000);
+    this.photo.shutter = clamp(this.photo.shutter, 0, 1);
+    this.photo.exposure = clamp(this.photo.exposure, -2, 2);
+    this.photo.vignette = clamp(this.photo.vignette, 0, 1);
+  }
+
+  /** Distance from the camera to the jet (m), for the focus control. */
+  get cameraDistance(): number {
+    return this.rig.camera.position.distanceTo(this.renderPos);
+  }
+
+  private updatePhotoPass(cam: THREE.PerspectiveCamera): void {
+    const post = this.post, ph = this.photo;
+    if (!post) return;
+    if (!ph) { if (post.photo) post.dropPhoto(); return; }
+    const pp = this.photoPass, s = ph.shutter / 15;
+    pp.jetDist = cam.position.distanceTo(this.renderPos);
+    pp.focus = ph.focus > 0 ? ph.focus : pp.jetDist;
+    pp.aperture = ph.aperture;
+    // a panning shot: a camera that follows the jet streaks the ground; a fixed one streaks the jet
+    const follows = this.rig.replayCam !== "tracking" && this.rig.replayCam !== "flyby";
+    if (follows) { pp.shift.copy(this.ac.vel).multiplyScalar(s); pp.jetShift.set(0, 0, 0); }
+    else { pp.shift.set(0, 0, 0); pp.jetShift.copy(this.ac.vel).multiplyScalar(-s); }
+    pp.exposure = Math.pow(2, ph.exposure);
+    pp.vignette = ph.vignette;
+    post.setGrade(ph.grade);
+    post.photo = pp;
+  }
+
+  /**
+   * The current view as a PNG, drawn again right now so the image is complete (the canvas keeps no
+   * copy between frames). The HUD and menus are not in it. Never leaves the browser.
+   */
+  capturePhoto(): Promise<Blob | null> {
+    return new Promise((resolve) => {
+      if (!this.renderer) { resolve(null); return; }
+      this.render();
+      this.renderer.domElement.toBlob((b) => resolve(b), "image/png");
+    });
   }
 
   // ---------------------------------------------------------------- attract mode
@@ -1542,6 +1826,7 @@ export class Engine {
       this.haptic(120);
     } else if (res === "touchdown") {
       this.touchedDown = true;
+      this.tape.mark("land");
       this.lastSink = Math.max(0, sinkBefore);
       this.rig.shake(0.4);
       this.audio.touchdown(touchdownIntensity(sinkBefore));
@@ -1561,6 +1846,7 @@ export class Engine {
     this.input.flightEnabled = false;
     this.haptic([80, 40, 200]);
     this.events.emit("crash", undefined);
+    this.tape.mark("crash");
     if (this.rig.mode !== "cinematic") this.rig.setMode("chase-far", this.ac.pos);
     if (this.race) { this.race.respawnIn = RESPAWN_SECONDS; this.race.clean = false; }
     if (this.battle) this.battle.respawnIn = RESPAWN_MS / 1000;
@@ -1579,6 +1865,7 @@ export class Engine {
     r.lx = p.x; r.ly = y; r.lz = p.z; r.lt = r.clock();
     r.respawnIn = 0;
     this.respawnFlagUntil = this.time + 0.3;
+    this.tape.markNext("respawn");
     this.trailL.clear();
     this.trailR.clear();
     this.contrail.clear();
@@ -1669,6 +1956,7 @@ export class Engine {
     if (ac.mach > 1.0 && this.boomArmed) {
       this.boomArmed = false;
       this.audio.sonicBoom();
+      this.tape.mark("boom");
       this.rig.shake(1.2);
       this.fx.flash = 0.35;
       this.events.emit("popup", { text: "SONIC BOOM", points: 0, kind: "bonus" });
@@ -1715,7 +2003,7 @@ export class Engine {
     else if (qc === "scale") this.resize();
 
     // paused: render at a low rate to save battery
-    if (this.state === "paused") {
+    if (this.state === "paused" && !this.photo) {
       this.pausedFrame++;
       if (this.pausedFrame % 6 !== 0) return;
     }
@@ -1832,7 +2120,11 @@ export class Engine {
     this.renderer.toneMappingExposure = p.exposure;
 
     // jet
-    const visibleJet = this.state !== "crashed" && !(this.state === "playing" && this.rig.hideJet) && !(this.state === "paused" && this.rig.hideJet);
+    const visibleJet = this.state !== "crashed" && !(this.state === "playing" && this.rig.hideJet) && !(this.state === "paused" && this.rig.hideJet)
+      && !(this.state === "replay" && (this.replay?.hidden || this.rig.hideJet));
+    // effects that belong to the flight (trails, smoke) freeze with a paused replay and slow with slow motion
+    const rp = this.state === "replay" ? this.replay : null;
+    const simDt = rp ? (rp.paused || this.photo ? 0 : dt * rp.speed) : this.state === "paused" ? 0 : dt;
     this.jet.group.visible = visibleJet && this.state !== "loading";
     this.jet.group.position.copy(this.renderPos);
     this.jet.group.quaternion.copy(this.renderQuat);
@@ -1858,7 +2150,7 @@ export class Engine {
     this.snow.set(p.snowfall, this.viewport.h);
     this.cityLights?.update(this.viewport.h * this.renderer.getPixelRatio(), p.night);
     this.runwayFx?.setNight(p.night);
-    this.explosion.update(dt);
+    this.explosion.update(simDt);
     this.remoteExplosion?.update(dt);
     if (this.race) this.gates.update(this.race.tracker.k, cam.position, this.time);
     this.updateGhost(p.night);
@@ -1884,6 +2176,8 @@ export class Engine {
     const lines = flying && this.rig.mode !== "topdown" ? clamp((speedKmh - 650) / 700, 0, 1) * 0.8 + (ac.afterburner ? 0.25 : 0) : 0;
     this.speedLines.set(ac.speed, lines);
     if (this.post) this.post.blur = this.settings.motionBlur && flying ? clamp((speedKmh - 500) / 900, 0, 1) : 0;
+    if (this.photo) this.speedLines.set(ac.speed, 0);
+    this.updatePhotoPass(cam);
     this.updateHeatHaze(ac);
 
     // condensation. Humidity comes from the weather (cloud cover, haze, snow) and peaks near the
@@ -1908,14 +2202,14 @@ export class Engine {
       ? clamp(Math.max(gK, aoaK * 0.8) * (0.45 + humidity * 0.8) + (ac.agl < 120 && speedKmh > 800 ? 0.25 * humidity + 0.1 : 0), 0, 1)
       : 0;
     _v.copy(this.jet.wingtipL).applyQuaternion(this.renderQuat).add(this.renderPos);
-    this.trailL.update(dt, _v, _up, vortex, cam.position);
+    this.trailL.update(simDt, _v, _up, vortex, cam.position);
     _v.copy(this.jet.wingtipR).applyQuaternion(this.renderQuat).add(this.renderPos);
-    this.trailR.update(dt, _v, _up, vortex, cam.position);
+    this.trailR.update(simDt, _v, _up, vortex, cam.position);
     _v.copy(this.jet.nozzle).applyQuaternion(this.renderQuat).add(this.renderPos);
     // contrails need cold air: they start lower in moist weather and thicken with engine power
     const contrailFloor = 8800 - humidity * 1600;
     const contrail = showVapor ? clamp((ac.pos.y - contrailFloor) / 1400, 0, 1) * (0.6 + 0.4 * ac.throttle + (ac.afterburner ? 0.2 : 0)) : 0;
-    this.contrail.update(dt, _v, _up, contrail);
+    this.contrail.update(simDt, _v, _up, contrail);
 
     // beacons show unvisited himals in Mission mode (and on the menu flyover)
     const himalFlags = this.visited;
@@ -2090,12 +2384,31 @@ export class Engine {
   private dragging: number | null = null;
   private lastPointer = { x: 0, y: 0 };
   private onCanvasPointerDown = (e: PointerEvent) => {
+    if (this.rig.replayCam === "free") {
+      // free camera: one finger or the mouse orbits, two fingers pinch to zoom
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.pinch = 0;
+      return;
+    }
     if (this.rig.mode !== "freelook") return;
     this.dragging = e.pointerId;
     this.lastPointer.x = e.clientX;
     this.lastPointer.y = e.clientY;
   };
   private onCanvasPointerMove = (e: PointerEvent) => {
+    const pt = this.pointers.get(e.pointerId);
+    if (pt) {
+      if (this.pointers.size === 1) this.rig.orbit(e.clientX - pt.x, e.clientY - pt.y);
+      pt.x = e.clientX;
+      pt.y = e.clientY;
+      if (this.pointers.size === 2) {
+        const [a, b] = [...this.pointers.values()];
+        const d = Math.hypot(a.x - b.x, a.y - b.y);
+        if (this.pinch > 0 && d > 0) this.rig.orbitZoom(this.pinch / d);
+        this.pinch = d;
+      }
+      return;
+    }
     if (this.dragging !== e.pointerId) return;
     this.rig.dragLook(e.clientX - this.lastPointer.x, e.clientY - this.lastPointer.y);
     this.lastPointer.x = e.clientX;
@@ -2103,6 +2416,13 @@ export class Engine {
   };
   private onCanvasPointerUp = (e: PointerEvent) => {
     if (this.dragging === e.pointerId) this.dragging = null;
+    this.pointers.delete(e.pointerId);
+    this.pinch = 0;
+  };
+  private onCanvasWheel = (e: WheelEvent) => {
+    if (this.rig.replayCam !== "free") return;
+    e.preventDefault();
+    this.rig.orbitZoom(Math.exp(clamp(e.deltaY, -200, 200) * 0.0015));
   };
 
   private onContextLost = (e: Event) => {

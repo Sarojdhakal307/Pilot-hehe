@@ -15,6 +15,10 @@ export interface CameraTarget {
   rates?: THREE.Vector3;
 }
 
+/** Replay cameras. auto, chase and cockpit reuse the flight views; the rest exist only in replays and photo mode. */
+export const REPLAY_CAMS = ["auto", "chase", "cockpit", "formation", "flyby", "tracking", "free"] as const;
+export type ReplayCam = (typeof REPLAY_CAMS)[number];
+
 const _m = new THREE.Matrix4(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _up = new THREE.Vector3();
 const _fwd = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
@@ -52,26 +56,77 @@ export class CameraRig {
   reducedMotion = false;
   /** Smoothed look-ahead into turns (chase views), metres at the aim point. */
   private lead = new THREE.Vector2();
+  /** Replay or photo camera; null for the flight views. Leaves `mode` alone, so clearing it returns to that. */
+  replayCam: ReplayCam | null = null;
+  /** Free camera: orbit around the jet, world-aligned (yaw, pitch in radians, distance in metres). */
+  private orbitState = { yaw: 0, pitch: 0.15, dist: 24 };
+  /** Tracking camera: a fixed spot near the ground that the jet flies past. */
+  private track = { spot: new THREE.Vector3(), set: false };
+  /** The next frame takes its field of view at once (after a cut). */
+  private snapFov = false;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(62, aspect, 1, 140000);
   }
 
   get hideJet(): boolean {
-    return this.mode === "cockpit" && this.transT > 0.6;
+    return this.viewMode === "cockpit" && this.transT > 0.6;
   }
 
-  setMode(mode: ViewMode, jetPos: THREE.Vector3, instant = false): void {
-    if (mode === this.mode && !instant) return;
+  /** The flight view in use: a replay camera that borrows one, or the flight view itself. */
+  private get viewMode(): ViewMode {
+    const rc = this.replayCam;
+    return rc === "auto" ? "cinematic" : rc === "chase" ? "chase-near" : rc === "cockpit" ? "cockpit" : this.mode;
+  }
+
+  private blendFrom(jetPos: THREE.Vector3, instant: boolean): void {
     this.fromOffset.copy(this.camera.position).sub(jetPos);
     this.fromQuat.copy(this.camera.quaternion);
     this.fromFov = this.camera.fov;
-    this.mode = mode;
-    this.showcase = false;
-    this.attract = false;
     this.transT = instant || !this.initialized ? 1 : 0;
     this.cine.timer = 0;
     this.cine.spotTimer = 0;
+  }
+
+  setMode(mode: ViewMode, jetPos: THREE.Vector3, instant = false): void {
+    if (mode === this.mode && !instant && !this.replayCam) return;
+    this.blendFrom(jetPos, instant);
+    this.mode = mode;
+    this.showcase = false;
+    this.attract = false;
+    this.replayCam = null;
+  }
+
+  /** Switches to a replay camera (null: back to the flight view), blending from the current view. */
+  setReplayCam(cam: ReplayCam | null, jetPos: THREE.Vector3): void {
+    if (cam === this.replayCam) return;
+    this.blendFrom(jetPos, false);
+    this.replayCam = cam;
+    this.showcase = false;
+    this.attract = false;
+    this.track.set = false;
+    if (cam === "free") {
+      // start the orbit where the camera is, so nothing jumps
+      _v.copy(this.camera.position).sub(jetPos);
+      const d = _v.length();
+      if (d > 1) {
+        // start where the camera is, but never so far that the jet is a speck
+        this.orbitState.dist = clamp(d, 8, 60);
+        this.orbitState.yaw = Math.atan2(_v.x, _v.z);
+        this.orbitState.pitch = clamp(Math.asin(clamp(_v.y / d, -1, 1)), -1.2, 1.4);
+      }
+    }
+  }
+
+  /** Free camera: drag to orbit (pixels). */
+  orbit(dx: number, dy: number): void {
+    this.orbitState.yaw -= dx * 0.006;
+    this.orbitState.pitch = clamp(this.orbitState.pitch + dy * 0.005, -1.2, 1.4);
+  }
+
+  /** Free camera: zoom by a factor (<1 closer). */
+  orbitZoom(f: number): void {
+    this.orbitState.dist = clamp(this.orbitState.dist * f, 8, 400);
   }
 
   /** Turns the hangar orbit on or off (blending from the current view). */
@@ -138,10 +193,30 @@ export class CameraRig {
       _v2.copy(t.pos);
       this.lookAt(this.targetPos, _v2, WORLD_UP);
       fov = 42;
-    } else switch (this.mode) {
+    } else if (this.replayCam === "free") {
+      const o = this.orbitState, c = Math.cos(o.pitch);
+      this.targetPos.set(t.pos.x + Math.sin(o.yaw) * c * o.dist, t.pos.y + Math.sin(o.pitch) * o.dist, t.pos.z + Math.cos(o.yaw) * c * o.dist);
+      _v2.copy(t.pos);
+      this.lookAt(this.targetPos, _v2, WORLD_UP);
+      fov = 50;
+    } else if (this.replayCam === "formation") {
+      // a wingman's view: off the right wing and a little behind, looking across at the jet
+      _v.set(30, 4, 16).applyQuaternion(this.rigQuat);
+      this.targetPos.copy(t.pos).add(_v);
+      _v2.set(0, 0, -3).applyQuaternion(this.rigQuat).add(t.pos);
+      _up.set(0, 1, 0).applyQuaternion(this.rigQuat).lerp(WORLD_UP, 0.4).normalize();
+      this.lookAt(this.targetPos, _v2, _up);
+      fov = 52;
+    } else if (this.replayCam === "flyby") {
+      this.flyby(dt, t, hf);
+      this.lookAt(this.targetPos, t.pos, WORLD_UP);
+      fov = 38;
+    } else if (this.replayCam === "tracking") {
+      fov = this.tracking(t, hf);
+    } else switch (this.viewMode) {
       case "chase-near":
       case "chase-far": {
-        const far = this.mode === "chase-far";
+        const far = this.viewMode === "chase-far";
         _v.set(0, far ? 7.5 : 3.4, (far ? 40 : 17) + speedK * (far ? 6 : 3)).applyQuaternion(this.rigQuat);
         this.targetPos.copy(t.pos).add(_v);
         // aim a little into the turn (yaw and pitch rate), eased so it never twitches
@@ -215,7 +290,8 @@ export class CameraRig {
     } else {
       this.camera.position.copy(this.targetPos);
       this.camera.quaternion.copy(this.targetQuat);
-      this.camera.fov += (this.targetFov - this.camera.fov) * damp(3, dt);
+      this.camera.fov += (this.targetFov - this.camera.fov) * (this.snapFov ? 1 : damp(3, dt));
+      this.snapFov = false;
     }
 
     // shake: speed buffeting, afterburner rumble, low-level turbulence, G and impulses
@@ -257,24 +333,64 @@ export class CameraRig {
     c.timer += dt;
     if (c.timer > 14) { c.timer = 0; c.flyby = !c.flyby; c.spotTimer = 0; }
     if (c.flyby) {
-      c.spotTimer -= dt;
-      if (c.spotTimer <= 0) {
-        // park the camera ahead of the jet, off to one side, and let it fly past
-        const lead = Math.max(120, t.speed * 3);
-        _v.copy(t.vel).setY(0);
-        if (_v.lengthSq() < 1) _v.copy(_fwd).setY(0);
-        _v.normalize();
-        _v2.set(-_v.z, 0, _v.x);
-        c.spot.copy(t.pos).addScaledVector(_v, lead).addScaledVector(_v2, (Math.random() > 0.5 ? 1 : -1) * 45);
-        c.spot.y = t.pos.y + 10;
-        if (hf) c.spot.y = Math.max(c.spot.y, hf.heightAt(c.spot.x, c.spot.z) + 8);
-        c.spotTimer = Math.max(4, (lead * 2) / Math.max(t.speed, 30));
-      }
-      this.targetPos.copy(c.spot);
+      this.flyby(dt, t, hf);
     } else {
       c.angle += dt * 0.22;
       this.targetPos.set(t.pos.x + Math.cos(c.angle) * 30, t.pos.y - 2 + Math.sin(c.angle * 0.7) * 4, t.pos.z + Math.sin(c.angle) * 30);
     }
     this.lookAt(this.targetPos, t.pos, WORLD_UP);
+  }
+
+  /** Parks the camera ahead of the jet, off to one side, and lets it fly past (sets targetPos). */
+  private flyby(dt: number, t: CameraTarget, hf: HeightField | null): void {
+    const c = this.cine;
+    c.spotTimer -= dt;
+    if (c.spotTimer <= 0) {
+      const lead = Math.max(120, t.speed * 3);
+      _v.copy(t.vel).setY(0);
+      if (_v.lengthSq() < 1) _v.set(0, 0, -1).applyQuaternion(t.quat).setY(0);
+      if (_v.lengthSq() < 1e-6) _v.set(0, 0, -1);
+      _v.normalize();
+      _v2.set(-_v.z, 0, _v.x);
+      c.spot.copy(t.pos).addScaledVector(_v, lead).addScaledVector(_v2, (Math.random() > 0.5 ? 1 : -1) * 45);
+      c.spot.y = t.pos.y + 10;
+      if (hf) c.spot.y = Math.max(c.spot.y, hf.heightAt(c.spot.x, c.spot.z) + 8);
+      c.spotTimer = Math.max(4, (lead * 2) / Math.max(t.speed, 30));
+    }
+    this.targetPos.copy(c.spot);
+  }
+
+  /**
+   * A camera on a fixed spot near the ground, like a photographer by the runway: it turns and zooms
+   * to keep the jet framed, and moves ahead again once the jet is far past. Returns the field of view.
+   */
+  private tracking(t: CameraTarget, hf: HeightField | null): number {
+    const tr = this.track;
+    let d = tr.set ? tr.spot.distanceTo(t.pos) : Infinity;
+    if (tr.set) {
+      _v.copy(t.pos).sub(tr.spot);
+      // gone past and well away: move on
+      if (d > 2600 || (d > 900 && _v.dot(t.vel) > 0)) tr.set = false;
+    }
+    if (!tr.set) {
+      const lead = clamp(t.speed * 5, 250, 1400);
+      _v.copy(t.vel).setY(0);
+      if (_v.lengthSq() < 1) _v.set(0, 0, -1).applyQuaternion(t.quat).setY(0);
+      if (_v.lengthSq() < 1e-6) _v.set(0, 0, -1);
+      _v.normalize();
+      _v2.set(-_v.z, 0, _v.x);
+      tr.spot.copy(t.pos).addScaledVector(_v, lead).addScaledVector(_v2, (Math.random() > 0.5 ? 1 : -1) * (80 + Math.random() * 140));
+      const ground = hf ? hf.heightAt(tr.spot.x, tr.spot.z) : t.pos.y - 100;
+      // a little below the jet, so it is seen against the hills rather than empty sky (never in the ground)
+      tr.spot.y = Math.max(ground + 8, t.pos.y - 20 - Math.random() * 30);
+      tr.set = true;
+      this.transT = 1; // a cut, not a pan
+      this.snapFov = true;
+      d = tr.spot.distanceTo(t.pos);
+    }
+    this.targetPos.copy(tr.spot);
+    this.lookAt(this.targetPos, t.pos, WORLD_UP);
+    // zoom so the jet stays roughly the same size on screen
+    return clamp((2 * Math.atan(22 / Math.max(d, 1))) / DEG, 5, 55);
   }
 }

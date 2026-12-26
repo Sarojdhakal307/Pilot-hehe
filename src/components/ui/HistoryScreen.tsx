@@ -7,6 +7,39 @@ import { t } from "../i18n";
 import { ScreenFrame, ConfirmDialog } from "./common";
 import { formatDuration } from "../device";
 import { Icon, type IconName } from "./icons";
+import { REPLAY_BUDGET, type ReplayMeta } from "@/game/replay/tape";
+
+const MODE_NAME: Record<string, string> = { mission: "Mission", score: "Score", free: "Free flight", race: "Race", strike: "Strike", dogfight: "Dogfight" };
+
+/** Replays kept in this browser: play or delete. */
+function SavedReplays({ replays, onPlay, onDelete }: { replays: ReplayMeta[]; onPlay: (m: ReplayMeta) => void; onDelete: (m: ReplayMeta) => void }) {
+  const used = replays.reduce((s, m) => s + m.size, 0);
+  return (
+    <section className="mb-5" aria-labelledby="saved-replays">
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <h3 id="saved-replays" className="ui-cap">Saved replays</h3>
+        <span className="field-label tabular-nums">{Math.round((used / REPLAY_BUDGET) * 100)}% of replay space used</span>
+      </div>
+      {replays.length === 0 ? (
+        <p className="text-sm" style={{ color: "var(--muted)" }}>None yet. Watch a replay after a flight and choose Save. Replays stay in this browser.</p>
+      ) : (
+        <ul className="grid gap-1.5">
+          {replays.map((m) => (
+            <li key={m.id} className="flex items-center gap-3 rounded-xl px-3 py-2" style={{ background: "var(--panel-2)" }}>
+              <Icon name="film" size={18} style={{ color: "var(--muted)" }} />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">{MODE_NAME[m.mode] ?? m.mode} · {m.label}</span>
+                <span className="field-label tabular-nums">{new Date(m.at).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })} · {formatDuration(m.duration)}</span>
+              </span>
+              <button type="button" className="btn btn-primary min-h-[44px] px-3" onClick={() => onPlay(m)} aria-label={`Play replay: ${m.label}`}><Icon name="play" size={15} /> Play</button>
+              <button type="button" className="btn min-h-[44px] px-3" onClick={() => onDelete(m)} aria-label={`Delete replay: ${m.label}`}><Icon name="trash" size={17} /></button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 function ScoreChart({ flights, best }: { flights: FlightRecord[]; best: number }) {
   const data = flights.slice(-30);
@@ -29,8 +62,9 @@ function ScoreChart({ flights, best }: { flights: FlightRecord[]; best: number }
   );
 }
 
-export function HistoryScreen({ settings, stats, history, onBack, onClear }: {
+export function HistoryScreen({ settings, stats, history, onBack, onClear, replays, onPlayReplay, onDeleteReplay }: {
   settings: Settings; stats: Stats; history: FlightRecord[]; onBack: () => void; onClear: () => void;
+  replays?: ReplayMeta[]; onPlayReplay?: (m: ReplayMeta) => void; onDeleteReplay?: (m: ReplayMeta) => void;
 }) {
   const L = settings.language;
   const [confirm, setConfirm] = useState(false);
@@ -63,6 +97,7 @@ export function HistoryScreen({ settings, stats, history, onBack, onClear }: {
           );
         })}
       </div>
+      {replays && onPlayReplay && onDeleteReplay && <SavedReplays replays={replays} onPlay={onPlayReplay} onDelete={onDeleteReplay} />}
       <ScoreChart flights={history} best={stats.highScore} />
       {sorted.length === 0 ? (
         <p className="py-8 text-center" style={{ color: "var(--muted)" }}>{t("noFlights", L)}</p>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Engine } from "@/game/engine";
 import type { Action, GameMode, RunSummary, Settings, StartLocation, TouchGroup, TouchGroupLayout } from "@/game/types";
 import { defaultSettings } from "@/game/settings";
@@ -39,8 +39,10 @@ import { PilotScreen } from "./ui/pilot";
 import { loadGhost, saveGhostIfBest } from "@/game/race/ghost";
 import { COURSE_IDS } from "@/game/race/courses";
 import { START_NAME } from "./ui/meta";
+import { ReplayControls, PhotoPanel } from "./ui/replay";
+import { deleteReplay, listReplays, loadReplay, saveReplay, type ReplayMeta } from "@/game/replay/tape";
 
-type Screen = "loading" | "menu" | "modes" | "settings" | "guide" | "history" | "game" | "pause" | "gameover" | "replay" | "layout" | "error"
+type Screen = "loading" | "menu" | "modes" | "settings" | "guide" | "history" | "game" | "pause" | "gameover" | "replay" | "photo" | "layout" | "error"
   | "race" | "online" | "lobby" | "netresults" | "account" | "boards" | "strike" | "dogfight" | "hangar" | "pilot";
 
 const PROGRESSION = flag("progression");
@@ -101,6 +103,12 @@ export default function GameApp() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [contextLost, setContextLost] = useState(false);
   const [canReplay, setCanReplay] = useState(false);
+  /** The replay on screen: this flight (from the results) or one saved in the browser (from History). */
+  const [replayOf, setReplayOf] = useState<{ saved: ReplayMeta | null; title: string }>({ saved: null, title: "" });
+  const [replayHud, setReplayHud] = useState(false);
+  const [replaySaved, setReplaySaved] = useState(false);
+  /** Bumped when a saved replay is added or deleted, so the History list reads them again. */
+  const [replayVer, setReplayVer] = useState(0);
   const [tipIndex] = useState(() => Math.floor(Math.random() * 6));
   const containerRef = useRef<HTMLDivElement>(null);
   const wake = useRef(new WakeLock());
@@ -240,7 +248,7 @@ export default function GameApp() {
   }, [settings]);
   useEffect(() => {
     analytics.setFlying(screen === "game");
-    if (screen === "hangar" || screen === "guide" || screen === "replay") analytics.feature(screen);
+    if (screen === "hangar" || screen === "guide" || screen === "replay" || screen === "photo") analytics.feature(screen);
     if (screen !== "game") return;
     const t = window.setInterval(() => { if (engine) analytics.sampleFps(engine.telemetry.fps, engine.qualityTier); }, 1000);
     return () => window.clearInterval(t);
@@ -319,6 +327,55 @@ export default function GameApp() {
     setMapOpen(false);
     setScreen("menu");
     void wake.current.release();
+  }, [engine]);
+
+  // ---- replays and photo mode (all in this browser: nothing goes to the server)
+  const savedReplays = useMemo(() => (screen === "history" ? listReplays() : []), [screen, replayVer]); // eslint-disable-line react-hooks/exhaustive-deps
+  const runLabel = useCallback((): string => {
+    const r = lastRun.current;
+    return r.kind === "race" ? `${COURSES[r.course]?.name ?? r.course}${r.laps > 1 ? ` · ${r.laps} laps` : ""}` : START_NAME[r.start];
+  }, []);
+  const watchReplay = useCallback(() => {
+    if (!engine) return;
+    if (!engine.startReplay()) { setCanReplay(false); return; }
+    setReplayOf({ saved: null, title: runLabel() });
+    setScreen("replay");
+  }, [engine, runLabel]);
+  const saveThisReplay = useCallback(() => {
+    if (!engine || !summary) return;
+    const tape = engine.flightTape();
+    if (!tape) return;
+    const res = saveReplay(tape, { at: Date.now(), mode: summary.race ? "race" : summary.mode, label: runLabel(), aircraft: settings.aircraft, paint: settings.skin, theme: settings.worldTheme });
+    if (res.ok) {
+      setReplaySaved(true);
+      setReplayVer((v) => v + 1);
+      analytics.feature("replay_save");
+      toast(res.dropped ? `Replay saved. ${res.dropped} older replay${res.dropped > 1 ? "s" : ""} removed to make room.` : "Replay saved in this browser · find it in History", "info");
+    } else toast(res.reason === "too-big" ? "This replay is too long to save" : "Couldn't save the replay: this browser's storage is full", "hint");
+  }, [engine, summary, settings.aircraft, settings.skin, settings.worldTheme, runLabel, toast]);
+  const playSaved = useCallback((m: ReplayMeta) => {
+    if (!engine) return;
+    const tape = loadReplay(m.id);
+    if (!tape) {
+      toast("That replay couldn't be read, so it was removed", "hint");
+      deleteReplay(m.id);
+      setReplayVer((v) => v + 1);
+      return;
+    }
+    if (!engine.startReplay(tape, { aircraft: m.aircraft, paint: m.paint })) return;
+    analytics.feature("replay_saved_play");
+    setReplayOf({ saved: m, title: m.label });
+    setScreen("replay");
+  }, [engine, toast]);
+  const closeReplay = useCallback(() => {
+    if (!engine) return;
+    engine.stopReplay();
+    setReplayHud(false);
+    if (replayOf.saved) { engine.toMenu(); setScreen("history"); }
+    else setScreen("gameover");
+  }, [engine, replayOf]);
+  const pausePhoto = useCallback(() => {
+    if (engine?.setPhoto(true)) setScreen("photo");
   }, [engine]);
 
   const openOverlay = useCallback((s: "settings" | "guide", from: Screen) => {
@@ -768,6 +825,7 @@ export default function GameApp() {
           return; // the room's results screen takes over
         }
         setCanReplay(true);
+        setReplaySaved(false);
         setTutorial(false);
         setMapOpen(false);
         setScreen("gameover");
@@ -837,14 +895,13 @@ export default function GameApp() {
       else if (screen === "history" || screen === "modes" || screen === "race" || screen === "boards" || screen === "online" || screen === "strike" || screen === "dogfight" || screen === "pilot") setScreen("menu");
       else if (screen === "account") setScreen(accountFrom);
       else if (screen === "layout") setScreen("settings");
-      else if (screen === "replay") { engine.stopReplay(); setScreen("gameover"); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [engine, screen, returnTo, accountFrom]);
 
   // arrow keys and a gamepad move between menu buttons on every screen outside the flight itself
-  useMenuNav(!!engine && screen !== "game" && screen !== "loading" && screen !== "error" && screen !== "replay" && screen !== "layout");
+  useMenuNav(!!engine && screen !== "game" && screen !== "loading" && screen !== "error" && screen !== "replay" && screen !== "photo" && screen !== "layout");
 
   const finishTutorial = useCallback((skipped?: boolean) => {
     analytics.feature(skipped ? "tutorial_skip" : "tutorial_done");
@@ -948,6 +1005,7 @@ export default function GameApp() {
       {screen === "guide" && <GuideScreen settings={settings} stats={save.stats} isTouch={isTouchScheme} onBack={() => setScreen(returnTo)} />}
       {screen === "history" && (
         <HistoryScreen settings={settings} stats={save.stats} history={save.history} onBack={() => setScreen("menu")}
+          replays={savedReplays} onPlayReplay={playSaved} onDeleteReplay={(m) => { deleteReplay(m.id); setReplayVer((v) => v + 1); }}
           onClear={() => setSave((prev) => ({ ...prev, history: [], stats: { ...EMPTY_STATS, himalsDiscovered: [] }, modeBests: {} }))} />
       )}
       {screen === "pause" && engine && (
@@ -956,7 +1014,7 @@ export default function GameApp() {
           onEnd={() => (inRoom ? leaveRoom() : engine.endRun())}
           onSettings={() => openOverlay("settings", "pause")} onGuide={() => openOverlay("guide", "pause")}
           onTheme={(id) => updateSettings((s) => ({ ...s, worldTheme: id }))}
-          onView={(v) => updateSettings((s) => ({ ...s, view: v }))} />
+          onView={(v) => updateSettings((s) => ({ ...s, view: v }))} onPhoto={inRoom ? undefined : pausePhoto} />
       )}
       {screen === "gameover" && summary && engine && (
         <GameOver summary={summary} settings={settings} best={save.stats.highScore} canReplay={canReplay}
@@ -970,13 +1028,18 @@ export default function GameApp() {
           }}
           medals={summary.race ? engine.course(summary.race.course as CourseId, summary.race.laps)?.medals : undefined}
           onAgain={inRoom ? leaveRoom : runAgain}
-          onReplay={() => { if (engine.startReplay()) setScreen("replay"); else setCanReplay(false); }}
+          onReplay={watchReplay}
           onMenu={toMenu} xp={PROGRESSION ? lastXp : null} />
       )}
+      {screen === "replay" && engine && replayHud && (
+        <Hud engine={engine} settings={settings} dimmed={false} showButtons={false} onButton={() => {}} />
+      )}
       {screen === "replay" && engine && (
-        <div className="absolute bottom-6 left-1/2 z-30 -translate-x-1/2 safe-b">
-          <button type="button" className="btn btn-primary" onClick={() => { engine.stopReplay(); setScreen("gameover"); }}>■ {t("stopReplay", L)}</button>
-        </div>
+        <ReplayControls engine={engine} hud={replayHud} onHud={setReplayHud} onClose={closeReplay} title={replayOf.title}
+          onSave={replayOf.saved ? undefined : saveThisReplay} saved={replaySaved} onToast={(text) => toast(text, "info")} />
+      )}
+      {screen === "photo" && engine && (
+        <PhotoPanel engine={engine} onClose={() => { engine.setPhoto(false); setScreen("pause"); }} onToast={(text) => toast(text, "info")} />
       )}
 
       {screen === "race" && engine && (

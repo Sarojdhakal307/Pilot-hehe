@@ -5,7 +5,8 @@ export type IconName =
   | "explore" | "race" | "strike" | "dogfight" | "hangar" | "rooms" | "trophy" | "guide" | "history" | "settings"
   | "user" | "play" | "back" | "chevron" | "restart" | "stop" | "close" | "home" | "eye" | "sun" | "map" | "bolt"
   | "plus" | "join" | "runway" | "cloud" | "check" | "star" | "starFill" | "headset" | "peak" | "terrain" | "crew"
-  | "radio" | "formation" | "device" | "gauge" | "shield" | "target" | "share" | "pause" | "gear" | "palette" | "dice" | "mic" | "link" | "trash" | "rotate";
+  | "radio" | "formation" | "device" | "gauge" | "shield" | "target" | "share" | "pause" | "gear" | "palette" | "dice" | "mic" | "link" | "trash" | "rotate"
+  | "camera" | "film" | "download";
 
 const P: Record<IconName, React.ReactNode> = {
   // a summit with a snow line
@@ -61,6 +62,11 @@ const P: Record<IconName, React.ReactNode> = {
   link: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></>,
   trash: <><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13" /></>,
   rotate: <><rect x="7" y="3" width="10" height="18" rx="2" /><path d="M20.5 14a8 8 0 0 1-4 5.5M3.5 10a8 8 0 0 1 4-5.5" /></>,
+  // a camera body and lens
+  camera: <><path d="M3.5 8.5a2 2 0 0 1 2-2h2.2L9.3 4h5.4l1.6 2.5h2.2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" /><circle cx="12" cy="13" r="3.6" /></>,
+  // a film strip
+  film: <><rect x="4" y="3.5" width="16" height="17" rx="2" /><path d="M8 3.5v17M16 3.5v17M4 8h4M4 12h4M4 16h4M16 8h4M16 12h4M16 16h4" /></>,
+  download: <><path d="M12 3.5v11" /><path d="m7.5 10 4.5 4.5 4.5-4.5" /><path d="M4.5 16.5v2.5a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-2.5" /></>,
   share: <><circle cx="6" cy="12" r="2.5" /><circle cx="17.5" cy="6" r="2.5" /><circle cx="17.5" cy="18" r="2.5" /><path d="m8.2 10.8 7-3.6M8.2 13.2l7 3.6" /></>,
 };
 

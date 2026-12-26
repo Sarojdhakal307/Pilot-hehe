@@ -8,6 +8,7 @@ import { t } from "../i18n";
 import { drawMinimap, type MapImage } from "./mapDraw";
 import { CombatOverlay, CrewOverlay, bindCombatHud } from "./CombatHud";
 import { LandingOverlay, bindLandingHud } from "./LandingHud";
+import { ChallengeOverlay, bindChallengeHud } from "./ChallengeHud";
 import { Icon } from "../ui/icons";
 
 interface Props {
@@ -90,6 +91,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
     let textAcc = 1, mapAcc = 1, labelAcc = 1, colorAcc = 0;
     const combatHud = bindCombatHud(el, engine);
     const landingHud = bindLandingHud(el);
+    const challengeHud = bindChallengeHud(el);
 
     const sink: HudSink = {
       update(tm: Telemetry, L: Float32Array, fx: ScreenFx, dt: number) {
@@ -105,6 +107,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
 
         combatHud(tm, dt, s);
         landingHud(tm, dt, s);
+        challengeHud(tm, dt, s);
         // every frame: transforms
         const hdg = tm.heading;
         n.tape.style.transform = `translateX(${-(hdg + 180) * TAPE_PX + TAPE_W / 2}px)`;
@@ -191,7 +194,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
         const race = tm.race;
         {
           const M = engine.gateMarker;
-          if (race && race.phase !== "finished" && (M[2] > 0.5 || M[3] > 0.5)) {
+          if (((race && race.phase !== "finished") || (!race && tm.challenge?.marker)) && (M[2] > 0.5 || M[3] > 0.5)) {
             const W = el.clientWidth, H = el.clientHeight;
             let x = M[0], y = M[1];
             const off = M[2] < 0.5;
@@ -236,8 +239,9 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
 
         // ~12 Hz: numbers
         if (textAcc >= 0.08) {
-          n.scorebox.style.display = race || tm.combat || tm.landing ? "none" : "";
-          n.himals.style.display = race || tm.combat || tm.landing ? "none" : "";
+          const special = race || tm.combat || tm.landing || tm.challenge;
+          n.scorebox.style.display = special ? "none" : "";
+          n.himals.style.display = special ? "none" : "";
           n.race.style.display = race ? "" : "none";
           if (race) {
             n.rpos.textContent = race.phase === "spectating" ? t("spectating", s.language)
@@ -251,6 +255,11 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
               : "";
             n.rspawn.style.display = race.respawnIn > 0 ? "block" : "none";
             if (race.respawnIn > 0) n.rspawn.textContent = `${t("respawnIn", s.language)} ${race.respawnIn.toFixed(1)}`;
+          } else if (tm.challenge) {
+            const c = tm.challenge;
+            n.gatedist.textContent = c.markerDist > 0
+              ? `${ft ? `${(c.markerDist / 1609).toFixed(1)} mi` : c.markerDist < 1000 ? `${Math.round(c.markerDist)} m` : `${(c.markerDist / 1000).toFixed(1)} km`}${c.markerDy > 80 ? " ▲" : c.markerDy < -80 ? " ▼" : ""}`
+              : "";
           }
           textAcc = 0;
           n.score.textContent = Math.floor(tm.score).toLocaleString();
@@ -280,7 +289,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
           n.gear.textContent = tm.gearDown ? `${t("gear", s.language)} ▼` : `${t("gear", s.language)} ▲`;
           n.gear.style.opacity = tm.gearDown ? "1" : "0.45";
           n.himals.textContent = `${t("himals", s.language)} ${tm.visited}/${HIMALS.length}`;
-          if (tm.nearest && !race && !tm.combat && !tm.landing) {
+          if (tm.nearest && !race && !tm.combat && !tm.landing && !tm.challenge) {
             const rel = ((tm.nearest.bearing - hdg + 540) % 360) - 180;
             const arrow = Math.abs(rel) < 15 ? "▲" : rel > 0 ? (rel > 120 ? "▼" : "▶") : (rel < -120 ? "▼" : "◀");
             const d = ft ? `${(tm.nearest.dist / 1609).toFixed(0)} mi` : `${(tm.nearest.dist / 1000).toFixed(0)} km`;
@@ -389,6 +398,7 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
 
       <CombatOverlay />
       <LandingOverlay />
+      <ChallengeOverlay />
       <CrewOverlay />
 
       {/* next race gate */}

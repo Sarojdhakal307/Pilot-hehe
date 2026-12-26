@@ -36,6 +36,7 @@ const RACE_BEST = 60;
 const RACE_CLEAN = 50;
 const LANDING_MEDAL = { gold: 300, silver: 200, bronze: 100 } as const;
 const LANDING_BEST = 60;
+const CHALLENGE_DONE = 60;
 
 const kindOf = new Map(PLACES.map((p) => [p.id, p.kind]));
 
@@ -49,6 +50,15 @@ function gain(items: XpItem[]): XpGain {
  * visits pay more than repeats. `raceBest` marks a new personal best time.
  */
 export function flightXp(rec: FlightRecord, stamped: ReadonlySet<string>, raceBest = false): XpGain {
+  if (rec.challenge) {
+    // a challenge pays for the result: finishing, the medal and a new best
+    const c = rec.challenge;
+    if (c.fail !== null || !(c.score > 0)) return { total: 0, items: [] };
+    const items: XpItem[] = [{ label: "Challenge flown", xp: CHALLENGE_DONE }];
+    if (c.medal) items.push({ label: `${c.medal[0].toUpperCase()}${c.medal.slice(1)} medal`, xp: LANDING_MEDAL[c.medal] });
+    if (raceBest) items.push({ label: "Personal best", xp: LANDING_BEST });
+    return gain(items);
+  }
   if (rec.landing) {
     // a landing challenge pays for the landing itself, not for sightseeing on the approach
     const l = rec.landing;

@@ -1,0 +1,108 @@
+// Phase 10 challenges: the shared catalogue. Each challenge kind has variants (where it is
+// flown), three difficulties, a briefing and medals out of 10,000. Pure data: no DOM, no Three.
+import { MEDAL_AT, type Medal } from "../landing/landing";
+import type { FlagName } from "../flags";
+
+export type ChallengeKind = "airshow";
+export const CHALLENGE_KINDS: ChallengeKind[] = ["airshow"];
+export type ChallengeDifficulty = "cadet" | "pilot" | "ace";
+export const CHALLENGE_DIFFICULTIES: ChallengeDifficulty[] = ["cadet", "pilot", "ace"];
+
+export const CHALLENGE_MAX = 10_000;
+
+export interface ChallengeVariant {
+  id: string;
+  name: string;
+  blurb: string;
+  tips: string[];
+}
+
+export interface ChallengeLevel {
+  name: string;
+  blurb: string;
+  /** Seconds to finish. */
+  timeLimit: number;
+}
+
+export interface ChallengeDef {
+  kind: ChallengeKind;
+  name: string;
+  /** One line for the challenge list. */
+  line: string;
+  icon: string;
+  color: string;
+  flag: FlagName;
+  /** What the challenge is, for the briefing. */
+  intro: string;
+  /** How to fly it, step by step, for a difficulty (the tutorial on the briefing). */
+  how(d: ChallengeDifficulty): string[];
+  variants: ChallengeVariant[];
+  levels: Record<ChallengeDifficulty, ChallengeLevel>;
+  /** The briefing's objectives for a difficulty. */
+  objectives(d: ChallengeDifficulty): string[];
+  /** Why a failed attempt failed, by code. */
+  failText: Record<string, string>;
+}
+
+const COMMON_FAIL: Record<string, string> = { crash: "Crashed", timeup: "Out of time", quit: "Flight ended early" };
+
+export const CHALLENGES: Record<ChallengeKind, ChallengeDef> = {
+  airshow: {
+    kind: "airshow", name: "Aerobatic Airshow", line: "Fly a display sequence for the crowd", icon: "star", color: "#ff7ab8",
+    flag: "airshow",
+    intro: "Fly a display over the show centre. Each manoeuvre is judged as you fly it: hold your heading and height through rolls and loops, and stay inside the display box and above the show floor.",
+    how: (d) => [
+      "Aileron roll: full stick left or right, nothing else, until you are upright again.",
+      "Loop: wings level, full back stick, keep pulling over the top and down until level.",
+      "Knife edge: bank 90° and hold it for 3 seconds. Pull a little to stop the nose dropping.",
+      "Inverted pass: roll upside down and push to hold your height for 4 seconds.",
+      "Immelmann: half a loop up, then half a roll at the top to fly away upright the other way.",
+      "Split-S: half a roll to inverted, then pull through half a loop down. You lose a lot of height.",
+    ].slice(0, d === "cadet" ? 4 : d === "pilot" ? 5 : 6),
+    variants: [
+      { id: "phewa", name: "Phewa Lake", blurb: "Over the lake at Pokhara, Machhapuchhre behind the crowd.", tips: ["The lake is low: plenty of air for loops.", "Sarangkot ridge is north of the box. Turn back early."] },
+      { id: "valley", name: "Kathmandu Valley", blurb: "Above Tundikhel in the middle of the city.", tips: ["The valley is wide and flat: a forgiving box.", "Keep loops tight: the box is 1,300 m up already."] },
+      { id: "everest", name: "Sagarmatha Summit", blurb: "A display over the top of the world, in very thin air.", tips: ["The air is thin: loops are huge and the jet is slow to recover.", "Use full throttle and afterburner before a loop."] },
+    ],
+    levels: {
+      cadet: { name: "Cadet", blurb: "Four manoeuvres in any order. A wide box, gentle judging.", timeLimit: 420 },
+      pilot: { name: "Pilot", blurb: "Five manoeuvres in a set order, with the Immelmann.", timeLimit: 420 },
+      ace: { name: "Ace", blurb: "Six manoeuvres in order, a tight box and strict judges.", timeLimit: 360 },
+    },
+    objectives: (d) => [
+      d === "cadet" ? "Fly the four manoeuvres in any order" : `Fly the ${d === "pilot" ? "five" : "six"} manoeuvres in order`,
+      "Hold your heading and height through each one",
+      "Stay inside the display box and above the show floor",
+    ],
+    failText: { ...COMMON_FAIL, quit: "No manoeuvres flown" },
+  },
+};
+
+export const isChallengeKind = (v: unknown): v is ChallengeKind => typeof v === "string" && (CHALLENGE_KINDS as string[]).includes(v);
+export const isChallengeDifficulty = (v: unknown): v is ChallengeDifficulty => typeof v === "string" && (CHALLENGE_DIFFICULTIES as string[]).includes(v);
+export const isVariant = (k: ChallengeKind, v: unknown): v is string => typeof v === "string" && CHALLENGES[k].variants.some((x) => x.id === v);
+export const challengeKey = (k: string, v: string, d: string) => `${k}:${v}:${d}`;
+/** Save keys look like "airshow:phewa:cadet". */
+export const CHALLENGE_KEY_RE = /^[a-z]{2,16}:[a-z0-9]{2,16}:(cadet|pilot|ace)$/;
+
+export function challengeMedal(score: number): Medal | null {
+  return score >= MEDAL_AT.gold ? "gold" : score >= MEDAL_AT.silver ? "silver" : score >= MEDAL_AT.bronze ? "bronze" : null;
+}
+
+export function variantOf(k: ChallengeKind, id: string): ChallengeVariant {
+  return CHALLENGES[k].variants.find((v) => v.id === id) ?? CHALLENGES[k].variants[0];
+}
+
+/** The next attempt to suggest after this one: the next difficulty, then the next variant. */
+export function nextChallenge(k: ChallengeKind, v: string, d: ChallengeDifficulty, passed: boolean): { variant: string; difficulty: ChallengeDifficulty } | null {
+  const vs = CHALLENGES[k].variants;
+  const di = CHALLENGE_DIFFICULTIES.indexOf(d);
+  if (!passed) return null;
+  if (di < CHALLENGE_DIFFICULTIES.length - 1) return { variant: v, difficulty: CHALLENGE_DIFFICULTIES[di + 1] };
+  const vi = vs.findIndex((x) => x.id === v);
+  return vi >= 0 && vi < vs.length - 1 ? { variant: vs[vi + 1].id, difficulty: "cadet" } : null;
+}
+
+export interface ScorePart { label: string; points: number; max: number; detail: string }
+
+export const clamp01 = (v: number) => Math.max(0, Math.min(1, v));

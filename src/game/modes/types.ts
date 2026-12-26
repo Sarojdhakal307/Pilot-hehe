@@ -9,7 +9,9 @@ import type { BattleRun, PlaceWorld, RaceRun, ScreenFx } from "../engine";
 import type { NetClient } from "../net/client";
 import type { Aircraft } from "../physics/flight";
 import type { ScoreKeeper } from "../scoring/scoring";
-import type { EngineEvents, FlightRecord, GameMode, LandingTelemetry, RaceTelemetry, Telemetry } from "../types";
+import type { ChallengeTelemetry, EngineEvents, FlightRecord, GameMode, LandingTelemetry, RaceTelemetry, Telemetry } from "../types";
+import type { ChallengeCtx } from "../challenge/session";
+import type { ChallengeRun } from "./challenge";
 import type { LandingRun } from "./landing";
 
 /** What a mode module may read and change on the engine. Built once by the engine. */
@@ -33,6 +35,9 @@ export interface ModeHost {
   readonly raceTm: RaceTelemetry;
   readonly landing: LandingRun | null;
   readonly landingTm: LandingTelemetry;
+  readonly challenge: ChallengeRun | null;
+  readonly challengeTm: ChallengeTelemetry;
+  readonly challengeCtx: ChallengeCtx;
   /** Sink rate (m/s) at the last touchdown. */
   readonly lastSink: number;
   /** Seconds since the run's goal was met, or -1. The run ends a moment after. */
@@ -47,6 +52,8 @@ export interface ModeHost {
   clearBattle(): void;
   /** Drop the Landing Challenge state and its hoops. */
   clearLanding(): void;
+  /** Drop the challenge state, its visuals and weather. */
+  clearChallenge(): void;
 }
 
 export interface ModeModule {

@@ -751,6 +751,59 @@ Not tested:
 - Flown by hand with real fingers on a phone, or with a real gamepad. The autopilot tests went through the touch stick input.
 - Ace on Lukla has only been flown by the autopilot in Node, not in the browser.
 
+### 2. Aerobatic Airshow ✅
+
+Flag `airshow`, now on by default. Solo only: a display is judged on one jet, and nothing about it needs a second player.
+
+- **Challenges hub.** The Landing Challenge card on the main menu became a **Challenges** card, which opens a list of all challenges with the medals won in each. The menu stays at five cards however many challenges are added. Escape from a challenge's briefing goes back to the hub.
+- **Shared challenge framework** for this and the next four modes:
+  - One `challenge` game mode (`src/game/modes/challenge.ts`) runs the time limit, the decision, the pause before the results and the flight record. Each kind of challenge is a session (`src/game/challenge/session.ts`) that sets the start, runs its rules each frame, fills the HUD and scores the attempt.
+  - The engine gives sessions a marker target (the same on-screen marker as race gates), rings, race gates, a scene group for their own visuals, and weather (fog, snow, rough air) on top of the world's.
+  - Generic HUD layer (`src/components/hud/ChallengeHud.tsx`), briefing screen and results body (`src/components/ui/challenge.tsx`).
+  - Bests per kind, place and difficulty (`challengeBests` in the save, sanitised on load), never the flight high score. XP: 60 for a scored attempt, 100/200/300 for a medal, 60 for beating your best. Challenges never stamp the passport.
+- **Venues:** Phewa Lake, the Kathmandu valley and the summit of Sagarmatha (thin air). The show height is set from the highest ground in and around the box, and the run-in from the south clears the terrain.
+- **Difficulties:**
+
+  | | Manoeuvres | Order | Box | Floor | Time |
+  |---|---|---|---|---|---|
+  | Cadet | roll, loop, knife edge, inverted pass | any | 2.6 km | 150 m | 7 min |
+  | Pilot | + Immelmann | fixed | 2.0 km | 200 m | 7 min |
+  | Ace | + split-S | fixed | 1.6 km | 250 m | 6 min |
+
+- **Judge** (`src/game/challenge/airshow.ts`): recognises each manoeuvre from the jet's body rates and attitude, without any button to press. It scores how well the heading and height were held (and, for the Immelmann and split-S, how close to a reversal). A manoeuvre flown outside the box keeps half its points (three quarters on Cadet). On Cadet a better repeat replaces the earlier one. On ordered shows a manoeuvre out of turn is called but doesn't count.
+- **Score** out of 10,000: manoeuvres 8,000, pace 1,000 (full with 40% of the time left), show floor 1,000 (−350 each time below it). A show cut short by time or the pause menu still scores what was flown. Medals are the same as the Landing Challenge.
+- **Briefing:** what the judges look at, a step-by-step guide to each manoeuvre in that difficulty, tips for the venue and the medal scores.
+- **HUD:** the next manoeuvre and how to fly it, progress, time, judging calls ("LOOP · 86%", "NEXT IS THE KNIFE EDGE"), floor and box warnings, the distance to the box, and a marker to the show centre when you are away from it.
+- **Fixed on the way:** Strike and Dogfight flights no longer stamp the whole passport. Battles mark every place as visited, and the record carried them through.
+
+Measured (local production build):
+
+- **Judge with the real flight model.** Unit tests fly each manoeuvre with the game's physics and a scripted pilot: roll, loop, knife edge, inverted pass, Immelmann and split-S are each recognised, and the loop is never mistaken for an Immelmann or split-S (or the other way round).
+- **Real game.** An autopilot flying through the game's own touch controls:
+
+  | Show | Size | Score | Medal |
+  |---|---|---|---|
+  | Phewa Lake Cadet | 1280×720 | 8,895–8,897 | silver |
+  | Kathmandu Valley Pilot (with the Immelmann) | 844×390 | 7,637 | silver |
+
+  It lost points for its loops (about 210 m off its entry height) and for drifting out of the box on the later manoeuvres. No page errors, one best saved, no passport stamps. The hub and briefing were also checked at 640×360.
+- **UX audit** (now covering the hub and the airshow briefing): 0 failures and 0 warnings at all three sizes in the dark, light and high-contrast themes.
+- **Performance**, on an idle GPU (3.2% before the runs), interleaved with the Landing Challenge build:
+
+  | | Landing Challenge | Airshow |
+  |---|---|---|
+  | Menu ready, High | 3.21–3.51 s | 2.75–3.29 s |
+  | Frame rate, Low / High | 60.0 / 60.0–60.1 fps | 60.0 / 59.9–60.0 fps |
+  | p99 frame time | 17.1–17.2 ms | 17.0–17.1 ms |
+  | JS / CSS | 462 / 17 KB | 470 / 17 KB |
+
+  During the airshow flight itself the HUD frame counter read 60 fps throughout.
+
+Not tested:
+
+- Flown by hand, on a real phone or with a gamepad.
+- The Sagarmatha venue and Ace in the browser. The judge's split-S was checked in the unit tests only.
+
 ---
 
 ## Phase 11: world detail ⏳

@@ -1,7 +1,7 @@
 import type { AircraftId, PaintMod, SkinId } from "./aircraft/catalog";
 // Shared types between the engine (src/game) and the React shell. No React or Three imports here.
 
-export type GameMode = "mission" | "score" | "free" | "race" | "combat" | "dogfight" | "landing";
+export type GameMode = "mission" | "score" | "free" | "race" | "combat" | "dogfight" | "landing" | "challenge";
 export type StartLocation = "kathmandu" | "lukla" | "pokhara-air" | "everest-air";
 export type ViewMode = "chase-near" | "chase-far" | "cockpit" | "wingtip" | "topdown" | "cinematic" | "freelook";
 export const VIEW_MODES: ViewMode[] = ["chase-near", "chase-far", "cockpit", "wingtip", "topdown", "cinematic", "freelook"];
@@ -132,6 +132,47 @@ export interface FlightRecord {
   distance?: number;
   /** Landing Challenge runs. */
   landing?: LandingRecord;
+  /** Phase 10 challenge runs (airshow and the others). */
+  challenge?: ChallengeRecord;
+}
+
+/** A challenge attempt (Aerobatic Airshow and the other Phase 10 challenges). */
+export interface ChallengeRecord {
+  kind: string;
+  variant: string;
+  difficulty: string;
+  /** 0..10,000. */
+  score: number;
+  medal: "gold" | "silver" | "bronze" | null;
+  fail: string | null;
+  /** Headline numbers for the results screen. */
+  stats: Array<{ label: string; value: string }>;
+  parts: Array<{ label: string; points: number; max: number; detail: string }>;
+}
+
+/** Challenge HUD data (reused object). */
+export interface ChallengeTelemetry {
+  /** Panel: challenge name, then variant and difficulty. */
+  title: string;
+  sub: string;
+  /** The big line (what to do now) and the line under it. */
+  big: string;
+  line: string;
+  /** Progress, e.g. "3/5". */
+  progress: string;
+  /** Seconds left (-1 to hide). */
+  timeLeft: number;
+  /** Centre cue (judging calls, warnings). */
+  cue: string;
+  cueTone: "info" | "good" | "warn";
+  /** Bottom status row. */
+  status: string;
+  statusTone: "info" | "good" | "warn";
+  /** Show the on-screen marker (the engine projects the challenge's target into gateMarker). */
+  marker: boolean;
+  /** Distance to the target (m), and how far above (+) or below it is. */
+  markerDist: number;
+  markerDy: number;
 }
 
 /** A Landing Challenge attempt, as the results screen and the save keep it. */
@@ -221,6 +262,8 @@ export interface Telemetry {
   formation: FormationTelemetry | null;
   /** Landing Challenge (null outside it). */
   landing: LandingTelemetry | null;
+  /** Phase 10 challenges (null outside them). */
+  challenge: ChallengeTelemetry | null;
 }
 
 export interface CrewTelemetry {

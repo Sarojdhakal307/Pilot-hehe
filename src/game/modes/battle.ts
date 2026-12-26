@@ -28,7 +28,9 @@ function battle(id: BattleKind): ModeModule {
     // no flight score or landing finish in a fight; every landmark counts as visited
     step(h, dt) { tickComplete(h, dt, 4); },
     hud() { /* the combat controller fills its own HUD block */ },
-    results() { /* battles end with the room's results, not a flight record */ },
+    // battles end with the room's results; a flight record still comes from crashing or ending the
+    // flight, and every place is marked visited here (to hide beacons), so it must not stamp the passport
+    results(_h, rec) { rec.himals = []; delete rec.places; },
     teardown(h) { h.clearBattle(); },
   };
 }

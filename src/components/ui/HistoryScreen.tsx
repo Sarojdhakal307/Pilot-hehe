@@ -9,7 +9,7 @@ import { formatDuration } from "../device";
 import { Icon, type IconName } from "./icons";
 import { REPLAY_BUDGET, type ReplayMeta } from "@/game/replay/tape";
 
-const MODE_NAME: Record<string, string> = { mission: "Mission", score: "Score", free: "Free flight", race: "Race", combat: "Strike", dogfight: "Dogfight", landing: "Landing" };
+const MODE_NAME: Record<string, string> = { mission: "Mission", score: "Score", free: "Free flight", race: "Race", combat: "Strike", dogfight: "Dogfight", landing: "Landing", challenge: "Challenge" };
 
 /** Replays kept in this browser: play or delete. */
 function SavedReplays({ replays, onPlay, onDelete }: { replays: ReplayMeta[]; onPlay: (m: ReplayMeta) => void; onDelete: (m: ReplayMeta) => void }) {

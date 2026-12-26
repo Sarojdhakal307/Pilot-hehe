@@ -41,10 +41,14 @@ import type { ReplayCam } from "./camera/cameraRig";
 import { APPROACHES, DIFFICULTY, approachSpeed, approachStart, fullPath, landingFrame, pathMarks, withFlaps, type ApproachId, type LandingDifficulty } from "./landing/landing";
 import { ApproachHoops } from "./landing/hoops";
 import type { LandingRun } from "./modes/landing";
+import type { ChallengeRun } from "./modes/challenge";
+import { SESSIONS } from "./challenge/registry";
+import { CHALLENGE_HOOP_RADIUS, type ChallengeCtx, type ChallengeWeather } from "./challenge/session";
+import type { ChallengeDifficulty, ChallengeKind } from "./challenge/defs";
 import type { NetClient } from "./net/client";
 import { FLAG_AB, FLAG_CRASHED, FLAG_GEAR, FLAG_GROUND, FLAG_RESPAWN, STATE_HZ, type Handoff, type StateTuple } from "./net/protocol";
 import { INTERP_DELAY_MS, type Pose } from "./net/interp";
-import type { CombatMarker, MapContact, CrewTelemetry, FormationTelemetry, RaceTelemetry, RemoteTag } from "./types";
+import type { ChallengeTelemetry, CombatMarker, MapContact, CrewTelemetry, FormationTelemetry, RaceTelemetry, RemoteTag } from "./types";
 import { CombatController, type BattleKind, type CombatHost } from "./combat/controller";
 import { CombatFx } from "./combat/effects";
 import { arenaSpawn, type Spawn } from "./combat/arena";
@@ -211,7 +215,7 @@ export class Engine {
   readonly telemetry: Telemetry = {
     score: 0, multiplier: 1, combo: 0, agl: 0, msl: 0, speed: 0, heading: 0, pitch: 0, roll: 0, throttle: 0, afterburner: false,
     gForce: 1, gearDown: true, onGround: false, stall: false, pullUp: false, outOfBounds: false, mach: 0, fps: 60, timeLeft: -1,
-    x: 0, z: 0, nearest: null, visited: 0, totalHimals: HIMALS.length, race: null, combat: null, crew: null, formation: null, landing: null,
+    x: 0, z: 0, nearest: null, visited: 0, totalHimals: HIMALS.length, race: null, combat: null, crew: null, formation: null, landing: null, challenge: null,
   };
   readonly fx: ScreenFx = { sunX: 0, sunY: 0, sunVis: 0, gTunnel: 0, redout: 0, flash: 0 };
   /** Per place: screen x, screen y (CSS px), visible (0/1), distance (m). */
@@ -267,6 +271,18 @@ export class Engine {
   private landingTm: LandingTelemetry = {
     name: "", difficulty: "", phase: "approach", guidance: true, toAim: 0, glideDots: 0, locDots: 0, steer: 0, refKmh: 0, sink: 0, timeLeft: -1, hoops: 0, hoopsTotal: 0,
   };
+  /** Phase 10 challenges: the attempt, its HUD data, weather, marker target, rings and gates. */
+  private challenge: ChallengeRun | null = null;
+  private challengeTm: ChallengeTelemetry = {
+    title: "", sub: "", big: "", line: "", progress: "", timeLeft: -1, cue: "", cueTone: "info", status: "", statusTone: "info", marker: false, markerDist: 0, markerDy: 0,
+  };
+  private cWeather: ChallengeWeather = { fog: 0, snow: 0, turbulence: 0 };
+  private cTarget: THREE.Vector3 | null = null;
+  private cHoops = new ApproachHoops(CHALLENGE_HOOP_RADIUS);
+  private cHoopNext = 0;
+  private cGateK = -1;
+  private cGroup = new THREE.Group();
+  private readonly challengeCtx: ChallengeCtx = this.buildChallengeCtx();
   private remotes: RemotePlayers;
   private remoteExplosion: Explosion | null = null;
   private net: NetClient | null = null;
@@ -562,6 +578,7 @@ export class Engine {
     this.ghostMat?.dispose();
     this.gates.dispose();
     this.hoops.dispose();
+    this.cHoops.dispose();
     this.remotes.dispose();
     this.combat?.dispose();
     this.detachNet();
@@ -634,7 +651,7 @@ export class Engine {
     this.beacons = new Beacons(this.places.map((p) => new THREE.Vector3(p.x, p.y + 50, p.z)));
     for (const o of [this.sky.mesh, this.clouds.mesh, this.explosion.mesh, this.snow.points, this.speedLines.mesh, this.trailL.mesh,
       this.trailR.mesh, this.contrail.mesh, this.trees.group, this.cityLights.points, this.runwayFx.group, this.plumes.mesh, this.beacons.group, this.jet.group,
-      this.gates.group, this.hoops.group, this.remotes.group, this.remoteExplosion.mesh]) {
+      this.gates.group, this.hoops.group, this.cHoops.group, this.cGroup, this.remotes.group, this.remoteExplosion.mesh]) {
       this.scene.add(o);
     }
     this.disposables.push(this.sky, this.clouds, this.explosion, this.snow, this.speedLines, this.trailL, this.trailR, this.contrail,
@@ -738,6 +755,9 @@ export class Engine {
       get raceTm() { return self.raceTm; },
       get landing() { return self.landing; },
       get landingTm() { return self.landingTm; },
+      get challenge() { return self.challenge; },
+      get challengeTm() { return self.challengeTm; },
+      get challengeCtx() { return self.challengeCtx; },
       get lastSink() { return self.lastSink; },
       get completeTimer() { return self.completeTimer; },
       set completeTimer(v: number) { self.completeTimer = v; },
@@ -748,6 +768,32 @@ export class Engine {
       clearRace: () => { self.race = null; self.gates.setCourse(null); },
       clearBattle: () => self.endCombat(),
       clearLanding: () => self.clearLanding(),
+      clearChallenge: () => self.clearChallenge(),
+    };
+  }
+
+  private buildChallengeCtx(): ChallengeCtx {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const self = this;
+    return {
+      get ac() { return self.ac; },
+      get hf() { return self.hf!; },
+      get audio() { return self.audio; },
+      get fx() { return self.fx; },
+      get places() { return self.places; },
+      get runways() { return self.runways; },
+      get runTime() { return self.runTime; },
+      get lastSink() { return self.lastSink; },
+      get weather() { return self.cWeather; },
+      get time() { return self.time; },
+      get group() { return self.cGroup; },
+      popup: (text, kind) => self.events.emit("popup", { text, points: 0, kind }),
+      haptic: (p) => self.haptic(p),
+      setTarget: (p) => { self.cTarget = p ? (self.cTarget ?? new THREE.Vector3()).set(p.x, p.y, p.z) : null; },
+      setHoops: (h) => { self.cHoops.set(h); self.cHoopNext = 0; },
+      setNextHoop: (i) => { self.cHoopNext = i; },
+      setCourse: (c) => { self.gates.setCourse(c); self.cGateK = c ? 0 : -1; },
+      setNextGate: (k) => { self.cGateK = k; },
     };
   }
 
@@ -829,17 +875,9 @@ export class Engine {
     // gear up (Pilot, Ace) means no flaps yet, so the start is faster: slowing down is part of the job
     this.ac.reset(s.x, s.y, s.z, s.heading, (diff.gearDown ? ref : approachSpeed(baseSpec, frame.level)) + 8, false);
     this.ac.spec = diff.gearDown ? flapSpec : baseSpec;
-    // start trimmed: nose up at the angle of attack that holds the jet on the path
-    {
-      const sp = this.ac.spec, v = this.ac.speed;
-      const cl = (sp.mass * 9.81) / (0.5 * airDensity(s.y) * v * v * sp.wingArea);
-      const alpha = Math.min(sp.alphaStall * 0.7, cl / sp.clAlpha);
-      const n = fullPath(a)[1], descent = Math.atan2(a.path[0][2] - n[2], Math.hypot(n[0] - a.path[0][0], n[1] - a.path[0][1]));
-      _euler.set(alpha - descent, -s.heading, 0, "YXZ");
-      this.ac.quat.setFromEuler(_euler);
-      this.ac.vel.set(Math.sin(s.heading) * Math.cos(descent), -Math.sin(descent), -Math.cos(s.heading) * Math.cos(descent)).multiplyScalar(v);
-      this.ac.prevQuat.copy(this.ac.quat);
-    }
+    // start trimmed on the path
+    const n = fullPath(a)[1];
+    this.trimAircraft(s.heading, Math.atan2(a.path[0][2] - n[2], Math.hypot(n[0] - a.path[0][0], n[1] - a.path[0][1])));
     if (diff.gearDown) { this.ac.gearDown = true; this.ac.gearT = 1; }
     this.input.reset(0.4);
     this.score.reset();
@@ -874,6 +912,73 @@ export class Engine {
     this.input.actionsEnabled = true;
     this.audio.unlock();
     this.events.emit("hint", { text: diff.gearDown ? `${a.name}: follow the hoops down to the runway.` : `${a.name}: lower the gear (G) and follow the path down.` });
+  }
+
+  /** Nose up at the angle of attack that holds the jet on a straight path descending at `descent` (rad). */
+  private trimAircraft(heading: number, descent: number): void {
+    const sp = this.ac.spec, v = this.ac.speed;
+    const cl = (sp.mass * 9.81 * Math.cos(descent)) / (0.5 * airDensity(this.ac.pos.y) * v * v * sp.wingArea);
+    const alpha = Math.min(sp.alphaStall * 0.7, cl / sp.clAlpha);
+    _euler.set(alpha - descent, -heading, 0, "YXZ");
+    this.ac.quat.setFromEuler(_euler);
+    this.ac.vel.set(Math.sin(heading) * Math.cos(descent), -Math.sin(descent), -Math.cos(heading) * Math.cos(descent)).multiplyScalar(v);
+    this.ac.prevQuat.copy(this.ac.quat);
+  }
+
+  /** A Phase 10 challenge: the kind's session picks the start; the rest is shared. */
+  startChallenge(kind: ChallengeKind, variant: string, difficulty: ChallengeDifficulty): void {
+    const hf = this.hf;
+    const make = SESSIONS[kind];
+    if (!hf || !make) return;
+    this.enterMode("challenge");
+    this.clearChallenge(); // a restart stays in the same mode, so the old attempt is dropped here
+    this.ac.spec = AIRCRAFT[this.settings.aircraft].spec;
+    const session = make(this.challengeCtx, variant, difficulty);
+    const s = session.start;
+    this.ac.reset(s.x, s.y, s.z, s.heading, s.speed, false);
+    this.trimAircraft(s.heading, 0);
+    if (s.gearDown) { this.ac.gearDown = true; this.ac.gearT = 1; }
+    this.input.reset(s.throttle ?? 0.75);
+    this.score.reset();
+    this.challenge = { kind, variant, difficulty, session, endTimer: -1, decided: false, fail: null, timeLeftAtEnd: 0 };
+    this.visited = this.places.map(() => false); // challenges never visit places
+    this.runTime = 0;
+    this.stats = { maxSpeed: 0, minAgl: Infinity, maxAgl: 0, distance: 0 };
+    this.crashTimer = 0;
+    this.landedTimer = 0;
+    this.completeTimer = -1;
+    this.hintTimer = 9999;
+    this.highTimer = 0;
+    this.touchedDown = false;
+    this.runEnded = false;
+    this.boomArmed = true;
+    this.tape.clear();
+    this.trailL.clear();
+    this.trailR.clear();
+    this.contrail.clear();
+    this.jet.group.visible = true;
+    this.acc = 0;
+    this.renderPos.copy(this.ac.pos);
+    this.renderQuat.copy(this.ac.quat);
+    this.rig.setMode(this.settings.view, this.ac.pos, true);
+    this.state = "playing";
+    this.input.flightEnabled = true;
+    this.input.actionsEnabled = true;
+    this.audio.unlock();
+    this.events.emit("hint", { text: session.hint });
+  }
+
+  /** Drops the challenge attempt, its visuals and its weather. */
+  private clearChallenge(): void {
+    this.challenge?.session.dispose(this.challengeCtx);
+    this.challenge = null;
+    this.cWeather.fog = 0;
+    this.cWeather.snow = 0;
+    this.cWeather.turbulence = 0;
+    this.cTarget = null;
+    this.cHoops.set(null);
+    if (this.cGateK >= 0 && !this.race) this.gates.setCourse(null);
+    this.cGateK = -1;
   }
 
   /** Time trial (solo) or a networked race: grid start, countdown, gates, respawns. */
@@ -1511,6 +1616,7 @@ export class Engine {
     this.setPhoto(false);
     this.race = null;
     this.clearLanding();
+    this.clearChallenge();
     this.endCombat();
     this.formation.reset();
     this.gates.setCourse(null);
@@ -2229,16 +2335,25 @@ export class Engine {
     // inside a cloud: the world whites out and the air gets bumpy
     const inCloud = this.state === "loading" ? 0 : this.clouds.immersion(cam.position);
     this.cloudK += (inCloud - this.cloudK) * damp(4, dt);
-    env.applyCloudImmersion(this.cloudK, cam.position.y);
-    this.rig.turbulence = this.state === "playing" || this.state === "replay" ? this.cloudK : 0;
+    // a challenge's weather (storm fog, snow, rough air) adds to the world's
+    const cw = this.challenge ? this.cWeather : null;
+    env.applyCloudImmersion(cw ? Math.max(this.cloudK, cw.fog) : this.cloudK, cam.position.y);
+    this.rig.turbulence = this.state === "playing" || this.state === "replay" ? Math.max(this.cloudK, cw?.turbulence ?? 0) : 0;
     const tier = TIERS[this.quality.tier];
     this.clouds.set(p.clouds, p.cloudBase, tier.clouds);
-    this.snow.set(p.snowfall, this.viewport.h);
+    this.snow.set(Math.max(p.snowfall, cw?.snow ?? 0), this.viewport.h);
     this.cityLights?.update(this.viewport.h * this.renderer.getPixelRatio(), p.night);
     this.runwayFx?.setNight(p.night);
     this.explosion.update(simDt);
     this.remoteExplosion?.update(dt);
     if (this.race) this.gates.update(this.race.tracker.k, cam.position, this.time);
+    else if (this.cGateK >= 0) this.gates.update(this.cGateK, cam.position, this.time);
+    if (this.challenge) {
+      this.cHoops.update(this.cHoopNext, this.time);
+      const tm = this.challengeTm, tg = this.cTarget;
+      tm.markerDist = tg ? Math.hypot(tg.x - this.ac.pos.x, tg.z - this.ac.pos.z) : 0;
+      tm.markerDy = tg ? tg.y - this.ac.pos.y : 0;
+    }
     if (this.landing) this.hoops.update(this.landing.nextHoop, this.time);
     this.updateGhost(p.night);
     if (this.net) this.remotes.update(this.net, dt, this.time, p.night, cam, this.viewport.w, this.viewport.h);
@@ -2403,6 +2518,7 @@ export class Engine {
     t.timeLeft = -1;
     t.race = null;
     t.landing = null;
+    t.challenge = null;
     this.run.hud(this.modeHost, t);
     t.combat = this.combat?.active ? this.combat.tm : null;
     t.crew = this.seat.aboard ? this.crewTm : null;
@@ -2443,10 +2559,13 @@ export class Engine {
   readonly gateMarker = new Float32Array(4);
   private updateGateMarker(): void {
     const r = this.race, M = this.gateMarker;
-    if (!r || r.tracker.k >= r.course.total) { M[2] = 0; M[3] = 0; return; }
-    const g = r.course.gates[gateIndexFor(r.course, r.tracker.k)];
     const cam = this.rig.camera;
-    _v.set(g.x, g.y, g.z).project(cam);
+    if (r && r.tracker.k < r.course.total) {
+      const g = r.course.gates[gateIndexFor(r.course, r.tracker.k)];
+      _v.set(g.x, g.y, g.z);
+    } else if (!r && this.challenge && this.cTarget) _v.copy(this.cTarget);
+    else { M[2] = 0; M[3] = 0; return; }
+    _v.project(cam);
     const behind = _v.z > 1;
     let x = _v.x, y = _v.y;
     if (behind) { x = -x; y = -y; }

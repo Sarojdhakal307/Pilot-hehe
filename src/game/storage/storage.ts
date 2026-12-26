@@ -2,6 +2,7 @@ import type { FlightRecord, Settings, Stats } from "../types";
 import { sanitize, sanitizeSettings } from "../settings";
 import { applyFlight, emptyProgress, rebuildProgress, sanitizeProgress, type Progress, type ProgressResult } from "../progression/progress";
 import type { AchievementContext } from "../progression/achievements";
+import { CHALLENGE_KEY_RE, challengeKey } from "../challenge/defs";
 
 /** Bump when the stored shape changes, and add a step to migrate(). */
 export const SCHEMA_VERSION = 3;
@@ -23,6 +24,8 @@ export interface SaveData {
   progress: Progress;
   /** Best Landing Challenge score per "approach:difficulty" (optional: older saves have none). */
   landingBests?: Record<string, number>;
+  /** Best challenge score per "kind:variant:difficulty" (optional: older saves have none). */
+  challengeBests?: Record<string, number>;
 }
 
 export interface PilotProfile {
@@ -45,6 +48,15 @@ function sanitizeLandingBests(v: unknown): Record<string, number> {
   if (!v || typeof v !== "object" || Array.isArray(v)) return out;
   for (const [k, n] of Object.entries(v as Record<string, unknown>)) {
     if (/^[a-z0-9]{2,16}:(cadet|pilot|ace)$/.test(k) && typeof n === "number" && Number.isFinite(n) && n > 0) out[k] = Math.min(10_000, Math.round(n));
+  }
+  return out;
+}
+
+function sanitizeChallengeBests(v: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [k, n] of Object.entries(v as Record<string, unknown>)) {
+    if (CHALLENGE_KEY_RE.test(k) && typeof n === "number" && Number.isFinite(n) && n > 0) out[k] = Math.min(10_000, Math.round(n));
   }
   return out;
 }
@@ -145,6 +157,7 @@ export function parseSave(defaults: Settings, text: string, now = Date.now(), ct
     raceBests,
     modeBests: sanitizeModeBests(raw.modeBests),
     landingBests: sanitizeLandingBests(raw.landingBests),
+    challengeBests: sanitizeChallengeBests(raw.challengeBests),
     profile,
     progress: raw.progress && typeof raw.progress === "object"
       ? sanitizeProgress(raw.progress)
@@ -205,14 +218,26 @@ export function recordFlight(data: SaveData, rec: FlightRecord, ranked: boolean,
       landingBest = true;
     }
   }
-  const scored = !rec.race && !rec.landing;
+  // challenges likewise: per kind, variant and difficulty
+  const challengeBests = { ...(data.challengeBests ?? {}) };
+  let challengeBest = false;
+  let challengeBeaten = false;
+  if (rec.challenge && rec.challenge.score > 0) {
+    const key = challengeKey(rec.challenge.kind, rec.challenge.variant, rec.challenge.difficulty);
+    if (CHALLENGE_KEY_RE.test(key) && rec.challenge.score > (challengeBests[key] ?? 0)) {
+      challengeBeaten = challengeBests[key] !== undefined;
+      challengeBests[key] = Math.min(10_000, Math.round(rec.challenge.score));
+      challengeBest = true;
+    }
+  }
+  const scored = !rec.race && !rec.landing && !rec.challenge;
   const scoreBest = scored && ranked && rec.score > data.stats.highScore && rec.score > 0;
   const modeBests = { ...(data.modeBests ?? {}) };
   if (scored && ranked && rec.score > 0 && rec.score > (modeBests[rec.mode] ?? 0)) modeBests[rec.mode] = Math.round(rec.score);
-  const newBest = scoreBest || raceBest || landingBest;
+  const newBest = scoreBest || raceBest || landingBest || challengeBest;
   const discovered = new Set(data.stats.himalsDiscovered);
   rec.himals.forEach((h) => discovered.add(h));
-  const progress = applyFlight(data.progress, rec, ctx, raceBest || landingBeaten);
+  const progress = applyFlight(data.progress, rec, ctx, raceBest || landingBeaten || challengeBeaten);
   return {
     newBest,
     progress,
@@ -228,6 +253,7 @@ export function recordFlight(data: SaveData, rec: FlightRecord, ranked: boolean,
       raceBests: bests,
       modeBests,
       landingBests,
+      challengeBests,
       progress: progress.progress,
     },
   };

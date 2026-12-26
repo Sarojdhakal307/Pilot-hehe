@@ -15,7 +15,8 @@ import { skinBackground } from "./hangar";
 import { MODE_META, START_NAME, type MenuMode } from "./meta";
 import { RankChip, XpSummary } from "./pilot";
 import { LandingResults } from "./landing";
-import { flag } from "@/game/flags";
+import { ChallengeResults, anyChallenge } from "./challenge";
+import { CHALLENGES, variantOf, type ChallengeDifficulty, type ChallengeKind } from "@/game/challenge/defs";
 import { APPROACHES, DIFFICULTY, type ApproachId, type LandingDifficulty } from "@/game/landing/landing";
 import { recordsBroken, type BrokenRecord, type Progress, type ProgressResult } from "@/game/progression/progress";
 
@@ -23,7 +24,7 @@ export type { MenuMode };
 
 
 // modes still behind a feature flag stay off the menu until they are finished
-const menuModes = () => (Object.keys(MODE_META) as MenuMode[]).filter((m) => m !== "landing" || flag("landingChallenge"));
+const menuModes = () => (Object.keys(MODE_META) as MenuMode[]).filter((m) => m !== "challenges" || anyChallenge());
 
 const hexColor = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 
@@ -205,7 +206,7 @@ export interface NextAction {
   run: () => void;
 }
 
-const MODE_NAME: Record<string, string> = { mission: "Explore", score: "Score Attack", free: "Free Flight", race: "Race", combat: "Strike", dogfight: "Dogfight", landing: "Landing Challenge" };
+const MODE_NAME: Record<string, string> = { mission: "Explore", score: "Score Attack", free: "Free Flight", race: "Race", combat: "Strike", dogfight: "Dogfight", landing: "Landing Challenge", challenge: "Challenge" };
 
 function recordText(r: BrokenRecord, mph: boolean, ft: boolean): [string, string] {
   const f = (v: number) => {
@@ -221,7 +222,7 @@ function recordText(r: BrokenRecord, mph: boolean, ft: boolean): [string, string
   return [f(r.value), f(r.before)];
 }
 
-export function GameOver({ summary, settings, best, onAgain, onReplay, onMenu, onHangar, next, canReplay, raceBest, prevRaceBest, medals, xp, prevLandingBest }: {
+export function GameOver({ summary, settings, best, onAgain, onReplay, onMenu, onHangar, next, canReplay, raceBest, prevRaceBest, medals, xp, prevLandingBest, prevChallengeBest }: {
   summary: RunSummary; settings: Settings; best: number; onAgain: () => void; onReplay: () => void; onMenu: () => void; canReplay: boolean;
   /** Open the hangar (and come back here). */
   onHangar?: () => void;
@@ -233,14 +234,18 @@ export function GameOver({ summary, settings, best, onAgain, onReplay, onMenu, o
   xp?: ProgressResult | null;
   /** Landing Challenge: the best score for this approach and difficulty before this attempt. */
   prevLandingBest?: number;
+  /** Challenges: the best score for this kind, variant and difficulty before this attempt. */
+  prevChallengeBest?: number;
 }) {
   const L = settings.language;
   const race = summary.race;
   const ft = settings.units.alt === "ft", mph = settings.units.speed === "mph";
   const outcome = t(summary.outcome === "crashed" ? "crashed" : summary.outcome === "landed" ? "landed" : summary.outcome === "completed" ? "completed" : summary.outcome === "timeup" ? "timeup" : "ended", L);
   const land = summary.landing;
-  const heading = land ? (land.fail === null ? t("landed", L) : land.fail === "crash" ? t("crashed", L) : "Missed landing") : race ? (race.timeMs !== null ? t("raceFinished", L) : summary.outcome === "crashed" ? t("crashed", L) : t("ended", L)) : outcome;
-  const kicker = land ? `${MODE_NAME.landing} · ${APPROACHES[land.approach as ApproachId]?.name ?? land.approach} · ${DIFFICULTY[land.difficulty as LandingDifficulty]?.name ?? land.difficulty}` : race ? `${MODE_NAME.race} · ${COURSES[race.course as CourseId]?.name ?? race.course}${race.laps > 1 ? ` · ${race.laps} laps` : ""}` : MODE_NAME[summary.mode] ?? summary.mode;
+  const ch = summary.challenge;
+  const chDef = ch ? CHALLENGES[ch.kind as ChallengeKind] : undefined;
+  const heading = ch ? (ch.fail === null ? "Challenge complete" : ch.fail === "crash" ? t("crashed", L) : chDef?.failText[ch.fail] ?? t("ended", L)) : land ? (land.fail === null ? t("landed", L) : land.fail === "crash" ? t("crashed", L) : "Missed landing") : race ? (race.timeMs !== null ? t("raceFinished", L) : summary.outcome === "crashed" ? t("crashed", L) : t("ended", L)) : outcome;
+  const kicker = ch ? `${chDef?.name ?? ch.kind} · ${chDef ? variantOf(chDef.kind, ch.variant).name : ch.variant} · ${chDef?.levels[ch.difficulty as ChallengeDifficulty]?.name ?? ch.difficulty}` : land ? `${MODE_NAME.landing} · ${APPROACHES[land.approach as ApproachId]?.name ?? land.approach} · ${DIFFICULTY[land.difficulty as LandingDifficulty]?.name ?? land.difficulty}` : race ? `${MODE_NAME.race} · ${COURSES[race.course as CourseId]?.name ?? race.course}${race.laps > 1 ? ` · ${race.laps} laps` : ""}` : MODE_NAME[summary.mode] ?? summary.mode;
   const medal = race && race.timeMs !== null && medals ? medalFor(race.timeMs, medals) : null;
   const delta = race && race.timeMs !== null && prevRaceBest !== undefined ? race.timeMs - prevRaceBest : null;
   const broken = xp ? recordsBroken(xp) : [];
@@ -268,7 +273,7 @@ export function GameOver({ summary, settings, best, onAgain, onReplay, onMenu, o
           <button type="button" className="btn rs-minor" style={{ gridColumn: onHangar ? "span 2" : "span 3" }} onClick={onMenu} aria-label={t("mainMenu", L)}><Icon name="home" size={17} /> <span className="rs-lbl truncate">{t("mainMenu", L)}</span></button>
         </div>
       }>
-      {land ? <LandingResults rec={land} newBest={summary.newBest} prevBest={prevLandingBest} ft={ft} /> : <>
+      {ch ? <ChallengeResults rec={ch} newBest={summary.newBest} prevBest={prevChallengeBest} /> : land ? <LandingResults rec={land} newBest={summary.newBest} prevBest={prevLandingBest} ft={ft} /> : <>
       <div className="rs-hero">
         <div className="min-w-0">
           <div className="ui-cap">{race ? "Time" : t("score", L)}</div>

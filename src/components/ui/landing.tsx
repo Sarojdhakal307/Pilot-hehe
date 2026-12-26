@@ -12,7 +12,7 @@ import {
 import { t } from "../i18n";
 import { ScreenFrame } from "./common";
 import { Icon } from "./icons";
-import { MODE_META } from "./meta";
+import { LANDING_ACCENT } from "./meta";
 import { Medal } from "./race";
 
 const Cap = ({ children }: { children: React.ReactNode }) => <h3 className="ui-cap mb-2">{children}</h3>;
@@ -34,8 +34,8 @@ function ApproachSketch({ a }: { a: ApproachDef }) {
   return (
     <svg viewBox={`${x0} ${y0} ${w} ${h}`} className="h-full w-full" role="img" aria-label={`Approach path for ${a.name}`} preserveAspectRatio="xMidYMid meet">
       <rect x={-rw / 2} y={-r.length} width={rw} height={r.length} rx={rw / 3} fill="var(--text)" opacity="0.85" />
-      <path d={line} fill="none" stroke={MODE_META.landing.color} strokeWidth={u * 1.1} strokeDasharray={`${u * 3} ${u * 2}`} strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx={sx} cy={sy} r={u * 2.4} fill={MODE_META.landing.color} />
+      <path d={line} fill="none" stroke={LANDING_ACCENT} strokeWidth={u * 1.1} strokeDasharray={`${u * 3} ${u * 2}`} strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx={sx} cy={sy} r={u * 2.4} fill={LANDING_ACCENT} />
       <circle cx={0} cy={-a.aim} r={u * 1.8} fill="var(--gold)" />
     </svg>
   );
@@ -52,7 +52,7 @@ export function LandingSelect({ settings, bests, onBack, onStart }: {
   const d = DIFFICULTY[diff];
   const best = bests[landingKey(approach, diff)];
   const bestMedal = best !== undefined ? medalFor(best) : null;
-  const accent = MODE_META.landing.color;
+  const accent = LANDING_ACCENT;
   return (
     <ScreenFrame title="Landing Challenge" icon="runway" accent={accent} kicker="Mode" onBack={onBack} backLabel={t("back", L)} wide
       footer={<button type="button" className="btn btn-primary h-13 w-full text-base" onClick={() => onStart(approach, diff)}><Icon name="play" size={16} /> Fly the approach</button>}>

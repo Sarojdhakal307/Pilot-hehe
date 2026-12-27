@@ -32,6 +32,8 @@ export interface ApiProgress {
 export interface Me {
   /** False when the server runs without a database: multiplayer still works, accounts don't. */
   online: boolean;
+  /** Google sign-in is set up on this server. */
+  google?: boolean;
   user: ApiUser | null;
   stats: ApiStats | null;
   progress?: ApiProgress | null;

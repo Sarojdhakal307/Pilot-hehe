@@ -211,8 +211,18 @@ export default function GameApp() {
         analytics.start(st.analytics, { registered: !!me0?.user && !me0.user.guest, tier: eng.qualityTier });
         analytics.track("load", { ms: Math.round(performance.now()) });
         analytics.funnel("menu");
+        // back from Google sign-in (/api/auth/google/callback): say how it went, then tidy the URL
+        const qs = new URLSearchParams(window.location.search), auth = qs.get("auth");
+        if (auth) {
+          if (!qs.get("room")) window.history.replaceState(null, "", window.location.pathname);
+          const AUTH_TEXT: Record<string, string> = {
+            google: "Signed in with Google.", cancelled: "Google sign-in was cancelled.", expired: "Google sign-in took too long. Try again.",
+            busy: "Too many sign-in attempts. Wait a minute.", unavailable: "Google sign-in isn't set up on this server.", error: "Google sign-in failed. Try again.",
+          };
+          if (AUTH_TEXT[auth]) toast(AUTH_TEXT[auth], auth === "google" ? "himal" : "hint");
+        }
         // invite links: /?room=ABCD opens the multiplayer hub and joins once connected
-        const code = normalizeRoomCode(new URLSearchParams(window.location.search).get("room"));
+        const code = normalizeRoomCode(qs.get("room"));
         if (code) {
           pendingJoin.current = code;
           window.history.replaceState(null, "", window.location.pathname);
@@ -247,7 +257,7 @@ export default function GameApp() {
       eng.dispose();
       setEngine(null);
     };
-  }, [device.mobile]);
+  }, [device.mobile, toast]);
 
   // Persist + push settings into the engine and the document whenever they change.
   useEffect(() => {

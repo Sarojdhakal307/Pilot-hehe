@@ -56,6 +56,10 @@ services:
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       # auto (unset) marks cookies Secure on HTTPS requests; force with true/false
       COOKIE_SECURE: ${COOKIE_SECURE:-}
+      # Google sign-in: all three or none (see .env.example)
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
       PG_POOL_MAX: ${PG_POOL_MAX:-10}
     ports:
       - "${PORT:-3000}:3000"

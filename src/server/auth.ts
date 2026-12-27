@@ -219,6 +219,55 @@ export async function mergeGuestInto(guestId: string, userId: string): Promise<v
   });
 }
 
+/**
+ * Sign in or sign up with Google. In order:
+ * - an account already linked to this Google id: sign in to it;
+ * - an account with the same email: link it. Google has verified the email but this site never
+ *   did, so its password (which anyone could have set) is removed and its other sessions end;
+ * - a guest on this device: the guest becomes the account, keeping its id and results;
+ * - otherwise a new account, named after the Google profile.
+ * Returns the user, and the guest to merge into it when the guest did not become the account.
+ */
+export async function googleSignIn(current: User | null, id: { sub: string; email: string; name: string | null }): Promise<{ user: User; mergeGuest: string | null }> {
+  const guest = current?.guest ? current.id : null;
+  const cols = "id, name, email, is_guest, color";
+  const linked = await query<UserRow>(`SELECT ${cols} FROM users WHERE google_sub = $1`, [id.sub]);
+  if (linked[0]) return { user: toUser(linked[0]), mergeGuest: guest !== linked[0].id ? guest : null };
+
+  const byEmail = await query<UserRow>(`SELECT ${cols} FROM users WHERE lower(email) = $1 AND NOT is_guest`, [id.email]);
+  if (byEmail[0]) {
+    await forgetSessions(byEmail[0].id);
+    await query("DELETE FROM sessions WHERE user_id = $1", [byEmail[0].id]);
+    const rows = await query<UserRow>(
+      `UPDATE users SET google_sub = $2, password_hash = NULL WHERE id = $1 RETURNING ${cols}`, [byEmail[0].id, id.sub]);
+    return { user: toUser(rows[0]), mergeGuest: guest };
+  }
+
+  try {
+    if (guest) {
+      const rows = await query<UserRow>(
+        `UPDATE users SET email = $2, google_sub = $3, is_guest = false WHERE id = $1 AND is_guest RETURNING ${cols}`,
+        [guest, id.email, id.sub]);
+      if (rows[0]) {
+        await forgetSessions(guest);
+        return { user: toUser(rows[0]), mergeGuest: null };
+      }
+    }
+    const name = cleanName(id.name?.split(/\s+/)[0]) ?? `Pilot${Math.floor(1000 + Math.random() * 9000)}`;
+    const rows = await query<UserRow>(
+      `INSERT INTO users (name, email, google_sub, is_guest, color) VALUES ($1, $2, $3, false, $4) RETURNING ${cols}`,
+      [name, id.email, id.sub, current?.color ?? randomColor()]);
+    return { user: toUser(rows[0]), mergeGuest: null };
+  } catch (e) {
+    // two sign-ins racing for the same Google account or email: the other one won, use it
+    if ((e as { code?: string }).code === "23505") {
+      const rows = await query<UserRow>(`SELECT ${cols} FROM users WHERE google_sub = $1`, [id.sub]);
+      if (rows[0]) return { user: toUser(rows[0]), mergeGuest: guest !== rows[0].id ? guest : null };
+    }
+    throw e;
+  }
+}
+
 export async function updateProfile(user: User, nameIn: unknown, colorIn: unknown): Promise<User> {
   const name = nameIn === undefined ? user.name : cleanName(nameIn);
   if (!name) throw new AuthError("Pick a name of 2–16 letters or numbers.");

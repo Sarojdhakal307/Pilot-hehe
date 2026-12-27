@@ -3,15 +3,17 @@ import { userStats } from "@/server/results";
 import { pilotSummary } from "@/server/progress";
 import { currentUser, fail, handle, json, allow, readJson, requireDb, sameOrigin } from "@/server/http";
 import { dbConfigured, dbReady } from "@/server/db";
+import { googleConfigured } from "@/server/google";
 
 /** Who am I? Also tells the client whether online features are available at all. */
 export const GET = handle(async () => {
   const online = dbConfigured() && (await dbReady());
-  if (!online) return json({ online: false, user: null, stats: null, progress: null });
+  if (!online) return json({ online: false, google: false, user: null, stats: null, progress: null });
+  const google = googleConfigured();
   const user = await currentUser();
-  if (!user) return json({ online: true, user, stats: null, progress: null });
+  if (!user) return json({ online: true, google, user, stats: null, progress: null });
   const [stats, progress] = await Promise.all([userStats(user.id), pilotSummary(user.id)]);
-  return json({ online: true, user, stats, progress });
+  return json({ online: true, google, user, stats, progress });
 });
 
 export const PATCH = handle(async (req) => {

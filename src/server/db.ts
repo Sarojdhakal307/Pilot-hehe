@@ -182,6 +182,14 @@ const MIGRATIONS: Array<{ version: number; sql: string }> = [
        GROUP BY rr.user_id;
     `,
   },
+  {
+    // Google sign-in: the Google account id (the token's "sub") of accounts that use it. Additive only.
+    version: 4,
+    sql: `
+      ALTER TABLE users ADD COLUMN google_sub text;
+      CREATE UNIQUE INDEX users_google_sub_key ON users (google_sub) WHERE google_sub IS NOT NULL;
+    `,
+  },
 ];
 
 /** Applies pending migrations under an advisory lock, so several app replicas can start at once. */

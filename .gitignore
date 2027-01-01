@@ -13,3 +13,6 @@ test-results/
 dist/
 DockerData/
 serverconf/DockerData/
+
+# generated map tiles (scripts/build-world.mjs); copied to the server, never committed
+/world-data/

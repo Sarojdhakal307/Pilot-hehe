@@ -41,6 +41,9 @@ async function main() {
   const { adminForCookie, isAdminPath } = await import("../src/server/admin");
   const { startAnalyticsRollup } = await import("../src/server/analytics");
 
+  const { serveWorld } = await import("../src/server/world");
+  const worldDir = process.env.WORLD_DIR || path.join(dir, "world-data");
+
   const t0 = Date.now();
   loadServerTerrain(dir);
   console.log(`> terrain loaded in ${Date.now() - t0} ms`);
@@ -75,6 +78,8 @@ async function main() {
       });
       return;
     }
+    // Real Nepal map tiles: plain files, no need to go through Next
+    if (req.url?.startsWith("/world/")) { void serveWorld(req, res, worldDir); return; }
     void handle(req, res);
   });
   server.keepAliveTimeout = 65_000; // longer than typical load-balancer idle timeouts

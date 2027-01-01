@@ -52,10 +52,9 @@ describe("real world projection", () => {
 });
 
 describe("worlds", () => {
-  it("plays the classic world until the real one has data, whatever the flag says", () => {
-    expect(chooseWorld(false).id).toBe("classic");
-    expect(WORLDS.real.terrainUrl).toBeNull();
-    expect(chooseWorld(true).id).toBe("classic");
+  it("plays the classic world unless the real one is asked for", () => {
+    expect(chooseWorld(false)).toBe(WORLDS.classic);
+    expect(chooseWorld(true)).toBe(WORLDS.real);
   });
   it("the classic height field projects exactly like its file's grid, and back", () => {
     const d = decodeTerrain(new Uint8Array(zlib.gunzipSync(fs.readFileSync(path.resolve(__dirname, "../public/terrain/nepal-v1.bin")))));

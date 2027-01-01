@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { HeightField } from "../terrain/heightfield";
+import type { Landscape } from "../terrain/surface";
 import type { Environment } from "./environment";
 import { TREE_STRIDE } from "../terrain/protocol";
 import type { RunwayWorld } from "../world/world";
@@ -129,7 +129,7 @@ void main() {
 export class CityLights {
   readonly points: THREE.Points;
   private uniforms: Record<string, THREE.IUniform>;
-  constructor(env: Environment, hf: HeightField, cities: Array<{ x: number; z: number; r: number; lights: number }>, villages: number) {
+  constructor(env: Environment, hf: Landscape, cities: Array<{ x: number; z: number; r: number; lights: number }>, villages: number) {
     const r = rng(1234);
     const pos: number[] = [], size: number[] = [], col: number[] = [];
     const push = (x: number, z: number, s: number, warm: boolean) => {
@@ -306,10 +306,13 @@ export class Beacons {
       this.beams.push({ mesh, mat, pos: p.clone() });
     }
   }
+  /** Metres the ground falls away per square metre of distance (0: a flat world). */
+  curve = 0;
   update(cam: THREE.Vector3, visited: boolean[], show: boolean): void {
     for (let i = 0; i < this.beams.length; i++) {
       const b = this.beams[i];
       const d = cam.distanceTo(b.pos);
+      b.mesh.position.y = b.pos.y - d * d * this.curve;
       b.mesh.visible = show && d < 90000 && d > 1200;
       const w = Math.max(25, d * 0.004);
       b.mesh.scale.set(w, 3500 + d * 0.02, w);

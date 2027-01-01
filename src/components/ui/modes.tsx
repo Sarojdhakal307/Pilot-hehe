@@ -10,7 +10,7 @@ import { DOGFIGHT_KILLS, HOSTILE_FORCE } from "@/game/combat/weapons";
 import { t } from "../i18n";
 import { ScreenFrame } from "./common";
 import { Icon } from "./icons";
-import { MODE_META, START_NAME } from "./meta";
+import { MODE_META, PREVIEW_STARTS, START_NAME, startName } from "./meta";
 
 const START_NOTE: Record<StartLocation, string> = {
   kathmandu: "Take off · 1,338 m", lukla: "Short strip · 2,845 m", "pokhara-air": "Airborne · lakes", "everest-air": "Airborne · Khumbu",
@@ -65,22 +65,24 @@ const Cap = ({ children }: { children: React.ReactNode }) => <h3 className="ui-c
 
 export function ExploreSelect({ settings, stats, onBack, onStartChange, onSolo, onTogether }: {
   settings: Settings; stats: Stats; onBack: () => void; onStartChange: (s: StartLocation) => void;
-  onSolo: (start: StartLocation, tutorial: boolean) => void; onTogether: (start: StartLocation) => void;
+  /** Left out in the Real Nepal preview, which has no rooms and no runway for the tutorial. */
+  onSolo: (start: StartLocation, tutorial: boolean) => void; onTogether?: (start: StartLocation) => void;
 }) {
   const L = settings.language;
-  const [tutorial, setTutorial] = useState(!settings.tutorialDone);
+  const [tutorial, setTutorial] = useState(!settings.tutorialDone && !!onTogether);
   const start = settings.startLocation;
   return (
     <ScreenFrame title="Explore" icon="explore" accent={MODE_META.explore.color} kicker="Mode" onBack={onBack} backLabel={t("back", L)}
       footer={
         <div className="grid gap-2 sm:grid-cols-[1.2fr_1fr]">
           <button type="button" className="btn btn-primary h-13 text-base" onClick={() => onSolo(tutorial ? "kathmandu" : start, tutorial)}><Icon name="play" size={16} /> Fly solo</button>
-          <button type="button" className="btn h-13" onClick={() => onTogether(start)}><Icon name="rooms" size={18} /> Explore with friends</button>
+          {onTogether && <button type="button" className="btn h-13" onClick={() => onTogether(start)}><Icon name="rooms" size={18} /> Explore with friends</button>}
         </div>
       }>
       <p className="mb-4 text-sm" style={{ color: "var(--muted)" }}>
         Fly anywhere over Nepal. Points flow while you fly: the lower you are above the ground, the bigger the multiplier. Golden beams mark the great himals.
-        Find all {HIMALS.length} for a big bonus. With friends, you can share a jet, fly in formation and talk on the radio.
+        {onTogether ? <>Find all {HIMALS.length} for a big bonus. With friends, you can share a jet, fly in formation and talk on the radio.</>
+          : "This preview covers Kathmandu to Everest, with seven of the ten. Flights here aren't saved."}
       </p>
       <div className="callout mb-5">
         <Icon name="peak" size={18} style={{ color: "var(--gold)" }} />
@@ -89,12 +91,13 @@ export function ExploreSelect({ settings, stats, onBack, onStartChange, onSolo, 
       </div>
       <Cap>{t("start", L)}</Cap>
       <div className="mb-5 grid grid-cols-2 gap-2">
-        {STARTS.map((s) => <StartChoice key={s} s={s} on={start === s} onClick={() => onStartChange(s)} />)}
+        {onTogether ? STARTS.map((s) => <StartChoice key={s} s={s} on={start === s} onClick={() => onStartChange(s)} />)
+          : PREVIEW_STARTS.map((s) => <StartChoice key={s} s={s} on={startName(start, true) === startName(s, true)} onClick={() => onStartChange(s)} label={startName(s, true)}/>)}
       </div>
-      <label className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-[var(--radius)] border p-3" style={{ borderColor: "var(--border)" }}>
+      {onTogether && <label className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-[var(--radius)] border p-3" style={{ borderColor: "var(--border)" }}>
         <input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={tutorial} onChange={(e) => setTutorial(e.target.checked)} />
         <span className="text-sm font-semibold">{t("tutorialOffer", L)}</span>
-      </label>
+      </label>}
     </ScreenFrame>
   );
 }

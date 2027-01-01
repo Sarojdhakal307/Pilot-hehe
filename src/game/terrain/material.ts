@@ -25,8 +25,23 @@ varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec2 vShade;
 varying float vUrban;
+#ifdef STREAMED
+// height, and how far the parent tile's surface is above it
+attribute vec2 hm;
+uniform float uSplit;
+uniform float uAlt;
+uniform float uCurve;
+#endif
 void main() {
+#ifdef STREAMED
+  vec4 wp = modelMatrix * vec4(position.x, hm.x, position.z, 1.0);
+  vec2 rel = wp.xz - cameraPosition.xz;
+  // a tile is replaced by its parent at 2 * uSplit * its size: melt into the parent's shape before that
+  float k = smoothstep(0.7, 0.95, length(vec3(rel, uAlt)) / (2.0 * uSplit * length(modelMatrix[0].xyz)));
+  wp.y = hm.x + hm.y * k;
+#else
   vec4 wp = modelMatrix * vec4(position, 1.0);
+#endif
   vWorld = wp.xyz;
   vNormal = normal;
   vShade = shade;
@@ -37,7 +52,13 @@ void main() {
     u = max(u, 1.0 - smoothstep(c.z * 0.35, c.z, d));
   }
   vUrban = u;
+#ifdef STREAMED
+  // modelViewMatrix is computed in double precision, so ground far from the world origin doesn't jitter;
+  // the earth's curve lowers distant ground
+  gl_Position = projectionMatrix * (modelViewMatrix * vec4(position.x, wp.y, position.z, 1.0) - viewMatrix * vec4(0.0, dot(rel, rel) * uCurve, 0.0, 0.0));
+#else
   gl_Position = projectionMatrix * viewMatrix * wp;
+#endif
 }
 `;
 
@@ -88,7 +109,13 @@ void main() {
   float nFine = texture2D(uNoise, p / 37.0).b;
   float n1 = nA.r, n2 = nB.g, n3 = nB.b;
   float hj = h + (n1 - 0.5) * 520.0;
+#ifdef STREAMED
+  // true scale: distances are 3x the classic map's, and slopes a third as steep
+  float north = smoothstep(-9000.0, 42000.0, (uCrest.x * p.x + uCrest.y) - p.y);
+  slope = min(1.0, slope * 1.5);
+#else
   float north = smoothstep(-3000.0, 14000.0, (uCrest.x * p.x + uCrest.y) - p.y);
+#endif
 
   vec3 cField = mix(vec3(0.33, 0.40, 0.15), vec3(0.52, 0.50, 0.27), n2);
   cField = mix(cField, vec3(0.22, 0.32, 0.11), step(0.6, nFine) * 0.6);
@@ -101,6 +128,9 @@ void main() {
   vec3 cRock = mix(vec3(0.30, 0.28, 0.26), vec3(0.46, 0.43, 0.39), nFine * 0.6 + n3 * 0.4);
   // layered strata on cliffs, warped so the bands follow the rock
   float strata = sin(h / 24.0 + n3 * 9.0 + nFine * 2.0);
+#ifdef STREAMED
+  strata *= 1.0 - 0.9 * smoothstep(1500.0, 9000.0, camDist); // whole mountains are in view: no stripes across them
+#endif
   cRock *= 0.86 + 0.16 * strata + 0.08 * (n2 - 0.5);
   vec3 cArid = mix(vec3(0.52, 0.44, 0.32), vec3(0.63, 0.55, 0.42), n2);
   vec3 cSnow = vec3(0.93, 0.95, 1.0);
@@ -223,19 +253,11 @@ void main() {
 }
 `;
 
-export function createTerrainMaterials(env: Environment, header: TerrainHeader, water: Uint8Array, noise: THREE.Texture) {
-  const waterTex = new THREE.DataTexture(water, header.cols, header.rows, THREE.RedFormat, THREE.UnsignedByteType);
-  waterTex.magFilter = THREE.LinearFilter;
-  waterTex.minFilter = THREE.LinearFilter;
-  waterTex.generateMipmaps = false;
-  waterTex.wrapS = waterTex.wrapT = THREE.ClampToEdgeWrapping;
-  waterTex.needsUpdate = true;
-  const w = header.cell * header.cols, hgt = header.cell * header.rows;
-  const local: TerrainUniforms = {
-    uWater: { value: waterTex },
+function localUniforms(water: THREE.Texture, noise: THREE.Texture, waterXf: THREE.Vector4): TerrainUniforms {
+  return {
+    uWater: { value: water },
     uNoise: { value: noise },
-    // half a cell offset so texel centres sit on grid samples
-    uWaterXf: { value: new THREE.Vector4(header.minX - header.cell / 2, header.minZ - header.cell / 2, 1 / w, 1 / hgt) },
+    uWaterXf: { value: waterXf },
     uCities: { value: Array.from({ length: MAX_CITIES }, () => new THREE.Vector4(1e9, 1e9, 1, 0)) },
     uCrest: { value: new THREE.Vector2() },
     uJetPos: { value: new THREE.Vector3(0, -1e6, 0) },
@@ -244,6 +266,32 @@ export function createTerrainMaterials(env: Environment, header: TerrainHeader, 
     uJetShadow: { value: 0 },
     uNearRect: { value: new THREE.Vector4(1, 1, -1, -1) },
   };
+}
+
+/** Effective earth radius for sight lines: light bends down a little, which hides some of the curve. */
+export const EARTH_CURVE = 1 / (2 * 6371000 * (7 / 6));
+
+/** The streamed world's material: the same look, with level blending and the earth's curve in the vertex shader. */
+export function createStreamedMaterial(env: Environment, noise: THREE.Texture) {
+  // rivers and lakes arrive with the land cover data; until then the whole world is dry
+  const dry = new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat, THREE.UnsignedByteType);
+  dry.needsUpdate = true;
+  const local = localUniforms(dry, noise, new THREE.Vector4(0, 0, 0, 0));
+  const stream = { uSplit: { value: 1.5 }, uAlt: { value: 0 }, uCurve: { value: EARTH_CURVE } };
+  const material = new THREE.ShaderMaterial({ uniforms: { ...env.uniforms, ...local, ...stream }, vertexShader: VERT, fragmentShader: FRAG, defines: { STREAMED: 1 } });
+  return { material, uniforms: local, stream, waterTex: dry };
+}
+
+export function createTerrainMaterials(env: Environment, header: TerrainHeader, water: Uint8Array, noise: THREE.Texture) {
+  const waterTex = new THREE.DataTexture(water, header.cols, header.rows, THREE.RedFormat, THREE.UnsignedByteType);
+  waterTex.magFilter = THREE.LinearFilter;
+  waterTex.minFilter = THREE.LinearFilter;
+  waterTex.generateMipmaps = false;
+  waterTex.wrapS = waterTex.wrapT = THREE.ClampToEdgeWrapping;
+  waterTex.needsUpdate = true;
+  const w = header.cell * header.cols, hgt = header.cell * header.rows;
+  // half a cell offset so texel centres sit on grid samples
+  const local = localUniforms(waterTex, noise, new THREE.Vector4(header.minX - header.cell / 2, header.minZ - header.cell / 2, 1 / w, 1 / hgt));
   const uniforms = { ...env.uniforms, ...local };
   const near = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG });
   const far = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, defines: { FAR_TERRAIN: 1 } });

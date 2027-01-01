@@ -58,6 +58,7 @@ pnpm dev          # http://localhost:3000 (tsx server/index.ts: Next dev + game 
 | `pnpm lint` / `pnpm typecheck` | ESLint / TypeScript |
 | `pnpm db:up` | Starts only the database and Redis containers |
 | `pnpm terrain` | Rebuilds `public/terrain/nepal-v1.bin` from source elevation tiles (see below) |
+| `pnpm world` | Builds the Real Nepal preview map into `world-data/` (see below) |
 
 ## Deploying to a server
 
@@ -91,6 +92,7 @@ Environment variables of the app container:
 | `PG_POOL_MAX` | `10` | Database connections per app instance |
 | `ADMIN_EMAILS` | unset | Comma-separated emails of registered accounts that may open `/admin` (everyone else gets 403) |
 | `PORT` | `3000` | Listening port |
+| `WORLD_DIR` | `./world-data` | Folder with the Real Nepal map tiles (the preview is unavailable without them) |
 
 The game server keeps rooms in memory, so run one `app` instance (rooms don't survive a restart). Each room sends 20
 small JSON snapshots a second to its players.
@@ -208,6 +210,20 @@ Key decisions:
   scores are submitted by the client and checked against plausibility limits (a course can't be flown faster than its
   straight-line length at 700 m/s).
 
+### Real Nepal preview
+
+`/play?flags=realWorld` loads Kathmandu to Everest at true distances instead of the compressed map
+(`?flags=-realWorld` goes back). It is unfinished: Explore only, flights start in the air, and nothing is saved.
+
+```bash
+pnpm world
+```
+
+This reads the needed parts of the Copernicus GLO-30 elevation files from AWS and writes about 2,000 small tiles (28 MB)
+to `world-data/<version>/` (git-ignored, not in the Docker image). The server sends them from `/world/...`; on a
+production server, copy `world-data/` next to `docker-compose.yml`, which mounts it read-only. When the data changes,
+bump `VERSION` in `scripts/build-world.mjs` and the address in `src/game/geo/worlds.ts`: the files are cached for a year.
+
 ### Rebuilding the terrain
 
 ```bash
@@ -239,6 +255,8 @@ seeing each other's jets and name tags, results, leaderboard entries and rematch
 respawn, finish, medal), account sign-in and leaderboards, on desktop and a landscape phone.
 
 ## Credits
+
+The Real Nepal preview is produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
 
 Elevation data comes from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) by Mapzen/Tilezen,
 derived from SRTM and other public sources. See the

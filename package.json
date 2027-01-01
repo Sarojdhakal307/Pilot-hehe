@@ -12,6 +12,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
     "terrain": "node scripts/build-terrain.mjs",
+    "world": "node scripts/build-world.mjs",
     "db:up": "docker compose up -d db redis"
   },
   "dependencies": {

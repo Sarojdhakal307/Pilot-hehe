@@ -1,7 +1,7 @@
 import type { FlatZone, TerrainHeader } from "../terrain/heightfield";
 import { RUNWAYS, HIMALS } from "../himals/himals";
 import { DEG } from "../core/math";
-import { gridProjection } from "../geo/projection";
+import { gridProjection, type Projection } from "../geo/projection";
 
 /** Lon/lat to world metres on a height file's own grid. Code that has a Ground uses ground.projection instead. */
 export function geoToWorld(h: TerrainHeader, lon: number, lat: number): { x: number; z: number } {
@@ -42,9 +42,9 @@ export function headingVector(heading: number): { x: number; z: number } {
  * Line z = a*x + b roughly along the Himalayan crest (Dhaulagiri → Kanchenjunga), used to make
  * the Tibetan side arid and its snow line higher.
  */
-export function crestLine(h: TerrainHeader): { a: number; b: number } {
+export function crestLine(p: Projection, compression: number): { a: number; b: number } {
   const w = HIMALS.find((p) => p.id === "dhaulagiri")!, e = HIMALS.find((p) => p.id === "kanchenjunga")!;
-  const p0 = geoToWorld(h, w.lon, w.lat), p1 = geoToWorld(h, e.lon, e.lat);
+  const p0 = p.toWorld(w.lon, w.lat), p1 = p.toWorld(e.lon, e.lat);
   const a = (p1.z - p0.z) / (p1.x - p0.x);
-  return { a, b: p0.z - a * p0.x - 4000 };
+  return { a, b: p0.z - a * p0.x - 12000 / compression };
 }

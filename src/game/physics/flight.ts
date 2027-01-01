@@ -14,6 +14,9 @@ export interface FlightControls {
   afterburner: boolean;
 }
 
+/** Brake parachute (real runways only): drag area in m², and the speed (m/s) it is dropped at. */
+const CHUTE_AREA = 14, CHUTE_DROP = 14;
+
 export type ContactResult = "none" | "touchdown" | "crash" | "bump";
 
 
@@ -46,6 +49,8 @@ export class Aircraft {
   autoGear = true;
   onGround = false;
   everAirborne = false;
+  /** Brake parachute out. */
+  chute = false;
   alpha = 0;
   beta = 0;
   gForce = 1;
@@ -68,6 +73,7 @@ export class Aircraft {
     this.prevQuat.copy(this.quat);
     this.onGround = onGround;
     this.everAirborne = !onGround;
+    this.chute = false;
     this.gearDown = onGround;
     this.gearT = onGround ? 1 : 0;
     this.throttle = onGround ? 0 : 0.75;
@@ -218,6 +224,7 @@ export class Aircraft {
     if (this.agl > 0.05 && !noseHit && !tailHit) {
       if (this.onGround && this.agl > 0.6) {
         this.onGround = false;
+        this.chute = false;
         this.everAirborne = true;
       }
       return "none";
@@ -226,10 +233,20 @@ export class Aircraft {
     _euler.setFromQuaternion(this.quat, "YXZ");
     const pitch = _euler.x * RAD, roll = _euler.z * RAD;
     hf.normalAt(this.pos.x, this.pos.z, _n, 8);
-    const sink = -this.vel.y;
-    const gentle = wheels && !noseHit && !tailHit && sink < 7 && Math.abs(roll) < 16 && pitch > -4 && pitch < 22 && _n.y > 0.985 && speedBefore < 125;
+    // on a sloping runway, sink rate and nose attitude count against the surface (tilt: nose-up slope ahead)
+    let tilt = 0, sink = -this.vel.y;
+    if (hf.sloped) {
+      _fwd.set(0, 0, -1).applyQuaternion(this.quat).setY(0).normalize();
+      tilt = Math.atan(-(_n.x * _fwd.x + _n.z * _fwd.z) / _n.y);
+      sink = -this.vel.dot(_n);
+    }
+    const nose = pitch - tilt * RAD;
+    const gentle = wheels && !noseHit && !tailHit && sink < 7 && Math.abs(roll) < 16 && nose > -4 && nose < 22 && _n.y > 0.985 && speedBefore < 125;
 
-    if (this.onGround || gentle) {
+    // real hillsides stop a jet that runs off the end
+    const ram = !!hf.sloped && this.onGround && _n.y < 0.94 && speedBefore > 12;
+
+    if ((this.onGround && !ram) || gentle) {
       const wasAirborne = !this.onGround;
       this.onGround = true;
       this.pos.y = ground + clearance;
@@ -246,15 +263,19 @@ export class Aircraft {
       this.vel.z += (_tmp.z * along - this.vel.z) * grip;
       // rolling resistance; automatic braking at idle
       const mu = c.throttle < 0.05 ? 0.45 : 0.022;
-      const decel = mu * G * dt;
+      // throttle closed after a landing on a real runway: the brake parachute comes out by itself
+      if (hf.sloped) this.chute = c.throttle < 0.05 && this.everAirborne && speed > (this.chute ? CHUTE_DROP : 35);
+      const pull = this.chute ? dynamicPressure(airDensity(this.pos.y), speed) * CHUTE_AREA / this.spec.mass : 0;
+      const decel = (mu * G + pull) * dt;
       if (speed > decel) this.vel.multiplyScalar(1 - decel / speed);
       else this.vel.set(0, 0, 0);
       // attitude: wings level, nose not below the ground
       const heading = _euler.y;
-      const p = clamp(_euler.x, 0, 0.3);
+      let p = clamp(_euler.x, tilt, tilt + 0.3);
+      if (hf.sloped && speed < 65) p += (tilt - p) * damp(3, dt); // the nose wheel settles onto the slope
       _euler.set(p, heading, _euler.z * (1 - damp(8, dt)), "YXZ");
       this.quat.setFromEuler(_euler);
-      if (this.rates.x < 0 && p <= 0) this.rates.x = 0;
+      if (this.rates.x < 0 && p <= tilt) this.rates.x = 0;
       return wasAirborne && this.everAirborne ? "touchdown" : "none";
     }
 

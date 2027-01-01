@@ -10,7 +10,7 @@ import { DOGFIGHT_KILLS, HOSTILE_FORCE } from "@/game/combat/weapons";
 import { t } from "../i18n";
 import { ScreenFrame } from "./common";
 import { Icon } from "./icons";
-import { MODE_META, PREVIEW_STARTS, START_NAME, startName } from "./meta";
+import { MODE_META, START_NAME, startName } from "./meta";
 
 const START_NOTE: Record<StartLocation, string> = {
   kathmandu: "Take off · 1,338 m", lukla: "Short strip · 2,845 m", "pokhara-air": "Airborne · lakes", "everest-air": "Airborne · Khumbu",
@@ -65,7 +65,7 @@ const Cap = ({ children }: { children: React.ReactNode }) => <h3 className="ui-c
 
 export function ExploreSelect({ settings, stats, onBack, onStartChange, onSolo, onTogether }: {
   settings: Settings; stats: Stats; onBack: () => void; onStartChange: (s: StartLocation) => void;
-  /** Left out in the Real Nepal preview, which has no rooms and no runway for the tutorial. */
+  /** Left out in the Real Nepal preview, which has no rooms and no tutorial. */
   onSolo: (start: StartLocation, tutorial: boolean) => void; onTogether?: (start: StartLocation) => void;
 }) {
   const L = settings.language;
@@ -91,8 +91,7 @@ export function ExploreSelect({ settings, stats, onBack, onStartChange, onSolo, 
       </div>
       <Cap>{t("start", L)}</Cap>
       <div className="mb-5 grid grid-cols-2 gap-2">
-        {onTogether ? STARTS.map((s) => <StartChoice key={s} s={s} on={start === s} onClick={() => onStartChange(s)} />)
-          : PREVIEW_STARTS.map((s) => <StartChoice key={s} s={s} on={startName(start, true) === startName(s, true)} onClick={() => onStartChange(s)} label={startName(s, true)}/>)}
+        {STARTS.map((s) => <StartChoice key={s} s={s} on={start === s} onClick={() => onStartChange(s)} label={onTogether ? undefined : startName(s, true)} />)}
       </div>
       {onTogether && <label className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-[var(--radius)] border p-3" style={{ borderColor: "var(--border)" }}>
         <input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={tutorial} onChange={(e) => setTutorial(e.target.checked)} />

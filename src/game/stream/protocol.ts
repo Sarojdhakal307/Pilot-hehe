@@ -1,4 +1,5 @@
 import type { Vec3Tuple } from "../terrain/protocol";
+import type { RunwayWorld } from "../world/world";
 
 /** A tile's heights with its place in the world. */
 export interface PlacedTile {
@@ -9,8 +10,9 @@ export interface PlacedTile {
 }
 
 export type TileRequest =
-  | { type: "cities"; cities: Float32Array }
-  | { type: "load"; id: number; url: string; quantum: number }
+  | { type: "setup"; cities: Float32Array; runways: RunwayWorld[] }
+  /** x, z: the corner of the file's four tiles; size: the side of one. */
+  | { type: "load"; id: number; url: string; quantum: number; x: number; z: number; size: number }
   | { type: "cancel"; id: number }
   /** around: the parent tile first (when there is one), then coarser ancestors for shadows beyond the edge. */
   | { type: "build"; id: number; tile: PlacedTile; around: PlacedTile[]; hasParent: boolean; sun: Vec3Tuple; trees: number };

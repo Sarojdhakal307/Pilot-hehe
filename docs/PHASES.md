@@ -1121,8 +1121,8 @@ Planned for about 5 players at once, so the map data is served from the existing
 | Phase | Scope | Status |
 |---|---|---|
 | R1 | Projection, world profiles, shared ground interface | ✅ |
-| R2 | Streamed terrain for Kathmandu, Lukla and Everest. Checkpoint: must run well on a real phone | Built; phone check open |
-| R3 | Kathmandu and Lukla airports with real lengths and slopes; landing on slopes | ⏳ |
+| R2 | Streamed terrain for Kathmandu, Lukla and Everest. Checkpoint: must run well on a real phone | Built; **phone check still open** |
+| R3 | Kathmandu and Lukla airports with real lengths and slopes; landing on slopes | Built; waiting for review |
 | R4 | Land cover, rivers, roads and buildings | ⏳ |
 | R5 | Simulated air traffic; multiplayer in the real world | ⏳ |
 | R6 | All of Nepal and the other main airports | ⏳ |
@@ -1156,7 +1156,24 @@ Open it with `/play?flags=realWorld`; `/play?flags=-realWorld` goes back. Explor
 
 Measured on an Intel Iris Xe laptop in headless Chrome with the frame rate capped at 60. The 10 Mbit/s flights used the development build and had p99 frame times of 18–31 ms there.
 
-Not there yet: rivers, lakes and real forests (R4), runways (R3), other players (R5).
+Not there yet: rivers, lakes and real forests (R4), other players (R5).
+
+### R3: airports (built, waiting for review)
+
+| Runway | Length × width | Ends | Use in the game |
+|---|---|---|---|
+| Kathmandu 02/20 | 3,350 × 45 m | 1,312 m and 1,337 m | Take-off and landing both ways |
+| Lukla 06/24 | 527 × 30 m | 2,784 m and 2,845 m (11.6% slope) | Land uphill (06), take off downhill (24) |
+
+- **Data:** positions, sizes and end elevations from OurAirports (public domain), in `src/game/world/runway.ts`. The shape between Kathmandu's ends is read from the map's elevation data. The satellite heights agree with the published ends to about 2 m.
+- **Ground:** tiles are shaped to the runways as they load, so the map data didn't change and the jet rolls on exactly what is drawn.
+- **Slopes:** in the real world, sink rate and nose angle at touchdown count against the slope of the runway. Running off the end into a hillside is a crash.
+- **Short runways:** landing flaps come with the gear, and a brake parachute opens by itself when the throttle is closed after touchdown.
+- **Checked by simulation:** all four jets take off from both runways, and can land uphill at Lukla and stop on it. The simulated pilot flies a perfect approach; how hard it is by hand still needs players.
+- The classic world keeps its own runways, physics and landing rules.
+- **Frame rate:** not settled. The laptop was 60–95% busy with other programs during the final runs, which gave 52–60 fps on High at Kathmandu, 59–60 fps on Low at Lukla (phone-sized screen) and 46–59 fps in the classic world. Repeat on an idle machine.
+
+Not there yet: terminals, taxiways and aprons (with buildings in R4), and a guided approach in the real world.
 
 ---
 

@@ -16,7 +16,16 @@ export interface RunwayWorld {
   heading: number;
   length: number;
   width: number;
+  /** Height of the surface (at mid-length, when it slopes). */
   level: number;
+  // real runways only (see runway.ts)
+  name?: string;
+  /** Heights along it: [metres from the end the heading starts at, metres above sea level]. */
+  profile?: Array<[number, number]>;
+  /** Metres from that end to the landing threshold. */
+  displaced?: number;
+  /** Metres over which the graded ground around it meets the natural slope. */
+  margin?: number;
 }
 
 export function runwaysWorld(h: TerrainHeader): RunwayWorld[] {

@@ -8,6 +8,7 @@ import { gridIndex } from "../terrain/grid";
 import {
   CELLS, hasFile, sampleTile, tileDistance, tileFrame, tileKey, tileSize, type TileFrame, type WorldManifest,
 } from "./tiles";
+import type { RunwayWorld } from "../world/world";
 import type { PlacedTile, TileRequest, TileResponse } from "./protocol";
 
 /** Files downloading at once. */
@@ -59,6 +60,7 @@ export interface StreamedLook {
  */
 export class StreamedWorld implements Landscape, TerrainView {
   readonly group = new THREE.Group();
+  readonly sloped = true;
   readonly frame: TileFrame;
   readonly minX: number;
   readonly minZ: number;
@@ -112,7 +114,7 @@ export class StreamedWorld implements Landscape, TerrainView {
   }
 
   /** Starts the workers and loads the coarsest terrain of the whole map. */
-  async start(look: StreamedLook, quality: TerrainQuality, cities: Float32Array, onProgress: (f: number) => void): Promise<void> {
+  async start(look: StreamedLook, quality: TerrainQuality, cities: Float32Array, runways: RunwayWorld[], onProgress: (f: number) => void): Promise<void> {
     this.look = look;
     this.setQuality(quality);
     const cores = navigator.hardwareConcurrency || 4;
@@ -122,7 +124,7 @@ export class StreamedWorld implements Landscape, TerrainView {
       this.workers.push(w);
       this.loadsOn.push(0);
       this.buildsOn.push(0);
-      this.send(i, { type: "cities", cities });
+      this.send(i, { type: "setup", cities, runways });
     }
     const [x0, y0, x1, y1] = this.manifest.files[this.manifest.rootZ];
     const roots: Family[] = [];
@@ -319,8 +321,9 @@ export class StreamedWorld implements Landscape, TerrainView {
     f.worker = this.leastBusy(this.loadsOn);
     this.loadsOn[f.worker]++;
     this.byLoad.set(f.loadId, f);
+    const side = tileSize(this.frame, f.z);
     this.send(f.worker, {
-      type: "load", id: f.loadId, quantum: this.manifest.quantum[f.z + 1],
+      type: "load", id: f.loadId, x: this.frame.x0 + f.x * side, z: this.frame.z0 + f.y * side, size: side / 2, quantum: this.manifest.quantum[f.z + 1],
       url: new URL(`${this.base}/${f.z}/${f.x}/${f.y}.bin`, window.location.href).href,
     });
   }

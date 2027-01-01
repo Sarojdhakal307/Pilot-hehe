@@ -9,6 +9,8 @@ export interface Ground {
 
 /** What physics needs on top: the surface normal for ground contact. */
 export interface Surface extends Ground {
+  /** Runways here can slope, so ground contact is judged against the slope. */
+  readonly sloped?: boolean;
   /** Unit normal, written into out and returned. */
   normalAt<T extends { x: number; y: number; z: number }>(x: number, z: number, out: T, eps?: number): T;
 }

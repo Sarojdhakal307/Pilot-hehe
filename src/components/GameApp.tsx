@@ -11,7 +11,7 @@ import { t } from "./i18n";
 import { Splash } from "./ui/Splash";
 import { Hud } from "./hud/Hud";
 import { TouchControls } from "./touch/TouchControls";
-import { MainMenu, PauseMenu, GameOver, type MenuMode } from "./ui/menus";
+import { CLASSIC_URL, MainMenu, PauseMenu, GameOver, type MenuMode } from "./ui/menus";
 import { useMenuNav } from "./ui/nav";
 import { ExploreSelect, StrikeSelect, DogfightSelect, loadStrikeProgress, saveStrikeWin, type StrikeProgress } from "./ui/modes";
 import { SettingsScreen } from "./ui/SettingsScreen";
@@ -39,7 +39,7 @@ import { levelFor, rankFor } from "@/game/progression/levels";
 import { PilotScreen } from "./ui/pilot";
 import { loadGhost, saveGhostIfBest } from "@/game/race/ghost";
 import { COURSE_IDS } from "@/game/race/courses";
-import { START_NAME } from "./ui/meta";
+import { START_NAME, startName } from "./ui/meta";
 import { ReplayControls, PhotoPanel } from "./ui/replay";
 import { deleteReplay, listReplays, loadReplay, saveReplay, type ReplayMeta } from "@/game/replay/tape";
 import { LandingSelect } from "./ui/landing";
@@ -50,7 +50,10 @@ import { APPROACHES, DIFFICULTY, landingKey, nextApproach, type ApproachId, type
 type Screen = "loading" | "menu" | "modes" | "settings" | "guide" | "history" | "game" | "pause" | "gameover" | "replay" | "photo" | "layout" | "error"
   | "race" | "online" | "lobby" | "netresults" | "account" | "boards" | "strike" | "dogfight" | "hangar" | "pilot" | "landing" | "challenges" | "challenge";
 
-const PROGRESSION = flag("progression");
+const WORLD = chooseWorld(flag("realWorld"));
+/** The true-scale world is a preview: Explore only, and its flights don't count towards anything saved. */
+const PREVIEW = WORLD.id === "real";
+const PROGRESSION = flag("progression") && !PREVIEW;
 const achievementCtx = (): AchievementContext => ({ strike: loadStrikeProgress() });
 
 /** Something to do on the game server once connected (the player may first have to pick a name). */
@@ -199,7 +202,7 @@ export default function GameApp() {
   // ---------------------------------------------------------------- engine lifecycle (once)
   useEffect(() => {
     const container = containerRef.current!;
-    const eng = new Engine({ container, settings: latest.current.settings, isMobile: device.mobile, terrainUrl: chooseWorld(flag("realWorld")).terrainUrl });
+    const eng = new Engine({ container, settings: latest.current.settings, isMobile: device.mobile, world: WORLD });
     // handle for automated browser tests and console debugging; stripped from production builds
     if (process.env.NODE_ENV !== "production") (window as unknown as { __himalJet?: Engine }).__himalJet = eng;
     const offs = [
@@ -223,7 +226,8 @@ export default function GameApp() {
         }
         // invite links: /?room=ABCD opens the multiplayer hub and joins once connected
         const code = normalizeRoomCode(qs.get("room"));
-        if (code) {
+        if (code && PREVIEW) toast("Rooms aren't part of the Real Nepal preview. Go back to the classic world to join.", "hint");
+        else if (code) {
           pendingJoin.current = code;
           window.history.replaceState(null, "", window.location.pathname);
           window.setTimeout(() => goOnlineRef.current(), 0);
@@ -392,12 +396,12 @@ export default function GameApp() {
   }, [engine]);
 
   // ---- replays and photo mode (all in this browser: nothing goes to the server)
-  const savedReplays = useMemo(() => (screen === "history" ? listReplays() : []), [screen, replayVer]); // eslint-disable-line react-hooks/exhaustive-deps
+  const savedReplays = useMemo(() => (screen === "history" && !PREVIEW ? listReplays() : []), [screen, replayVer]); // eslint-disable-line react-hooks/exhaustive-deps
   const runLabel = useCallback((): string => {
     const r = lastRun.current;
     return r.kind === "race" ? `${COURSES[r.course]?.name ?? r.course}${r.laps > 1 ? ` · ${r.laps} laps` : ""}` 
       : r.kind === "landing" ? `${APPROACHES[r.approach].name} · ${DIFFICULTY[r.difficulty].name}`
-      : r.kind === "challenge" ? `${CHALLENGES[r.challenge].name} · ${variantOf(r.challenge, r.variant).name} · ${CHALLENGES[r.challenge].levels[r.difficulty].name}` : START_NAME[r.start];
+      : r.kind === "challenge" ? `${CHALLENGES[r.challenge].name} · ${variantOf(r.challenge, r.variant).name} · ${CHALLENGES[r.challenge].levels[r.difficulty].name}` : startName(r.start, PREVIEW);
   }, []);
   const watchReplay = useCallback(() => {
     if (!engine) return;
@@ -860,6 +864,18 @@ export default function GameApp() {
       engine.events.on("action", (a) => onAction(a)),
       engine.events.on("runEnd", (sum) => {
         const { save: cur, me: who } = latest.current;
+        if (PREVIEW) {
+          // distances differ from the classic world, so its records and progress stay untouched
+          setSummary({ ...sum, newBest: false });
+          setNextUp(null);
+          setLastXp(null);
+          setCanReplay(true);
+          setTutorial(false);
+          setMapOpen(false);
+          setScreen("gameover");
+          void wake.current.release();
+          return;
+        }
         const ranked = sum.mode !== "free";
         setPrevRaceBest(sum.race ? cur.raceBests[raceKey(sum.race.course, sum.race.laps)] : undefined);
         setPrevLandingBest(sum.landing ? cur.landingBests?.[landingKey(sum.landing.approach, sum.landing.difficulty)] : undefined);
@@ -996,6 +1012,7 @@ export default function GameApp() {
             <h2 className="mb-2 text-xl font-bold">{t("errorTitle", L)}</h2>
             <p className="mb-4 text-sm" style={{ color: "var(--muted)" }}>{error}. WebGL 2 and a modern browser are required.</p>
             <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>{t("retry", L)}</button>
+            {PREVIEW && <a className="btn mt-2" href={CLASSIC_URL}>Back to the classic world</a>}
           </div>
         </div>
       )}
@@ -1017,9 +1034,9 @@ export default function GameApp() {
       {engine && screen === "game" && mapOpen && <BigMap engine={engine} settings={settings} onClose={() => setMapOpen(false)} />}
 
       {screen === "menu" && (
-        <MainMenu settings={settings} stats={save.stats}
+        <MainMenu settings={settings} stats={save.stats} preview={PREVIEW}
           // one tap to the air: Explore from the chosen start, or the guided first flight
-          onFly={() => (settings.tutorialDone ? startRun("mission", settings.startLocation, false) : startRun("free", "kathmandu", true))}
+          onFly={() => (settings.tutorialDone || PREVIEW ? startRun("mission", settings.startLocation, false) : startRun("free", "kathmandu", true))}
           onMode={(m: MenuMode) => { engine?.audio.click(); setScreen(m === "explore" ? "modes" : m); }}
           onGuide={() => openOverlay("guide", "menu")}
           onHistory={() => setScreen("history")}
@@ -1043,7 +1060,7 @@ export default function GameApp() {
           onStartChange={(s) => updateSettings((x) => ({ ...x, startLocation: s }))}
           // Explore = the mission rules (score, himal beams, bonus for all ten); the tutorial flies the forgiving free mode
           onSolo={(start, tut) => startRun(tut ? "free" : "mission", start, tut)}
-          onTogether={(start) => runNet({ kind: "create", mode: "free", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams: false, missiles: DEFAULT_MISSILES } })} />
+          onTogether={PREVIEW ? undefined : (start) => runNet({ kind: "create", mode: "free", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams: false, missiles: DEFAULT_MISSILES } })} />
       )}
       {screen === "strike" && (
         <StrikeSelect settings={settings} progress={strikeProgress} busy={netBusy} onBack={() => setScreen("menu")}
@@ -1104,7 +1121,7 @@ export default function GameApp() {
       )}
       {screen === "replay" && engine && (
         <ReplayControls engine={engine} hud={replayHud} onHud={setReplayHud} onClose={closeReplay} title={replayOf.title}
-          onSave={replayOf.saved ? undefined : saveThisReplay} saved={replaySaved} onToast={(text) => toast(text, "info")} />
+          onSave={replayOf.saved || PREVIEW ? undefined : saveThisReplay} saved={replaySaved} onToast={(text) => toast(text, "info")} />
       )}
       {screen === "photo" && engine && (
         <PhotoPanel engine={engine} onClose={() => { engine.setPhoto(false); setScreen("pause"); }} onToast={(text) => toast(text, "info")} />

@@ -37,6 +37,9 @@ export class Environment {
   readonly hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
   readonly fog = new THREE.FogExp2(0xaaaaaa, 0.00004);
 
+  /** Haze relative to the themes, which are tuned for the 3x compressed map. */
+  fogScale = 1;
+
   params: ThemeParams = cloneTheme(baseTheme("noon"));
   private from: ThemeParams = cloneTheme(this.params);
   private target: ThemeParams = cloneTheme(this.params);
@@ -86,7 +89,7 @@ export class Environment {
     u.uSunDir.value.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).normalize();
     u.uSunColor.value.setRGB(p.sunColor[0], p.sunColor[1], p.sunColor[2]);
     u.uFogColor.value.setRGB(p.fogColor[0], p.fogColor[1], p.fogColor[2]);
-    u.uFogDensity.value = p.fogDensity;
+    u.uFogDensity.value = p.fogDensity * this.fogScale;
     u.uFogFalloff.value = p.fogFalloff;
     u.uSkyZenith.value.setRGB(p.skyZenith[0], p.skyZenith[1], p.skyZenith[2]);
     u.uSkyHorizon.value.setRGB(p.skyHorizon[0], p.skyHorizon[1], p.skyHorizon[2]);
@@ -107,7 +110,7 @@ export class Environment {
     this.hemiLight.groundColor.setRGB(p.ambGround[0], p.ambGround[1], p.ambGround[2]);
     this.hemiLight.intensity = 1.6;
     this.fog.color.setRGB(p.fogColor[0], p.fogColor[1], p.fogColor[2]);
-    this.fog.density = p.fogDensity * 1.2;
+    this.fog.density = p.fogDensity * 1.2 * this.fogScale;
   }
 
   /**

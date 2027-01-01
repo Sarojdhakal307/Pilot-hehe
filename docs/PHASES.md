@@ -1121,7 +1121,7 @@ Planned for about 5 players at once, so the map data is served from the existing
 | Phase | Scope | Status |
 |---|---|---|
 | R1 | Projection, world profiles, shared ground interface | ✅ |
-| R2 | Streamed terrain for Kathmandu, Lukla and Everest. Checkpoint: must run well on a real phone | ⏳ |
+| R2 | Streamed terrain for Kathmandu, Lukla and Everest. Checkpoint: must run well on a real phone | Built; phone check open |
 | R3 | Kathmandu and Lukla airports with real lengths and slopes; landing on slopes | ⏳ |
 | R4 | Land cover, rivers, roads and buildings | ⏳ |
 | R5 | Simulated air traffic; multiplayer in the real world | ⏳ |
@@ -1131,10 +1131,32 @@ Planned for about 5 players at once, so the map data is served from the existing
 ### R1: foundations ✅
 
 - `src/game/geo/projection.ts`: lon/lat to world metres and back, for the classic grid and for true scale.
-- `src/game/geo/worlds.ts`: the two world profiles. The real one has no terrain data yet, so the flag has no effect.
+- `src/game/geo/worlds.ts`: the two world profiles. The real one got its terrain in R2.
 - `src/game/terrain/surface.ts`: the `Ground` and `Surface` interfaces. Physics, cameras, courses, challenges and combat use these instead of the classic height grid, so a streamed world can stand in for it.
 - **Scale:** lengths are right to within 0.7% in the Kathmandu–Everest area and 3.2% at the north and south edges. Map tiles use a spherical formula, so north–south runs about 0.5% longer than east–west. Airports will be laid out in true metres in R3.
 - **Left for later:** the multiplayer position limit is ±400 km and the real world reaches about ±414 km (R5).
+
+### R2: streamed terrain (built, waiting for the phone check)
+
+Open it with `/play?flags=realWorld`; `/play?flags=-realWorld` goes back. Explore only, and nothing is saved.
+
+- **Data:** Copernicus GLO-30, 84.90–87.19°E, 27.37–28.30°N at 34 m per sample, with coarser surroundings for the horizon. 2,008 files, 28.3 MB, made by `pnpm world`. Summits that the source clips are raised to their published heights.
+- **Files instead of one archive:** each group of four tiles is its own small file, cached for a year. No new library, and no range requests for the browser cache to queue up.
+- **Streaming:** `src/game/stream/`. Ground is drawn coarser until the finer tiles are ready, so there are no holes; levels blend on the GPU. The menu loads the chosen start area in advance.
+- **Server:** `/world/...` sends plain files from `world-data/` (mounted into the container).
+
+| Check | Target | Measured |
+|---|---|---|
+| Desktop High, 1280×720, production build | ≥ 58 fps, p99 ≤ 20 ms | 60 fps, p99 17.1 ms |
+| First view | ≤ 4 MB | 2.3 MB at Lukla, 3.1 MB at Kathmandu (High) |
+| Kathmandu–Lukla download (calculated, High) | ≤ 25 MB | 5.6 MB |
+| Low flight at 300 and 600 m/s on a 10 Mbit/s link | no time over unfinished ground | 0 s (7.5 and 15 km flown) |
+| Phone screen size, Low, on the laptop | none (not a phone) | 60 fps, p99 17.2 ms |
+| Real phone | stable 30 fps or better | **not tested** |
+
+Measured on an Intel Iris Xe laptop in headless Chrome with the frame rate capped at 60. The 10 Mbit/s flights used the development build and had p99 frame times of 18–31 ms there.
+
+Not there yet: rivers, lakes and real forests (R4), runways (R3), other players (R5).
 
 ---
 

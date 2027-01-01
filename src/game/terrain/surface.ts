@@ -12,3 +12,17 @@ export interface Surface extends Ground {
   /** Unit normal, written into out and returned. */
   normalAt<T extends { x: number; y: number; z: number }>(x: number, z: number, out: T, eps?: number): T;
 }
+
+/** A whole world's ground, as the engine uses it. */
+export interface Landscape extends Surface {
+  /** The area to fly in, in world metres. */
+  readonly minX: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxZ: number;
+  /** Height without fine detail. */
+  baseHeight(x: number, z: number): number;
+  /** 0 (dry) .. 1 (lake). */
+  waterAt(x: number, z: number): number;
+  inBounds(x: number, z: number, margin?: number): boolean;
+}

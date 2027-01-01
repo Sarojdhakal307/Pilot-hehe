@@ -12,7 +12,7 @@ import { formatRaceTime } from "../hud/Hud";
 import { Medal, medalFor } from "./race";
 import { Icon, type IconName } from "./icons";
 import { skinBackground } from "./hangar";
-import { MODE_META, START_NAME, type MenuMode } from "./meta";
+import { MODE_META, startName, type MenuMode } from "./meta";
 import { RankChip, XpSummary } from "./pilot";
 import { LandingResults } from "./landing";
 import { ChallengeResults, anyChallenge } from "./challenge";
@@ -26,18 +26,23 @@ export type { MenuMode };
 // modes still behind a feature flag stay off the menu until they are finished
 const menuModes = () => (Object.keys(MODE_META) as MenuMode[]).filter((m) => m !== "challenges" || anyChallenge());
 
+/** Leaves the Real Nepal preview (and forgets it in this browser). */
+export const CLASSIC_URL = "/play?flags=-realWorld";
+
 const hexColor = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 
-export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, onSettings, onOnline, onBoards, onAccount, onHangar, account, progress, onPilot }: {
+export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, onSettings, onOnline, onBoards, onAccount, onHangar, account, progress, onPilot, preview }: {
   settings: Settings; stats: Stats; onFly: () => void; onMode: (m: MenuMode) => void; onGuide: () => void; onHistory: () => void; onSettings: () => void; onHangar: () => void;
   onOnline: () => void; onBoards: () => void; onAccount: () => void;
   /** Pilot progress, when progression is switched on. */
   progress?: Progress; onPilot?: () => void;
+  /** The true-scale preview: Explore only, nothing online. */
+  preview?: boolean;
   /** Signed-in name and colour, if any. */
   account: { name: string; color: number; guest: boolean } | null;
 }) {
   const L = settings.language;
-  const first = !settings.tutorialDone;
+  const first = !settings.tutorialDone && !preview;
   // Enter flies straight away (without parking a focus ring on the button at load)
   const flyRef = useRef(onFly);
   useEffect(() => { flyRef.current = onFly; });
@@ -50,8 +55,9 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
   }, []);
   const found = stats.himalsDiscovered.length;
   const skin = applyMod(SKINS[settings.skin], settings.paintMods[settings.skin]);
+  const online: Array<[IconName, string, () => void]> = [["rooms", "Rooms", onOnline], ["trophy", L === "ne" ? t("leaderboards", L) : "Rankings", onBoards]];
   const tools: Array<[IconName, string, () => void]> = [
-    ["rooms", "Rooms", onOnline], ["trophy", L === "ne" ? t("leaderboards", L) : "Rankings", onBoards], ["guide", t("guide", L), onGuide],
+    ...(preview ? [] : online), ["guide", t("guide", L), onGuide],
     ["history", t("history", L), onHistory], ["settings", t("settings", L), onSettings],
   ];
   return (
@@ -85,6 +91,13 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
             <h1 className="mm-word">{L === "ne" ? "हिमाल" : "Himal"} <span>{L === "ne" ? "जेट" : "Jet"}</span></h1>
           </div>
           <p className="mm-tag mt-3 max-w-sm text-[0.95rem] text-white/80">{t("tagline", L)}</p>
+          {preview && (
+            <p className="mt-2 max-w-sm text-sm text-white/80">
+              Real Nepal preview: Kathmandu to Everest at true distances. Flights here aren&apos;t saved.{" "}
+              {/* a full page load: the other world needs a fresh engine */}
+              <a href={CLASSIC_URL} className="underline">Back to the classic world</a>
+            </p>
+          )}
         </div>
 
         <div className="mm-fly">
@@ -93,16 +106,16 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
             <span className="min-w-0">
               <span className="block text-lg font-extrabold leading-tight">{first ? "First flight" : "Fly now"}</span>
               <span className="block truncate text-[0.8rem]">
-                {first ? "A short guided take-off from Kathmandu" : `Explore · ${START_NAME[settings.startLocation]} · ${AIRCRAFT[settings.aircraft].name}`}
+                {first ? "A short guided take-off from Kathmandu" : `Explore · ${startName(settings.startLocation, preview)} · ${AIRCRAFT[settings.aircraft].name}`}
               </span>
             </span>
             <span className="ui-kbd hidden sm:inline-grid" aria-hidden>Enter</span>
           </button>
         </div>
 
-        <nav className="mm-modes" aria-label="Game modes">
+        <nav className="mm-modes" style={preview ? { alignContent: "center" } : undefined} aria-label="Game modes">
           <div className="ui-cap mb-0.5 text-white/80">Modes</div>
-          {menuModes().map((id) => {
+          {(preview ? (["explore"] as MenuMode[]) : menuModes()).map((id) => {
             const m = MODE_META[id];
             return (
               <button key={id} type="button" className="mm-mode" style={{ ["--mode" as string]: m.color }} onClick={() => onMode(id)}>

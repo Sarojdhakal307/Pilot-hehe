@@ -113,6 +113,7 @@ export function GuideScreen({ settings, stats, isTouch, onBack }: { settings: Se
           <li className="list-none pt-3 text-xs" style={{ color: "var(--muted)" }}>
             Elevation data: Terrain Tiles on AWS by Mapzen/Tilezen, derived from SRTM and other public sources
             (<a className="underline" href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">attribution</a>).
+            Real Nepal preview: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
             Border outline is approximate and for orientation only.
           </li>
         </ul>

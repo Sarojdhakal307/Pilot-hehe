@@ -1,6 +1,6 @@
 import { valueNoise, smoothstep } from "../core/math";
 import { gridProjection, type Projection } from "../geo/projection";
-import type { Surface } from "./surface";
+import type { Landscape } from "./surface";
 
 export interface TerrainHeader {
   cols: number;
@@ -33,7 +33,7 @@ export interface FlatZone {
  * Catmull-Rom interpolation of the elevation grid plus deterministic detail noise, so the
  * surface the jet collides with is exactly the surface that is drawn.
  */
-export class HeightField implements Surface {
+export class HeightField implements Landscape {
   readonly projection: Projection;
   readonly cols: number;
   readonly rows: number;

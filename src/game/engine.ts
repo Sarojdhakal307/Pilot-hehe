@@ -7,8 +7,12 @@ import type {
 import { VIEW_MODES, WORLD_THEMES } from "./types";
 import { loadTerrain } from "./terrain/format";
 import { HeightField, applyFlatZones } from "./terrain/heightfield";
+import type { Landscape } from "./terrain/surface";
+import type { TerrainView } from "./terrain/view";
+import { StreamedWorld } from "./stream/streamed";
+import { REAL_PROJECTION, type WorldProfile } from "./geo/worlds";
 import { TerrainSystem } from "./terrain/chunks";
-import { createTerrainMaterials, MAX_CITIES } from "./terrain/material";
+import { createStreamedMaterial, createTerrainMaterials, EARTH_CURVE, MAX_CITIES, type TerrainUniforms } from "./terrain/material";
 import { Environment } from "./effects/environment";
 import type { ThemeParams } from "./world/themes";
 import { createNoiseTexture } from "./effects/noiseTexture";
@@ -83,7 +87,7 @@ export interface EngineOptions {
   container: HTMLElement;
   settings: Settings;
   isMobile: boolean;
-  terrainUrl: string;
+  world: WorldProfile;
 }
 
 export interface BattleOptions {
@@ -222,7 +226,7 @@ export class Engine {
   labels = new Float32Array(PLACES.length * 4);
   places: PlaceWorld[] = [];
   runways: RunwayWorld[] = [];
-  hf: HeightField | null = null;
+  hf: Landscape | null = null;
   state: State = "loading";
   mode: GameMode = "free";
   /** The rules of the current mode (see modes/). */
@@ -237,8 +241,10 @@ export class Engine {
   private scene = new THREE.Scene();
   private rig: CameraRig;
   private env = new Environment();
-  private terrain: TerrainSystem | null = null;
-  private terrainUniforms: ReturnType<typeof createTerrainMaterials>["uniforms"] | null = null;
+  private terrain: TerrainView | null = null;
+  private terrainUniforms: TerrainUniforms | null = null;
+  /** How fast distant ground drops away (the real world is round; the classic one is flat). */
+  private curve = 0;
   private disposables: Array<{ dispose(): void }> = [];
   private sky!: Sky;
   private clouds!: Clouds;
@@ -438,18 +444,9 @@ export class Engine {
     this.resize();
 
     this.events.emit("progress", { value: 0.02, label: "Downloading Himalayan terrain…" });
-    const data = await loadTerrain(this.opts.terrainUrl, (f) => this.events.emit("progress", { value: 0.02 + f * 0.6, label: "Downloading Himalayan terrain…" }), this.abort.signal);
+    if (this.opts.world.id === "real") await this.loadReal();
+    else await this.loadClassic();
     if (this.disposed) return;
-    this.events.emit("progress", { value: 0.64, label: "Shaping the mountains…" });
-    await new Promise((r) => setTimeout(r, 0));
-
-    const zones = runwayZones(data.header);
-    applyFlatZones(data.header, data.heights, zones);
-    const hf = new HeightField(data.header, data.heights, data.water, zones);
-    this.hf = hf;
-    this.runways = runwaysWorld(data.header);
-    this.places = PLACES.map((p) => this.placeWorld(hf, p));
-    this.buildWorld(hf, data.water);
     this.events.emit("progress", { value: 0.66, label: "Preparing shaders…" });
     await this.warmShaders();
     if (this.disposed) return;
@@ -470,6 +467,63 @@ export class Engine {
     if (this.disposed) return;
     this.events.emit("progress", { value: 1, label: "Ready" });
     this.events.emit("ready", undefined);
+  }
+
+  /** The 3x compressed map: one file with the whole country. */
+  private async loadClassic(): Promise<void> {
+    const data = await loadTerrain(this.opts.world.terrainUrl, (f) => this.events.emit("progress", { value: 0.02 + f * 0.6, label: "Downloading Himalayan terrain…" }), this.abort.signal);
+    if (this.disposed) return;
+    this.events.emit("progress", { value: 0.64, label: "Shaping the mountains…" });
+    await new Promise((r) => setTimeout(r, 0));
+
+    const zones = runwayZones(data.header);
+    applyFlatZones(data.header, data.heights, zones);
+    const hf = new HeightField(data.header, data.heights, data.water, zones);
+    this.hf = hf;
+    this.runways = runwaysWorld(data.header);
+    this.places = PLACES.map((p) => this.placeWorld(hf, p));
+    const noise = createNoiseTexture();
+    const mats = createTerrainMaterials(this.env, data.header, data.water, noise);
+    this.disposables.push(noise, mats.near, mats.far, mats.waterTex);
+    const { cities, discs } = this.placeCities(hf, mats.uniforms, data.header.compression);
+    this.terrain = new TerrainSystem(hf, mats.near, mats.far, TIERS[this.quality.tier].terrain, discs);
+    this.buildWorld(hf, cities);
+  }
+
+  /** Nepal at true scale: tiles streamed around the camera. It has no runways yet (phase R3), so flights start in the air. */
+  private async loadReal(): Promise<void> {
+    const world = await StreamedWorld.open(this.opts.world.terrainUrl, REAL_PROJECTION, this.abort.signal);
+    if (this.disposed) return;
+    this.curve = EARTH_CURVE;
+    this.env.fogScale = 0.45;
+    const noise = createNoiseTexture();
+    const look = createStreamedMaterial(this.env, noise);
+    this.disposables.push(noise, look.material, look.waterTex);
+    const { cities, discs } = this.placeCities(world, look.uniforms, 1);
+    this.terrain = world;
+    await world.start({ material: look.material, ...look.stream }, TIERS[this.quality.tier].terrain, discs,
+      (f) => this.events.emit("progress", { value: 0.02 + f * 0.6, label: "Downloading Himalayan terrain…" }));
+    if (this.disposed) return;
+    this.hf = world;
+    this.places = PLACES.map((p) => {
+      const peak = world.manifest.peaks[p.id];
+      const at = world.projection.toWorld(peak?.lon ?? p.lon, peak?.lat ?? p.lat);
+      return { ...p, x: at.x, y: p.height, z: at.z };
+    });
+    this.buildWorld(world, cities);
+  }
+
+  /** City positions for ground colour, lights and tree clearings. */
+  private placeCities(ground: Landscape, uniforms: TerrainUniforms, compression: number) {
+    this.terrainUniforms = uniforms;
+    const cities = CITIES.slice(0, MAX_CITIES).map((c) => {
+      const p = ground.projection.toWorld(c.lon, c.lat);
+      return { x: p.x, z: p.z, r: (c.r * 1000) / compression, lights: c.lights };
+    });
+    cities.forEach((c, i) => uniforms.uCities.value[i].set(c.x, c.z, c.r, 0));
+    const crest = crestLine(ground.projection, compression);
+    uniforms.uCrest.value.set(crest.a, crest.b);
+    return { cities, discs: new Float32Array(cities.flatMap((c) => [c.x, c.z, c.r * 0.7])) };
   }
 
   /**
@@ -611,26 +665,14 @@ export class Engine {
     return { ...p, x, y, z };
   }
 
-  private buildWorld(hf: HeightField, water: Uint8Array): void {
+  private buildWorld(hf: Landscape, cities: Array<{ x: number; z: number; r: number; lights: number }>): void {
     const tier = TIERS[this.quality.tier];
-    const noise = createNoiseTexture();
     const puff = createPuffTexture();
-    this.disposables.push(noise, puff);
-    const mats = createTerrainMaterials(this.env, hf.header, water, noise);
-    this.terrainUniforms = mats.uniforms;
-    this.disposables.push(mats.near, mats.far, mats.waterTex);
-    const cities = CITIES.slice(0, MAX_CITIES).map((c) => {
-      const p = hf.projection.toWorld(c.lon, c.lat);
-      return { x: p.x, z: p.z, r: (c.r * 1000) / hf.header.compression, lights: c.lights };
-    });
-    cities.forEach((c, i) => mats.uniforms.uCities.value[i].set(c.x, c.z, c.r, 0));
-    const crest = crestLine(hf.header);
-    mats.uniforms.uCrest.value.set(crest.a, crest.b);
-    const cityDiscs = new Float32Array(cities.flatMap((c) => [c.x, c.z, c.r * 0.7]));
-    this.terrain = new TerrainSystem(hf, mats.near, mats.far, tier.terrain, cityDiscs);
-    this.scene.add(this.terrain.group);
+    this.disposables.push(puff);
+    const terrain = this.terrain!;
+    this.scene.add(terrain.group);
     this.env.update(0, 0);
-    this.terrain.setSun(this.env.uniforms.uSunDir.value);
+    terrain.setSun(this.env.uniforms.uSunDir.value);
     this.env.bakedSun.copy(this.env.uniforms.uSunDir.value);
 
     this.sky = new Sky(this.env);
@@ -649,6 +691,7 @@ export class Engine {
     const himalPlaces = this.places.filter((p) => p.kind === "himal");
     this.plumes = new SnowPlumes(this.env, puff, himalPlaces.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
     this.beacons = new Beacons(this.places.map((p) => new THREE.Vector3(p.x, p.y + 50, p.z)));
+    this.beacons.curve = this.curve;
     for (const o of [this.sky.mesh, this.clouds.mesh, this.explosion.mesh, this.snow.points, this.speedLines.mesh, this.trailL.mesh,
       this.trailR.mesh, this.contrail.mesh, this.trees.group, this.cityLights.points, this.runwayFx.group, this.plumes.mesh, this.beacons.group, this.jet.group,
       this.gates.group, this.hoops.group, this.cHoops.group, this.cGroup, this.remotes.group, this.remoteExplosion.mesh]) {
@@ -696,8 +739,10 @@ export class Engine {
     this.remotes?.setDetail(this.quality.tier);
     this.trees?.setCapacity(tier.trees);
     if (this.plumes) this.plumes.mesh.visible = tier.plumes;
-    this.rig.camera.far = tier.far;
-    this.env.uniforms.uFar.value = tier.far;
+    // true distances are three times the classic map's: see further, or the great peaks would never show
+    const far = tier.far * (this.opts.world.id === "real" ? 1.6 : 1);
+    this.rig.camera.far = far;
+    this.env.uniforms.uFar.value = far;
     this.switchPost(tier.postfx || !!this.photo, tier.msaa, immediate);
     if (this.post) this.post.bloom = this.settings.bloom ? this.env.params.bloom : 0;
     this.resize();
@@ -803,18 +848,18 @@ export class Engine {
     if (!hf) return;
     this.enterMode(mode);
     let x = 0, z = 0, y = 0, heading = 0, speed = 0, onGround = true;
-    if (start === "kathmandu" || start === "lukla") {
-      const r = this.runways.find((rw) => rw.id === start)!;
+    const r = this.runways.find((rw) => rw.id === start);
+    if (r) {
       const d = headingVector(r.heading);
       x = r.x - d.x * (r.length / 2 - 120);
       z = r.z - d.z * (r.length / 2 - 120);
       heading = r.heading;
       y = hf.heightAt(x, z) + 2.3;
     } else {
-      const p = this.places.find((pl) => pl.id === (start === "pokhara-air" ? "pokhara" : "lukla"))!;
-      x = p.x;
-      z = p.z;
-      heading = start === "pokhara-air" ? 0 : 35 * DEG;
+      const at = this.airStart(start);
+      x = at.x;
+      z = at.z;
+      heading = at.heading;
       // clear everything along the first 6 km of the flight path (Khumbu walls rise fast)
       const d = headingVector(heading);
       let clear = hf.heightAt(x, z) + 700;
@@ -1953,7 +1998,8 @@ export class Engine {
     if (!this.attractCurve) {
       const pts: Array<[number, number]> = [
         [86.6, 27.62], [86.8, 27.86], [86.98, 27.9], [87.2, 27.75], [86.95, 27.6], [86.35, 27.8], [85.8, 27.95], [85.4, 28.15],
-        [84.8, 28.3], [84.2, 28.35], [83.9, 28.15], [84.4, 27.9], [85.3, 27.75], [86.0, 27.6],
+        ...(this.opts.world.id === "real" ? [[85.1, 28.0]] as Array<[number, number]> : [[84.8, 28.3], [84.2, 28.35], [83.9, 28.15], [84.4, 27.9]] as Array<[number, number]>),
+        [85.3, 27.75], [86.0, 27.6],
       ];
       this.attractCurve = new THREE.CatmullRomCurve3(pts.map(([lon, lat]) => { const p = hf.projection.toWorld(lon, lat); return new THREE.Vector3(p.x, 0, p.z); }), true, "centripetal");
       this.attractT = 0;
@@ -2144,6 +2190,7 @@ export class Engine {
       this.audio.setWarning(warn);
     }
     t.outOfBounds = !hf.inBounds(ac.pos.x, ac.pos.z, 6000);
+    if (hf instanceof StreamedWorld && ac.agl < 1500 && !hf.finestAt(ac.pos.x, ac.pos.z)) this.coarseSeconds += dt;
 
     // sonic boom on crossing Mach 1
     if (ac.mach > 1.0 && this.boomArmed) {
@@ -2330,7 +2377,11 @@ export class Engine {
     const cam = this.rig.camera;
     env.placeSun(this.renderPos);
 
-    this.terrain.update(cam.position.x, cam.position.z);
+    if (this.terrain instanceof StreamedWorld) {
+      if (this.state === "attract") { const at = this.airStart(this.settings.startLocation); this.terrain.prepare(at.x, at.z); }
+      else this.terrain.prepare(null);
+    }
+    this.terrain.update(cam.position.x, cam.position.z, cam.position.y, ac.vel.x, ac.vel.z);
     this.trees.sync(this.terrain.treeVersion, (fn) => this.terrain!.forEachTrees(fn));
     this.sky.update(cam);
     // inside a cloud: the world whites out and the air gets bumpy
@@ -2486,6 +2537,7 @@ export class Engine {
       const p = this.places[i];
       _v.set(p.x, p.y + 120, p.z);
       const d = _v.distanceTo(cam.position);
+      _v.y -= d * d * this.curve;
       _v.project(cam);
       // races keep the screen for gates and rivals; only the great himals stay labelled, far off
       const maxD = this.race ? (p.kind === "himal" ? 75000 : 0) : p.kind === "himal" ? 75000 : 25000;
@@ -2660,21 +2712,35 @@ export class Engine {
     c.height = height;
     const g = c.getContext("2d")!;
     const img = g.createImageData(width, height);
-    const sx = (hf.cols - 1) / (width - 1), sz = (hf.rows - 1) / (height - 1);
-    const H = hf.heights, W = hf.water, cols = hf.cols;
+    // per pixel: height, height just to the south-east (for shading), water
+    const px: [number, number, number] = [0, 0, 0];
+    let sample: (x: number, y: number) => void;
+    if (hf instanceof HeightField) {
+      const sx = (hf.cols - 1) / (width - 1), sz = (hf.rows - 1) / (height - 1);
+      const H = hf.heights, W = hf.water, cols = hf.cols;
+      sample = (x, y) => {
+        const k = Math.min(hf.rows - 2, Math.round(y * sz)) * cols + Math.min(hf.cols - 2, Math.round(x * sx));
+        px[0] = H[k]; px[1] = H[k + cols + 1]; px[2] = W[k];
+      };
+    } else {
+      const sx = (hf.maxX - hf.minX) / (width - 1), sz = (hf.maxZ - hf.minZ) / (height - 1);
+      sample = (x, y) => {
+        const wx = hf.minX + x * sx, wz = hf.minZ + y * sz;
+        px[0] = hf.heightAt(wx, wz); px[1] = hf.heightAt(wx + 450, wz + 450); px[2] = hf.waterAt(wx, wz) * 255;
+      };
+    }
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        const i = Math.min(hf.cols - 2, Math.round(x * sx)), j = Math.min(hf.rows - 2, Math.round(y * sz));
-        const k = j * cols + i;
-        const h = H[k];
-        const shade = clamp(1 + (H[k] - H[k + cols + 1]) / 250, 0.55, 1.35);
+        sample(x, y);
+        const h = px[0];
+        const shade = clamp(1 + (h - px[1]) / 250, 0.55, 1.35);
         let r: number, gg: number, b: number;
         if (h < 300) { r = 120; gg = 150; b = 80; }
         else if (h < 1500) { const f = (h - 300) / 1200; r = 120 - f * 50; gg = 150 - f * 40; b = 80 - f * 30; }
         else if (h < 3500) { const f = (h - 1500) / 2000; r = 70 + f * 70; gg = 110 + f * 10; b = 50 + f * 50; }
         else if (h < 5200) { const f = (h - 3500) / 1700; r = 140 + f * 40; gg = 120 + f * 40; b = 100 + f * 50; }
         else { r = 235; gg = 238; b = 245; }
-        const w = W[k];
+        const w = px[2];
         if (w > 100) { r = 60; gg = 120; b = 170; }
         const o = (y * width + x) * 4;
         img.data[o] = clamp(r * shade, 0, 255);
@@ -2725,9 +2791,28 @@ export class Engine {
     return this.quality.tier;
   }
 
+  /** Where a flight that starts in the air begins. */
+  private airStart(start: StartLocation): { x: number; z: number; heading: number } {
+    // the real world has no runways yet and covers Kathmandu to Everest: its valley starts are over Kathmandu
+    const real = this.opts.world.id === "real", valley = start === "pokhara-air" || (real && start === "kathmandu");
+    const p = this.places.find((pl) => pl.id === (valley ? (real ? "kathmandu" : "pokhara") : "lukla"))!;
+    return { x: p.x, z: p.z, heading: valley ? (real ? 80 * DEG : 0) : 35 * DEG };
+  }
+
+  /** Seconds flown low over ground that wasn't at full detail yet (streamed world only). */
+  private coarseSeconds = 0;
+  /** Streaming counters for the FPS overlay and automated checks; null on the classic map. */
+  streamInfo() {
+    const w = this.terrain;
+    if (!(w instanceof StreamedWorld)) return null;
+    return { ...w.stats, loading: w.loading, tiles: w.loadedTiles, drawn: w.visibleChunks, coarseSeconds: this.coarseSeconds };
+  }
+
   /** Debug counters for the FPS overlay. */
   debugInfo(): string {
     const info = this.renderer?.info;
-    return `${TIERS[this.quality.tier].name} ×${this.quality.scale.toFixed(2)} · ${info?.render.calls ?? 0} draws · ${this.terrain?.visibleChunks ?? 0} chunks`;
+    const s = this.streamInfo();
+    const map = s ? ` · ${s.loading} loading · ${(s.bytes / 1e6).toFixed(1)} MB · ${s.failed} failed · coarse ${s.coarseSeconds.toFixed(1)} s` : "";
+    return `${TIERS[this.quality.tier].name} ×${this.quality.scale.toFixed(2)} · ${info?.render.calls ?? 0} draws · ${this.terrain?.visibleChunks ?? 0} chunks${map}`;
   }
 }

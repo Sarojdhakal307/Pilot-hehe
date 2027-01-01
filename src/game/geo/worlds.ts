@@ -6,21 +6,19 @@ export type WorldId = "classic" | "real";
 
 export interface WorldProfile {
   id: WorldId;
-  /** Terrain data to download, or null while the world has none and can't be played. */
-  terrainUrl: string | null;
+  /** What to download: the whole height map, or the tile manifest of a streamed world. */
+  terrainUrl: string;
 }
 
 export const WORLDS: Record<WorldId, WorldProfile> = {
   classic: { id: "classic", terrainUrl: "/terrain/nepal-v1.bin" },
-  // Phase R2 adds the data
-  real: { id: "real", terrainUrl: null },
+  // tiles made by scripts/build-world.mjs; the folder name is the data version
+  real: { id: "real", terrainUrl: "/world/r2-1/manifest.json" },
 };
 
 /** True-scale Nepal. The origin is mid-country; lengths are right to about 0.5% near Kathmandu and Everest. */
 export const REAL_PROJECTION: Projection = mercatorProjection(84.2, 28.4, 27.8);
 
-/** The real world only when it is asked for and has data; otherwise the classic one. */
-export function chooseWorld(realWanted: boolean): WorldProfile & { terrainUrl: string } {
-  const w = realWanted && WORLDS.real.terrainUrl ? WORLDS.real : WORLDS.classic;
-  return w as WorldProfile & { terrainUrl: string };
+export function chooseWorld(realWanted: boolean): WorldProfile {
+  return realWanted ? WORLDS.real : WORLDS.classic;
 }

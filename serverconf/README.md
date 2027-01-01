@@ -12,6 +12,9 @@ This folder is all the server needs. It runs four containers; the VM's own nginx
 Data is stored next to this file in `DockerData/` (`postgres/`, `redis/`). The database and Redis are not
 published on any host port.
 
+The optional Real Nepal preview needs its map tiles: copy the `world-data/` folder made by `pnpm world` (28 MB) next to
+this file. Without it only that preview is unavailable.
+
 ## First time
 
 1. **DNS:** point an `A` record for `pilot.sarojdhakal.com` at the server's public IP (and `AAAA` for IPv6, if the

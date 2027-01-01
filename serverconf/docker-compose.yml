@@ -36,6 +36,9 @@ services:
     # published on localhost only: nginx on the host reaches it, the internet does not
     ports:
       - "127.0.0.1:${APP_PORT:-3100}:3000"
+    volumes:
+      # Real Nepal map tiles (28 MB, made by scripts/build-world.mjs); without them only that preview is off
+      - ./world-data:/app/world-data:ro
     stop_grace_period: 10s
     logging: *logging
 

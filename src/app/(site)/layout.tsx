@@ -30,6 +30,7 @@ export default function SiteLayout({ children }: Readonly<{ children: React.Reac
               Elevation: Terrain Tiles on AWS by Mapzen/Tilezen, derived from SRTM (
               <a className="underline" href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">attribution</a>).
             </span>
+            <span>Real Nepal preview: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.</span>
             <span>The hostile force in combat modes is fictional.</span>
           </div>
         </div>

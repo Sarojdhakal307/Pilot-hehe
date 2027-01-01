@@ -3,8 +3,7 @@
 
 import { HeightField } from "./heightfield";
 import type { WorkerRequest, WorkerResponse, Vec3Tuple } from "./protocol";
-import { TREE_STRIDE } from "./protocol";
-import { hash2, valueNoise } from "../core/math";
+import { placeTrees } from "./scatter";
 
 let hf: HeightField | null = null;
 let cities: Float32Array = new Float32Array(0);
@@ -125,50 +124,11 @@ function buildChunk(f: HeightField, id: number, cx: number, cz: number, size: nu
   for (let j = 0; j < n; j++) edge(0, j);
   for (let j = 0; j < n; j++) edge(res, j);
 
-  const trees = treeBudget > 0 ? placeTrees(f, ox, oz, size, treeBudget) : null;
+  const trees = treeBudget > 0 ? placeTrees(f, cities, ox, oz, size, treeBudget) : null;
   const out: WorkerResponse = { type: "chunk", id, positions, normals, shade, trees, minY, maxY };
   const transfer: Transferable[] = [positions.buffer, normals.buffer, shade.buffer];
   if (trees) transfer.push(trees.buffer);
   ctx.postMessage(out, transfer);
-}
-
-function placeTrees(f: HeightField, ox: number, oz: number, size: number, budget: number): Float32Array {
-  const spacing = 38;
-  const cells = Math.floor(size / spacing);
-  const out = new Float32Array(budget * TREE_STRIDE);
-  let count = 0;
-  const nrm = { x: 0, y: 1, z: 0 };
-  for (let j = 0; j < cells && count < budget; j++) {
-    for (let i = 0; i < cells && count < budget; i++) {
-      const gx = Math.floor(ox / spacing) + i, gz = Math.floor(oz / spacing) + j;
-      const r1 = hash2(gx, gz), r2 = hash2(gx + 913, gz - 71), r3 = hash2(gx - 37, gz + 5101);
-      const x = (gx + r1) * spacing, z = (gz + r2) * spacing;
-      const h = f.baseHeight(x, z);
-      if (h < 120 || h > 4100) continue;
-      // forest density: patchy noise, peaks in the mid-hills, thinner in the farmed terai
-      const patch = valueNoise(x / 1600, z / 1600) * 0.5 + 0.5;
-      let dens = h < 600 ? 0.25 : h < 3200 ? 0.85 : 0.85 * (1 - (h - 3200) / 900);
-      dens *= patch * patch * 1.6;
-      if (r3 > dens) continue;
-      if (f.waterAt(x, z) > 0.12) continue;
-      if (f.zones.length && f.flatness(x, z) > 0) continue;
-      let inCity = false;
-      for (let c = 0; c < cities.length; c += 3) {
-        const dx = x - cities[c], dz = z - cities[c + 1];
-        if (dx * dx + dz * dz < cities[c + 2] * cities[c + 2]) { inCity = true; break; }
-      }
-      if (inCity) continue;
-      f.normalAt(x, z, nrm, 10);
-      if (nrm.y < 0.78) continue;
-      const y = f.heightAt(x, z);
-      const o = count * TREE_STRIDE;
-      out[o] = x; out[o + 1] = y; out[o + 2] = z;
-      out[o + 3] = 0.7 + hash2(gx * 3, gz * 7) * 0.8;
-      out[o + 4] = h > 2600 ? 1 : 0; // conifers up high, broadleaf below
-      count++;
-    }
-  }
-  return out.slice(0, count * TREE_STRIDE);
 }
 
 function buildFar(f: HeightField, id: number, step: number, pad: number, sun: Vec3Tuple) {

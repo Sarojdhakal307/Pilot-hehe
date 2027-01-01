@@ -19,3 +19,9 @@ export const LANDING_ACCENT = "#3cc6d8";
 export const START_NAME: Record<StartLocation, string> = {
   kathmandu: "Kathmandu runway", lukla: "Lukla runway", "pokhara-air": "Over Pokhara", "everest-air": "Near Everest",
 };
+
+/** The Real Nepal preview has no runways yet and covers Kathmandu to Everest, so it has two starts, both in the air. */
+export const PREVIEW_STARTS: StartLocation[] = ["pokhara-air", "everest-air"];
+export function startName(s: StartLocation, preview = false): string {
+  return !preview ? START_NAME[s] : s === "kathmandu" || s === "pokhara-air" ? "Over Kathmandu" : "Over Lukla";
+}

@@ -32,6 +32,7 @@ import { HOSTILE_FORCE } from "@/game/combat/weapons";
 import { COURSES, type CourseId } from "@/game/race/courses";
 import { raceKey } from "@/game/storage/storage";
 import { flag } from "@/game/flags";
+import { chooseWorld } from "@/game/geo/worlds";
 import { applyBattle, applyRacePlace, equip, mergeResults, mergeVerified, type Progress, type ProgressResult } from "@/game/progression/progress";
 import type { AchievementContext } from "@/game/progression/achievements";
 import { levelFor, rankFor } from "@/game/progression/levels";
@@ -83,7 +84,6 @@ function nextRun(r: LastRun): { run: LastRun; label: string } | null {
   return { run: { kind: "run", mode: r.mode, start: s }, label: `Next: ${START_NAME[s]}` };
 }
 
-const TERRAIN_URL = "/terrain/nepal-v1.bin";
 
 /**
  * The single-page shell. Owns screens, settings and saved data; mounts the engine once so the
@@ -199,7 +199,7 @@ export default function GameApp() {
   // ---------------------------------------------------------------- engine lifecycle (once)
   useEffect(() => {
     const container = containerRef.current!;
-    const eng = new Engine({ container, settings: latest.current.settings, isMobile: device.mobile, terrainUrl: TERRAIN_URL });
+    const eng = new Engine({ container, settings: latest.current.settings, isMobile: device.mobile, terrainUrl: chooseWorld(flag("realWorld")).terrainUrl });
     // handle for automated browser tests and console debugging; stripped from production builds
     if (process.env.NODE_ENV !== "production") (window as unknown as { __himalJet?: Engine }).__himalJet = eng;
     const offs = [

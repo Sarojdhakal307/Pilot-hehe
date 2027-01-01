@@ -1,13 +1,7 @@
 // Where combat happens: arena centres and spawn points. Deterministic, so the browser and the
 // server agree on spawns without sending them.
-import type { TerrainHeader } from "../terrain/heightfield";
+import type { Ground } from "../terrain/surface";
 import type { StartLocation } from "../types";
-import { geoToWorld } from "../world/world";
-
-export interface Ground {
-  readonly header: TerrainHeader;
-  heightAt(x: number, z: number): number;
-}
 
 export interface Spawn {
   x: number;
@@ -26,7 +20,7 @@ export const ARENAS: Record<StartLocation, { name: string; lon: number; lat: num
 
 export function arenaCenter(g: Ground, start: StartLocation): { x: number; z: number } {
   const a = ARENAS[start];
-  return geoToWorld(g.header, a.lon, a.lat);
+  return g.projection.toWorld(a.lon, a.lat);
 }
 
 /** Lowest safe altitude for flying `ahead` metres along a heading from (x, z). */

@@ -1,7 +1,6 @@
 // Race courses: shared by the browser engine and the multiplayer server, so both build the exact
 // same gates from the same terrain. Pure TypeScript (no DOM, no Three).
-import type { HeightField } from "../terrain/heightfield";
-import { geoToWorld } from "../world/world";
+import type { Ground } from "../terrain/surface";
 
 export type CourseId = "phewa" | "valley" | "kaligandaki" | "sanctuary" | "khumbu";
 export const COURSE_IDS: CourseId[] = ["phewa", "valley", "kaligandaki", "sanctuary", "khumbu"];
@@ -90,10 +89,10 @@ export function lapFor(course: BuiltCourse, k: number): number {
   return Math.min(course.laps, Math.floor(Math.max(0, k - 1) / course.gates.length) + 1);
 }
 
-export function buildCourse(def: CourseDef, hf: HeightField, lapsIn?: number): BuiltCourse {
+export function buildCourse(def: CourseDef, hf: Ground, lapsIn?: number): BuiltCourse {
   const laps = clampLaps(def, lapsIn);
   const pts = def.gates.map(([lon, lat, agl]) => {
-    const w = geoToWorld(hf.header, lon, lat);
+    const w = hf.projection.toWorld(lon, lat);
     // the ring must clear the ground anywhere under it
     let ground = -Infinity;
     for (let dz = -GATE_RADIUS * 2; dz <= GATE_RADIUS * 2; dz += GATE_RADIUS / 2) {

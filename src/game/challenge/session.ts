@@ -6,7 +6,7 @@ import type * as THREE from "three";
 import type { AudioSystem } from "../audio/audio";
 import type { PlaceWorld, ScreenFx } from "../engine";
 import type { Aircraft } from "../physics/flight";
-import type { HeightField } from "../terrain/heightfield";
+import type { Ground } from "../terrain/surface";
 import type { RunwayWorld } from "../world/world";
 import type { BuiltCourse } from "../race/courses";
 import type { Hoop } from "../landing/hoops";
@@ -24,7 +24,7 @@ export interface ChallengeWeather {
 
 export interface ChallengeCtx {
   readonly ac: Aircraft;
-  readonly hf: HeightField;
+  readonly hf: Ground;
   readonly audio: AudioSystem;
   readonly fx: ScreenFx;
   readonly places: PlaceWorld[];
@@ -94,7 +94,7 @@ export const CHALLENGE_HOOP_RADIUS = 60;
 export type SessionFactory = (c: ChallengeCtx, variant: string, d: ChallengeDifficulty) => ChallengeSession;
 
 /** Highest ground within `r` metres of (x, z), sampled on a grid. */
-export function groundMax(hf: HeightField, x: number, z: number, r: number, step = 250): number {
+export function groundMax(hf: Ground, x: number, z: number, r: number, step = 250): number {
   let m = -Infinity;
   for (let dz = -r; dz <= r; dz += step) for (let dx = -r; dx <= r; dx += step) {
     if (dx * dx + dz * dz <= r * r) m = Math.max(m, hf.heightAt(x + dx, z + dz));

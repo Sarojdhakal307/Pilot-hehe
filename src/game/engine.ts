@@ -31,7 +31,7 @@ import { ScoreKeeper } from "./scoring/scoring";
 import { modeModule, type ModeHost, type ModeModule } from "./modes";
 import { QualityManager, TIERS } from "./quality/quality";
 import { HIMALS, PLACES, CITIES, type Place } from "./himals/himals";
-import { geoToWorld, runwaysWorld, runwayZones, crestLine, headingVector, type RunwayWorld } from "./world/world";
+import { runwaysWorld, runwayZones, crestLine, headingVector, type RunwayWorld } from "./world/world";
 import { Gates } from "./race/gates";
 import { COURSES, RaceTracker, buildCourse, gateIndexFor, gridSlot, respawnPoint, type BuiltCourse, type CourseId } from "./race/courses";
 import { RemotePlayers } from "./net/remotes";
@@ -599,7 +599,7 @@ export class Engine {
   }
 
   private placeWorld(hf: HeightField, p: Place): PlaceWorld {
-    const w = geoToWorld(hf.header, p.lon, p.lat);
+    const w = hf.projection.toWorld(p.lon, p.lat);
     let x = w.x, z = w.z, y = hf.heightAt(x, z);
     if (p.kind === "himal") {
       // snap to the highest terrain nearby (the grid smooths summits slightly off their true spot)
@@ -620,7 +620,7 @@ export class Engine {
     this.terrainUniforms = mats.uniforms;
     this.disposables.push(mats.near, mats.far, mats.waterTex);
     const cities = CITIES.slice(0, MAX_CITIES).map((c) => {
-      const p = geoToWorld(hf.header, c.lon, c.lat);
+      const p = hf.projection.toWorld(c.lon, c.lat);
       return { x: p.x, z: p.z, r: (c.r * 1000) / hf.header.compression, lights: c.lights };
     });
     cities.forEach((c, i) => mats.uniforms.uCities.value[i].set(c.x, c.z, c.r, 0));
@@ -1955,7 +1955,7 @@ export class Engine {
         [86.6, 27.62], [86.8, 27.86], [86.98, 27.9], [87.2, 27.75], [86.95, 27.6], [86.35, 27.8], [85.8, 27.95], [85.4, 28.15],
         [84.8, 28.3], [84.2, 28.35], [83.9, 28.15], [84.4, 27.9], [85.3, 27.75], [86.0, 27.6],
       ];
-      this.attractCurve = new THREE.CatmullRomCurve3(pts.map(([lon, lat]) => { const p = geoToWorld(hf.header, lon, lat); return new THREE.Vector3(p.x, 0, p.z); }), true, "centripetal");
+      this.attractCurve = new THREE.CatmullRomCurve3(pts.map(([lon, lat]) => { const p = hf.projection.toWorld(lon, lat); return new THREE.Vector3(p.x, 0, p.z); }), true, "centripetal");
       this.attractT = 0;
     }
     const p = this.attractCurve.getPointAt(this.attractT);

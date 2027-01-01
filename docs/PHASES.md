@@ -18,7 +18,7 @@ Rules that apply to every phase:
 - **Client first.** Rendering, procedural aircraft and paints, effects, synthesised audio, solo modes and replays run in the browser.
 - **Lean server.** The server only handles accounts, rooms, sync, anti-cheat validation, results and leaderboards. Anti-cheat checks are never weakened to save CPU.
 - **Small storage.** Store ids, small settings, records and progress. Never store generated textures, meshes, replays or screenshots on the server.
-- **Real terrain stays.** Real elevation data, true summit heights, the current distance compression, landmarks, courses and campaign locations are not changed.
+- **The classic world stays.** Its elevation data, summit heights, 3× distance compression, landmarks, courses and campaign locations are not changed. True-scale Nepal is a separate world (see "Real Nepal world").
 - **Offline play is not required.** The game needs a connection to load. After that, solo play runs entirely in the browser.
 - **Hide unfinished work.** Unfinished features stay behind a feature flag and are not shown to players.
 
@@ -1112,6 +1112,32 @@ Done when: any change saves a measured amount and the competitive checks stay as
 
 ---
 
+## Real Nepal world (R1–R7)
+
+**Goal:** a second world at true scale, with real terrain, airports, towns and simulated air traffic. Races, Strike, challenges and leaderboards stay on the classic world.
+
+Planned for about 5 players at once, so the map data is served from the existing VM with no CDN. It stays behind the `realWorld` flag until it is approved, and each phase is approved before it starts.
+
+| Phase | Scope | Status |
+|---|---|---|
+| R1 | Projection, world profiles, shared ground interface | ✅ |
+| R2 | Streamed terrain for Kathmandu, Lukla and Everest. Checkpoint: must run well on a real phone | ⏳ |
+| R3 | Kathmandu and Lukla airports with real lengths and slopes; landing on slopes | ⏳ |
+| R4 | Land cover, rivers, roads and buildings | ⏳ |
+| R5 | Simulated air traffic; multiplayer in the real world | ⏳ |
+| R6 | All of Nepal and the other main airports | ⏳ |
+| R7 | Optional: live aircraft, real weather, a short-runway plane for Lukla | ⏳ |
+
+### R1: foundations ✅
+
+- `src/game/geo/projection.ts`: lon/lat to world metres and back, for the classic grid and for true scale.
+- `src/game/geo/worlds.ts`: the two world profiles. The real one has no terrain data yet, so the flag has no effect.
+- `src/game/terrain/surface.ts`: the `Ground` and `Surface` interfaces. Physics, cameras, courses, challenges and combat use these instead of the classic height grid, so a streamed world can stand in for it.
+- **Scale:** lengths are right to within 0.7% in the Kathmandu–Everest area and 3.2% at the north and south edges. Map tiles use a spherical formula, so north–south runs about 0.5% longer than east–west. Airports will be laid out in true metres in R3.
+- **Left for later:** the multiplayer position limit is ±400 km and the real world reaches about ±414 km (R5).
+
+---
+
 ## Deferred 💤
 
 These need new backend work, moderation or external assets. They wait until the phases above are done:
@@ -1121,5 +1147,5 @@ These need new backend work, moderation or external assets. They wait until the 
 - Sharing replays with other players.
 - Daily and weekly challenges, which need server time.
 - Music, radio voices and recorded engine sound, which need licensed or commissioned audio.
-- Ambient civilian air traffic, waterfalls and bridges, which cost a lot for what they add.
+- Waterfalls and bridges, which cost a lot for what they add. (Civilian air traffic moved to Real Nepal phase R5.)
 - More real-world aircraft models. Only the slots for them exist now; they would be added through the aircraft registry.

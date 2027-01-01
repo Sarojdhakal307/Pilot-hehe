@@ -2,8 +2,8 @@
 // base runway to land on afterwards, and the score. Pure TypeScript.
 import { CHALLENGE_MAX, RESCUE_HOW, clamp01, type ChallengeDifficulty, type ScorePart } from "./defs";
 import { APPROACHES, landingFrame, type ApproachDef, type LandingFrame } from "../landing/landing";
-import { geoToWorld, type RunwayWorld } from "../world/world";
-import type { HeightField } from "../terrain/heightfield";
+import type { RunwayWorld } from "../world/world";
+import type { Ground } from "../terrain/surface";
 import { groundMax } from "./session";
 import { stallKmh } from "./trials";
 import type { WingLike } from "../landing/landing";
@@ -108,14 +108,14 @@ export interface RescuePlan {
 }
 
 /** The sites, start (past the far end of the base runway, pointed at the nearest survivor), approach home and par. */
-export function planRescue(hf: HeightField, runways: RunwayWorld[], variant: string, d: ChallengeDifficulty, wing: WingLike): RescuePlan {
+export function planRescue(hf: Ground, runways: RunwayWorld[], variant: string, d: ChallengeDifficulty, wing: WingLike): RescuePlan {
   const area = RESCUE_AREAS[variant] ?? RESCUE_AREAS.valley;
   const level = RESCUE_LEVEL[d];
   const rw = runways.find((r) => r.id === area.base) ?? runways[0];
   const approach = area.base === "lukla" ? APPROACHES.lukla06 : APPROACHES.ktm02;
   const frame = landingFrame(rw, approach.reverse);
   const sites: RescueSite[] = area.sites.slice(0, level.survivors).map(([name, lon, lat]) => {
-    const w = geoToWorld(hf.header, lon, lat);
+    const w = hf.projection.toWorld(lon, lat);
     const ground = hf.heightAt(w.x, w.z);
     const speed = Math.max(level.speed, Math.ceil((stallKmh(wing, ground + level.agl) * 1.25) / 10) * 10);
     return { name, x: w.x, z: w.z, ground, speed, found: false };

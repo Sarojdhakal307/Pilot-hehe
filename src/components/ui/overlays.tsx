@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import type { Engine } from "@/game/engine";
 import type { Settings, Telemetry } from "@/game/types";
 import { PLACES, NEPAL_OUTLINE } from "@/game/himals/himals";
-import { geoToWorld } from "@/game/world/world";
 import { t } from "../i18n";
 import { drawBigMap } from "../hud/mapDraw";
 import { keyName } from "./SettingsScreen";
@@ -90,7 +89,7 @@ export function BigMap({ engine, settings, onClose }: { engine: Engine; settings
     const img = engine.createMapImage(1100);
     const hf = engine.hf;
     if (!img || !hf) return;
-    const outline = NEPAL_OUTLINE.map(([lon, lat]) => geoToWorld(hf.header, lon, lat));
+    const outline = NEPAL_OUTLINE.map(([lon, lat]) => hf.projection.toWorld(lon, lat));
     const names = PLACES.map((p) => (settings.language === "ne" ? p.nameNe : p.name));
     const good = getComputedStyle(c).getPropertyValue("--good").trim() || "#3ddc84";
     let raf = 0, last = 0;

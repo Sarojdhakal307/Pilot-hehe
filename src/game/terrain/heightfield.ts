@@ -1,4 +1,6 @@
 import { valueNoise, smoothstep } from "../core/math";
+import { gridProjection, type Projection } from "../geo/projection";
+import type { Surface } from "./surface";
 
 export interface TerrainHeader {
   cols: number;
@@ -31,7 +33,8 @@ export interface FlatZone {
  * Catmull-Rom interpolation of the elevation grid plus deterministic detail noise, so the
  * surface the jet collides with is exactly the surface that is drawn.
  */
-export class HeightField {
+export class HeightField implements Surface {
+  readonly projection: Projection;
   readonly cols: number;
   readonly rows: number;
   readonly cell: number;
@@ -46,6 +49,7 @@ export class HeightField {
     readonly water: Uint8Array,
     readonly zones: FlatZone[] = [],
   ) {
+    this.projection = gridProjection(header);
     this.cols = header.cols;
     this.rows = header.rows;
     this.cell = header.cell;
@@ -132,11 +136,6 @@ export class HeightField {
 
   inBounds(x: number, z: number, margin = 0): boolean {
     return x > this.minX + margin && x < this.maxX - margin && z > this.minZ + margin && z < this.maxZ - margin;
-  }
-
-  geoToWorld(lon: number, lat: number): { x: number; z: number } {
-    const h = this.header;
-    return { x: h.minX + ((lon - h.lonW) / h.dLon) * h.cell, z: h.minZ + ((h.latN - lat) / h.dLat) * h.cell };
   }
 }
 

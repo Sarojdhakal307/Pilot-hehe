@@ -1,7 +1,6 @@
 // Formation Challenge rules: the lead's route (built from a race course, rounded and lifted clear
 // of the terrain), its pose along it, the wing slots, and the score. Pure TypeScript.
-import { geoToWorld } from "../world/world";
-import type { HeightField } from "../terrain/heightfield";
+import type { Ground } from "../terrain/surface";
 import { CHALLENGE_MAX, clamp01, type ChallengeDifficulty, type ScorePart } from "./defs";
 
 export interface FormationLevel {
@@ -61,8 +60,8 @@ export interface LeadRoute {
   length: number;
 }
 
-export function buildRoute(t: FormationTrack, hf: HeightField): LeadRoute {
-  const c = geoToWorld(hf.header, t.lon, t.lat);
+export function buildRoute(t: FormationTrack, hf: Ground): LeadRoute {
+  const c = hf.projection.toWorld(t.lon, t.lat);
   const ax = (t.axis * Math.PI) / 180;
   const fx = Math.sin(ax), fz = -Math.cos(ax), rx = -fz, rz = fx;
   // one lap clockwise: down the right-hand straight, round, back along the left, round

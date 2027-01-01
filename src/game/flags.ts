@@ -21,6 +21,8 @@ export const FLAG_DEFAULTS = {
   rescue: true,
   /** Phase 10: Extreme Weather Survival (finished: on). */
   storm: true,
+  /** Real Nepal at true scale. Does nothing until the world has terrain data (see geo/worlds.ts). */
+  realWorld: false,
 } as const satisfies Record<string, boolean>;
 
 export type FlagName = keyof typeof FLAG_DEFAULTS;

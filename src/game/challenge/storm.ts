@@ -1,8 +1,7 @@
 // Extreme Weather Survival rules: a route of checkpoints through a storm, storm cells along it
 // that throw lightning at the jet, gusts, and the score. Pure TypeScript.
 import { CHALLENGE_MAX, STORM_HOW, clamp01, type ChallengeDifficulty, type ScorePart } from "./defs";
-import { geoToWorld } from "../world/world";
-import type { HeightField } from "../terrain/heightfield";
+import type { Ground } from "../terrain/surface";
 import type { Hoop } from "../landing/hoops";
 
 export interface StormRoute {
@@ -70,7 +69,7 @@ export interface StormPlan {
 }
 
 /** Highest ground along a leg, sampled every 100 m across a 600 m wide band. */
-export function legMax(hf: HeightField, ax: number, az: number, bx: number, bz: number): number {
+export function legMax(hf: Ground, ax: number, az: number, bx: number, bz: number): number {
   const len = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / (len || 1), uz = (bz - az) / (len || 1);
   let m = -Infinity;
   for (let s = 0; s <= len; s += 100) for (const o of [-300, 0, 300]) m = Math.max(m, hf.heightAt(ax + ux * s - uz * o, az + uz * s + ux * o));
@@ -84,10 +83,10 @@ export function cellLegs(legs: number, cells: number): number[] {
   return out;
 }
 
-export function planStorm(hf: HeightField, variant: string, d: ChallengeDifficulty): StormPlan {
+export function planStorm(hf: Ground, variant: string, d: ChallengeDifficulty): StormPlan {
   const route = STORM_ROUTES[variant] ?? STORM_ROUTES.valley;
   const level = STORM_LEVEL[d];
-  const pts = route.points.map(([name, lon, lat]) => ({ name, ...geoToWorld(hf.header, lon, lat) }));
+  const pts = route.points.map(([name, lon, lat]) => ({ name, ...hf.projection.toWorld(lon, lat) }));
   const legs = pts.slice(0, -1).map((p, i) => legMax(hf, p.x, p.z, pts[i + 1].x, pts[i + 1].z));
   const ys = pts.map((_, i) => Math.max(i > 0 ? legs[i - 1] : -Infinity, i < legs.length ? legs[i] : -Infinity) + CHECK_CLEAR);
   const checks = pts.slice(1).map((p, k) => {

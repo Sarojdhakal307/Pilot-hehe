@@ -12,7 +12,8 @@ import {
 } from "../../game/combat/weapons";
 import { AIRCRAFT, damageFor, type AircraftId } from "../../game/aircraft/catalog";
 import { DIFFICULTY, TEAM_KILLS, chapterFor, type Difficulty, type DifficultyDef } from "../../game/combat/campaign";
-import { arenaCenter, banditSpawn, type Ground } from "../../game/combat/arena";
+import { arenaCenter, banditSpawn } from "../../game/combat/arena";
+import type { Ground } from "../../game/terrain/surface";
 import {
   dist, dot, forwardOf, gauss, len, norm, quatFromDir, segmentMinDist, turnToward, v3, type Quat, type V3,
 } from "../../game/combat/kinematics";

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { ViewMode } from "../types";
-import type { HeightField } from "../terrain/heightfield";
+import type { Ground } from "../terrain/surface";
 import { DEG, clamp, damp, easeInOut, valueNoise } from "../core/math";
 
 export interface CameraTarget {
@@ -170,7 +170,7 @@ export class CameraRig {
     this.look.pitch = clamp(this.look.pitch + dy * 0.004, -1.2, 1.3);
   }
 
-  update(dt: number, t: CameraTarget, hf: HeightField | null): void {
+  update(dt: number, t: CameraTarget, hf: Ground | null): void {
     this.time += dt;
     if (!this.initialized) {
       this.rigQuat.copy(t.quat);
@@ -314,7 +314,7 @@ export class CameraRig {
     this.targetQuat.setFromRotationMatrix(_m);
   }
 
-  private updateCinematic(dt: number, t: CameraTarget, hf: HeightField | null): void {
+  private updateCinematic(dt: number, t: CameraTarget, hf: Ground | null): void {
     const c = this.cine;
     if (this.attract) {
       // seen from a little below, the jet sits against sky and the distant skyline instead of a nearby slope;
@@ -342,7 +342,7 @@ export class CameraRig {
   }
 
   /** Parks the camera ahead of the jet, off to one side, and lets it fly past (sets targetPos). */
-  private flyby(dt: number, t: CameraTarget, hf: HeightField | null): void {
+  private flyby(dt: number, t: CameraTarget, hf: Ground | null): void {
     const c = this.cine;
     c.spotTimer -= dt;
     if (c.spotTimer <= 0) {
@@ -364,7 +364,7 @@ export class CameraRig {
    * A camera on a fixed spot near the ground, like a photographer by the runway: it turns and zooms
    * to keep the jet framed, and moves ahead again once the jet is far past. Returns the field of view.
    */
-  private tracking(t: CameraTarget, hf: HeightField | null): number {
+  private tracking(t: CameraTarget, hf: Ground | null): number {
     const tr = this.track;
     let d = tr.set ? tr.spot.distanceTo(t.pos) : Infinity;
     if (tr.set) {

@@ -11,7 +11,7 @@ import type { AircraftId, PaintMod, SkinId } from "../../game/aircraft/catalog";
 import type { Difficulty } from "../../game/combat/campaign";
 import { COURSES, RaceTracker, clampLaps, gateIndexFor, respawnPoint, type BuiltCourse, type CourseId } from "../../game/race/courses";
 import type { StartLocation } from "../../game/types";
-import type { Ground } from "../../game/combat/arena";
+import type { Ground } from "../../game/terrain/surface";
 import { Battle } from "./battle";
 import { levelFor } from "../../game/progression/levels";
 import { paintUnlocked, titleUnlocked } from "../../game/progression/cosmetics";

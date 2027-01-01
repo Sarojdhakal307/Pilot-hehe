@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { HeightField } from "../terrain/heightfield";
+import type { Surface } from "../terrain/surface";
 import {
   JET, type JetSpec, G, airDensity, speedOfSound, liftCoefficient, dragCoefficient, engineThrust, controlAuthority, dynamicPressure, stallSpeed,
 } from "./aero";
@@ -81,7 +81,7 @@ export class Aircraft {
   }
 
   /** One fixed physics step. Returns what happened at ground contact. */
-  step(dt: number, c: FlightControls, hf: HeightField, invulnerable: boolean): ContactResult {
+  step(dt: number, c: FlightControls, hf: Surface, invulnerable: boolean): ContactResult {
     this.prevPos.copy(this.pos);
     this.prevQuat.copy(this.quat);
     this.time += dt;
@@ -203,7 +203,7 @@ export class Aircraft {
     return this.contact(dt, c, hf, invulnerable, speed);
   }
 
-  private contact(dt: number, c: FlightControls, hf: HeightField, invulnerable: boolean, speedBefore: number): ContactResult {
+  private contact(dt: number, c: FlightControls, hf: Surface, invulnerable: boolean, speedBefore: number): ContactResult {
     const ground = hf.heightAt(this.pos.x, this.pos.z);
     this.ground = ground;
     const wheels = this.gearT > 0.98;

@@ -1,13 +1,11 @@
 import type { FlatZone, TerrainHeader } from "../terrain/heightfield";
 import { RUNWAYS, HIMALS } from "../himals/himals";
 import { DEG } from "../core/math";
+import { gridProjection } from "../geo/projection";
 
+/** Lon/lat to world metres on a height file's own grid. Code that has a Ground uses ground.projection instead. */
 export function geoToWorld(h: TerrainHeader, lon: number, lat: number): { x: number; z: number } {
-  return { x: h.minX + ((lon - h.lonW) / h.dLon) * h.cell, z: h.minZ + ((h.latN - lat) / h.dLat) * h.cell };
-}
-
-export function worldToGeo(h: TerrainHeader, x: number, z: number): { lon: number; lat: number } {
-  return { lon: h.lonW + ((x - h.minX) / h.cell) * h.dLon, lat: h.latN - ((z - h.minZ) / h.cell) * h.dLat };
+  return gridProjection(h).toWorld(lon, lat);
 }
 
 export interface RunwayWorld {

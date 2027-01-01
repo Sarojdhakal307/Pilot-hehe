@@ -25,27 +25,27 @@ export const TIERS: QualityTier[] = [
   {
     name: "low", pixelRatioCap: 1, clouds: 0.2, postfx: false, msaa: 0, trees: 1200, villages: 600, far: 70000, plumes: false,
     haze: false, supersample: false, vapor: false,
-    terrain: { radius: 4, ringRes: [32, 32, 16, 8, 8], farStep: 1200, trees: 220, split: 1.1 },
+    terrain: { radius: 4, ringRes: [32, 32, 16, 8, 8], farStep: 1200, trees: 220, split: 1.1, buildings: { range: 1400, share: 0.4 } },
   },
   {
     name: "medium", pixelRatioCap: 1.5, clouds: 0.4, postfx: false, msaa: 0, trees: 3500, villages: 1500, far: 95000, plumes: true,
     haze: false, supersample: false, vapor: true,
-    terrain: { radius: 6, ringRes: [48, 48, 32, 16, 16, 8, 8], farStep: 900, trees: 500, split: 1.3 },
+    terrain: { radius: 6, ringRes: [48, 48, 32, 16, 16, 8, 8], farStep: 900, trees: 500, split: 1.3, buildings: { range: 2200, share: 0.6 } },
   },
   {
     name: "high", pixelRatioCap: 2, clouds: 0.66, postfx: true, msaa: 4, trees: 6500, villages: 2600, far: 130000, plumes: true,
     haze: true, supersample: false, vapor: true,
-    terrain: { radius: 8, ringRes: [64, 64, 48, 32, 32, 16, 16, 8, 8], farStep: 600, trees: 900, split: 1.6 },
+    terrain: { radius: 8, ringRes: [64, 64, 48, 32, 32, 16, 16, 8, 8], farStep: 600, trees: 900, split: 1.6, buildings: { range: 3400, share: 1 } },
   },
   {
     name: "ultra", pixelRatioCap: 2, clouds: 0.85, postfx: true, msaa: 4, trees: 9000, villages: 3400, far: 160000, plumes: true,
     haze: true, supersample: false, vapor: true,
-    terrain: { radius: 10, ringRes: [96, 64, 64, 48, 32, 32, 24, 16, 16, 8, 8], farStep: 450, trees: 1300, split: 2 },
+    terrain: { radius: 10, ringRes: [96, 64, 64, 48, 32, 32, 24, 16, 16, 8, 8], farStep: 450, trees: 1300, split: 2, buildings: { range: 4300, share: 1 } },
   },
   {
     name: "cinematic", pixelRatioCap: 2.5, clouds: 1, postfx: true, msaa: 4, trees: 12000, villages: 4000, far: 190000, plumes: true,
     haze: true, supersample: true, vapor: true,
-    terrain: { radius: 12, ringRes: [128, 96, 64, 64, 48, 32, 32, 24, 16, 16, 8, 8, 8], farStep: 350, trees: 1600, split: 2.4 },
+    terrain: { radius: 12, ringRes: [128, 96, 64, 64, 48, 32, 32, 24, 16, 16, 8, 8, 8], farStep: 350, trees: 1600, split: 2.4, buildings: { range: 5500, share: 1 } },
   },
 ];
 

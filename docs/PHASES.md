@@ -1122,8 +1122,8 @@ Planned for about 5 players at once, so the map data is served from the existing
 |---|---|---|
 | R1 | Projection, world profiles, shared ground interface | ✅ |
 | R2 | Streamed terrain for Kathmandu, Lukla and Everest. Checkpoint: must run well on a real phone | Built; **phone check still open** |
-| R3 | Kathmandu and Lukla airports with real lengths and slopes; landing on slopes | Built; waiting for review |
-| R4 | Land cover, rivers, roads and buildings | ⏳ |
+| R3 | Kathmandu and Lukla airports with real lengths and slopes; landing on slopes | ✅ |
+| R4 | Land cover, rivers, roads and buildings | Built; waiting for review |
 | R5 | Simulated air traffic; multiplayer in the real world | ⏳ |
 | R6 | All of Nepal and the other main airports | ⏳ |
 | R7 | Optional: live aircraft, real weather, a short-runway plane for Lukla | ⏳ |
@@ -1158,7 +1158,7 @@ Measured on an Intel Iris Xe laptop in headless Chrome with the frame rate cappe
 
 Not there yet: rivers, lakes and real forests (R4), other players (R5).
 
-### R3: airports (built, waiting for review)
+### R3: airports ✅
 
 | Runway | Length × width | Ends | Use in the game |
 |---|---|---|---|
@@ -1171,9 +1171,37 @@ Not there yet: rivers, lakes and real forests (R4), other players (R5).
 - **Short runways:** landing flaps come with the gear, and a brake parachute opens by itself when the throttle is closed after touchdown.
 - **Checked by simulation:** all four jets take off from both runways, and can land uphill at Lukla and stop on it. The simulated pilot flies a perfect approach; how hard it is by hand still needs players.
 - The classic world keeps its own runways, physics and landing rules.
-- **Frame rate:** not settled. The laptop was 60–95% busy with other programs during the final runs, which gave 52–60 fps on High at Kathmandu, 59–60 fps on Low at Lukla (phone-sized screen) and 46–59 fps in the classic world. Repeat on an idle machine.
+- **Frame rate:** the runs made for R3 were unreliable because the laptop was busy. They were repeated during R4 (below).
 
-Not there yet: terminals, taxiways and aprons (with buildings in R4), and a guided approach in the real world.
+Not there yet: a guided approach in the real world.
+
+### R4: land cover, rivers, roads and buildings (built, waiting for review)
+
+- **Data:** ESA WorldCover 2021 for forest, fields, towns, bare ground, glaciers and lakes; OpenStreetMap (Geofabrik extract of 31 December 2026) for rivers, lakes, roads, taxiways, aprons and buildings. Both are credited in the guide, the site footer and the README.
+- **Files:** everything is packed into the same 2,008 map files, now 41.3 MB (28.3 MB before) under `world-data/r4-1/`. No new service, request or library. `pnpm world` takes about 2.5 minutes once the sources are downloaded.
+- **Ground:** each ground point has a land class, and trees grow only where the map has forest. Rivers and roads are drawn into a small picture per tile, in the background worker.
+- **Buildings:** boxes with the mapped position, size and direction, drawn up to 1.4 km (Low), 3.4 km (High) or 5.5 km (Cinematic) away, with lit windows at night. Farther out, the ground takes the colour of the town.
+
+| Check | Target | Measured |
+|---|---|---|
+| High, 1280×720, parked at Kathmandu / Lukla | ≥ 58 fps, p99 ≤ 20 ms | 60.1 / 59.9 fps, p99 17.1 / 17.0 ms |
+| High, flying off from Kathmandu on afterburner | same | 60 fps, p99 17.1 ms, longest frame 34 ms |
+| Low, phone-sized screen on the laptop, same flight | none (not a phone) | 59.4 fps, p99 17.1 ms, one 117 ms frame |
+| Classic world, High | unchanged | 60 fps, p99 17.1 ms; heights and flight identical |
+| First view at Kathmandu, in the browser | ≤ 4 MB | Low 3.6 MB, **Medium 4.4 MB and High 5.3 MB (over)**; Lukla on High 2.6 MB |
+| Kathmandu–Lukla–Everest download (calculated, High) | ≤ 25 MB | 10.8 MB |
+| Low flight at 300 and 600 m/s, map limited to 10 Mbit/s | no time over unfinished ground | 0 s (7.5 and 15 km flown), p99 17.3 ms |
+| Real phone | stable 30 fps or better | **not tested** |
+
+Measured on the same Intel Iris Xe laptop in headless Chrome, capped at 60 fps. The slow-link flights used the development build. After these runs only the night lighting changed.
+
+Limits:
+
+- The jet flies through buildings; they have no collision.
+- Most building heights are estimated, because few are mapped. At most 5,000 buildings are kept per 2 × 2 km tile.
+- Small streams are left out, and minor roads are drawn wider than they are so they can be seen.
+- The map has little detail on the Tibetan side.
+- The minimap and the full map still show only terrain.
 
 ---
 

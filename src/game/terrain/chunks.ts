@@ -17,6 +17,8 @@ export interface TerrainQuality {
   trees: number;
   /** Streamed worlds: a tile splits into four when closer than this many times its own size. */
   split: number;
+  /** Streamed world: how far buildings are drawn (m), and the share of them kept up close. */
+  buildings: { range: number; share: number };
 }
 
 interface Chunk {

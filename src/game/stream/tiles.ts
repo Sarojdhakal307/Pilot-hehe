@@ -6,11 +6,16 @@ import type { Projection } from "../geo/projection";
 export const CELLS = 64;
 export const SIDE = CELLS + 3;
 
+/** The file layout this game reads. */
+export const MAP_FORMAT = 2;
+
 /** An inclusive range of tiles: x0, y0, x1, y1. */
 export type TileRect = [number, number, number, number];
 
 export interface WorldManifest {
   version: string;
+  /** Layout of the map files (see MAP_FORMAT). */
+  format: number;
   cells: number;
   /** Tiles of this zoom are never drawn: their children are the coarsest terrain. */
   rootZ: number;

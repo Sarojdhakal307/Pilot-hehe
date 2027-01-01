@@ -219,7 +219,8 @@ Key decisions:
 pnpm world
 ```
 
-This reads the needed parts of the Copernicus GLO-30 elevation files from AWS and writes about 2,000 small tiles (28 MB)
+This reads the needed parts of the Copernicus GLO-30 elevation and ESA WorldCover files from AWS, downloads the
+OpenStreetMap extract of Nepal once (about 400 MB, kept in `scripts/.cache/`) and writes about 2,000 small tiles (41 MB)
 to `world-data/<version>/` (git-ignored, not in the Docker image). The server sends them from `/world/...`; on a
 production server, copy `world-data/` next to `docker-compose.yml`, which mounts it read-only. When the data changes,
 bump `VERSION` in `scripts/build-world.mjs` and the address in `src/game/geo/worlds.ts`: the files are cached for a year.
@@ -257,6 +258,10 @@ respawn, finish, medal), account sign-in and leaderboards, on desktop and a land
 ## Credits
 
 The Real Nepal preview is produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+
+Its land cover is © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), simplified to a 34 m grid.
+
+Its rivers, lakes, roads and buildings are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), from the [Geofabrik](https://download.geofabrik.de/asia/nepal.html) extract of Nepal. That part of the generated map files is a derived database, available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/); `pnpm world` is the method that makes it.
 
 Elevation data comes from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) by Mapzen/Tilezen,
 derived from SRTM and other public sources. See the

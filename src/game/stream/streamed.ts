@@ -6,10 +6,11 @@ import type { TerrainQuality } from "../terrain/chunks";
 import type { Vec3Tuple } from "../terrain/protocol";
 import { gridIndex } from "../terrain/grid";
 import {
-  CELLS, hasFile, sampleTile, tileDistance, tileFrame, tileKey, tileSize, type TileFrame, type WorldManifest,
+  CELLS, MAP_FORMAT, hasFile, sampleTile, tileDistance, tileFrame, tileKey, tileSize, type TileFrame, type WorldManifest,
 } from "./tiles";
 import type { RunwayWorld } from "../world/world";
-import type { PlacedTile, TileRequest, TileResponse } from "./protocol";
+import type { LoadedTile, PlacedTile, TileRequest, TileResponse } from "./protocol";
+import type { BuildingLook } from "./buildings";
 
 /** Files downloading at once. */
 const MAX_LOADS = 8;
@@ -25,6 +26,11 @@ const START_TIMEOUT = 15000;
 interface Tile {
   key: number; z: number; x: number; y: number;
   heights: Float32Array;
+  /** Land cover, river and road picture, buildings (as loaded; see LoadedTile). */
+  land: LoadedTile;
+  /** The picture on the GPU, only while the tile is drawn. */
+  mask: THREE.DataTexture | null;
+  houses: THREE.Mesh | null;
   mesh: THREE.Mesh | null;
   /** In-flight build request (0 = none), and the sun the mesh is lit for. */
   building: number;
@@ -51,6 +57,8 @@ export interface StreamedLook {
   material: THREE.ShaderMaterial;
   uSplit: { value: number };
   uAlt: { value: number };
+  uMask: { value: THREE.Texture };
+  buildings: BuildingLook;
 }
 
 /**
@@ -84,6 +92,7 @@ export class StreamedWorld implements Landscape, TerrainView {
   private pass = 0;
   private lastPass = -Infinity;
   private dirty = true;
+  private blank: THREE.Texture = new THREE.Texture();
   private look: StreamedLook | null = null;
   private quality: TerrainQuality | null = null;
   private sun: Vec3Tuple = [0, 1, 0];
@@ -98,9 +107,9 @@ export class StreamedWorld implements Landscape, TerrainView {
   private readonly grid = new THREE.BufferAttribute(tileGrid(), 3);
   private readonly index = new THREE.BufferAttribute(gridIndex(CELLS), 1);
 
-  /** base: where the tile folders are, e.g. /world/r2-1. */
+  /** base: where the tile folders are, e.g. /world/r4-1. */
   constructor(readonly manifest: WorldManifest, private readonly base: string, readonly projection: Projection) {
-    if (manifest.cells !== CELLS) throw new Error("This map was made for another version of the game. Reload the page.");
+    if (manifest.cells !== CELLS || manifest.format !== MAP_FORMAT) throw new Error("This map was made for another version of the game. Reload the page.");
     this.frame = tileFrame(projection);
     const a = projection.toWorld(manifest.detail.w, manifest.detail.n), b = projection.toWorld(manifest.detail.e, manifest.detail.s);
     this.minX = a.x; this.minZ = a.z; this.maxX = b.x; this.maxZ = b.z;
@@ -116,6 +125,7 @@ export class StreamedWorld implements Landscape, TerrainView {
   /** Starts the workers and loads the coarsest terrain of the whole map. */
   async start(look: StreamedLook, quality: TerrainQuality, cities: Float32Array, runways: RunwayWorld[], onProgress: (f: number) => void): Promise<void> {
     this.look = look;
+    this.blank = look.uMask.value;
     this.setQuality(quality);
     const cores = navigator.hardwareConcurrency || 4;
     for (let i = 0; i < Math.max(1, Math.min(3, cores - 2)); i++) {
@@ -150,13 +160,16 @@ export class StreamedWorld implements Landscape, TerrainView {
   private onRoot: (() => void) | null = null;
 
   get materials(): THREE.Material[] {
-    return this.look ? [this.look.material] : [];
+    return this.look ? [this.look.material, this.look.buildings.material] : [];
   }
 
   setQuality(q: TerrainQuality): void {
     const trees = this.quality && q.trees !== this.quality.trees;
     this.quality = q;
-    if (this.look) this.look.uSplit.value = q.split;
+    if (this.look) {
+      this.look.uSplit.value = q.split;
+      this.look.buildings.setRange(q.buildings.range);
+    }
     if (trees) for (const t of this.tiles.values()) if (t.z === this.manifest.maxZ) t.sun = 0; // rebuild with the new tree budget
     this.dirty = true;
   }
@@ -238,10 +251,58 @@ export class StreamedWorld implements Landscape, TerrainView {
       this.want(this.manifest.rootZ, x, y, alt, wanted);
       this.draw(this.manifest.rootZ, x, y, null, alt);
     }
-    for (const t of this.tiles.values()) if (t.mesh) t.mesh.visible = t.drawn === this.pass;
+    const range = this.quality.buildings.range;
+    for (const t of this.tiles.values()) {
+      const on = t.drawn === this.pass;
+      if (t.mesh) t.mesh.visible = on;
+      if (t.mask && !on && this.pass - t.drawn > 50) { t.mask.dispose(); t.mask = null; }
+      if (!t.land.buildings) continue;
+      // fewer, and only the bigger ones, toward the edge of the range
+      const near = on ? 1 - tileDistance(this.frame, t.z, t.x, t.y, camX, camZ, alt) / range : 0;
+      if (near > 0 && !t.houses) this.build3d(t);
+      if (!t.houses) continue;
+      t.houses.visible = near > 0;
+      const n = t.land.buildings.at.length / 4;
+      (t.houses.geometry as THREE.InstancedBufferGeometry).instanceCount = Math.ceil(n * this.quality.buildings.share * Math.min(1, near * 1.6));
+      if (near <= 0 && this.pass - t.drawn > 50) this.dropHouses(t);
+    }
     this.schedule(wanted, now);
     this.evict();
     this.pickTrees();
+  }
+
+  private build3d(t: Tile): void {
+    const size = tileSize(this.frame, t.z), m = this.look!.buildings.make(t.land.buildings!, size);
+    m.position.set(this.frame.x0 + t.x * size, 0, this.frame.z0 + t.y * size);
+    m.updateMatrix();
+    t.houses = m;
+    this.group.add(m);
+  }
+
+  private dropHouses(t: Tile): void {
+    if (!t.houses) return;
+    this.group.remove(t.houses);
+    this.look!.buildings.free(t.houses);
+    t.houses = null;
+  }
+
+  /** Shows a tile's rivers and roads just before it is drawn. All tiles share one material. */
+  private showMask(t: Tile): void {
+    const u = this.look!.uMask;
+    if (t.land.mask && !t.mask) {
+      const side = Math.sqrt(t.land.mask.length / 2);
+      const tex = new THREE.DataTexture(t.land.mask, side, side, THREE.RGFormat, THREE.UnsignedByteType);
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.generateMipmaps = true;
+      tex.anisotropy = 4;
+      tex.needsUpdate = true;
+      t.mask = tex;
+    }
+    const want = t.mask ?? this.blank;
+    if (u.value === want) return;
+    u.value = want;
+    this.look!.material.uniformsNeedUpdate = true;
   }
 
   /** Lists the families needed around the camera and along the next seconds of flight, loaded or not. */
@@ -323,7 +384,7 @@ export class StreamedWorld implements Landscape, TerrainView {
     this.byLoad.set(f.loadId, f);
     const side = tileSize(this.frame, f.z);
     this.send(f.worker, {
-      type: "load", id: f.loadId, x: this.frame.x0 + f.x * side, z: this.frame.z0 + f.y * side, size: side / 2, quantum: this.manifest.quantum[f.z + 1],
+      type: "load", id: f.loadId, x: this.frame.x0 + f.x * side, z: this.frame.z0 + f.y * side, size: side / 2, zoom: f.z + 1, mask: this.quality!.split < 1.5 ? 128 : 256, quantum: this.manifest.quantum[f.z + 1],
       url: new URL(`${this.base}/${f.z}/${f.x}/${f.y}.bin`, window.location.href).href,
     });
   }
@@ -351,7 +412,7 @@ export class StreamedWorld implements Landscape, TerrainView {
     this.buildWorker.set(t.building, w);
     this.buildsOn[w]++;
     this.send(w, {
-      type: "build", id: t.building, tile: this.placed(t), around, hasParent: !!parent, sun: this.sun,
+      type: "build", id: t.building, tile: this.placed(t), cover: t.land.cover, around, hasParent: !!parent, sun: this.sun,
       trees: t.z === this.manifest.maxZ ? this.quality!.trees : 0,
     });
     return true;
@@ -370,9 +431,9 @@ export class StreamedWorld implements Landscape, TerrainView {
         this.stats.files++;
         f.state = "ready";
         f.failures = 0;
-        f.tiles = m.tiles.map((heights, k) => {
+        f.tiles = m.tiles.map((land, k) => {
           const z = f.z + 1, x = f.x * 2 + (k & 1), y = f.y * 2 + (k >> 1), key = tileKey(z, x, y);
-          const t: Tile = { key, z, x, y, heights, mesh: null, building: 0, sun: 0, trees: null, drawn: 0 };
+          const t: Tile = { key, z, x, y, heights: land.heights, land, mask: null, houses: null, mesh: null, building: 0, sun: 0, trees: null, drawn: 0 };
           this.tiles.set(key, t);
           return t;
         });
@@ -399,7 +460,8 @@ export class StreamedWorld implements Landscape, TerrainView {
     geo.setAttribute("position", this.grid);
     geo.setAttribute("hm", new THREE.BufferAttribute(m.hm, 2));
     geo.setAttribute("normal", new THREE.BufferAttribute(m.normals, 3, true));
-    geo.setAttribute("shade", new THREE.BufferAttribute(m.shade, 2, true));
+    geo.setAttribute("shade", new THREE.BufferAttribute(m.shade, 4, true));
+    geo.setAttribute("cover", new THREE.BufferAttribute(m.cover, 4, true));
     geo.setIndex(this.index);
     // in mesh units: x and z are scaled by the tile's size (three scales the radius by the largest axis)
     const half = (m.maxY - m.minY) / 2;
@@ -409,6 +471,7 @@ export class StreamedWorld implements Landscape, TerrainView {
       t.mesh.geometry = geo;
     } else {
       t.mesh = new THREE.Mesh(geo, this.look!.material);
+      t.mesh.onBeforeRender = () => this.showMask(t);
       t.mesh.position.set(this.frame.x0 + t.x * size, 0, this.frame.z0 + t.y * size);
       t.mesh.scale.set(size, 1, size);
       t.mesh.matrixAutoUpdate = false;
@@ -441,6 +504,8 @@ export class StreamedWorld implements Landscape, TerrainView {
       if (f.tiles.some((t) => this.families.get(t.key)?.state === "ready" || this.families.get(t.key)?.state === "loading")) continue;
       for (const t of f.tiles) {
         if (t.mesh) { this.group.remove(t.mesh); this.release(t.mesh); }
+        t.mask?.dispose();
+        this.dropHouses(t);
         if (t.building) this.byBuild.delete(t.building);
         this.tiles.delete(t.key);
       }
@@ -487,7 +552,12 @@ export class StreamedWorld implements Landscape, TerrainView {
     this.disposed = true;
     this.onRoot?.();
     for (const w of this.workers) w.terminate();
-    for (const t of this.tiles.values()) if (t.mesh) this.release(t.mesh);
+    for (const t of this.tiles.values()) {
+      if (t.mesh) this.release(t.mesh);
+      t.mask?.dispose();
+      this.dropHouses(t);
+    }
+    this.look?.buildings.dispose();
     this.tiles.clear();
     this.families.clear();
     this.byLoad.clear();

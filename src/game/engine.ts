@@ -10,6 +10,7 @@ import { HeightField, applyFlatZones } from "./terrain/heightfield";
 import type { Landscape } from "./terrain/surface";
 import type { TerrainView } from "./terrain/view";
 import { StreamedWorld } from "./stream/streamed";
+import { BuildingLook } from "./stream/buildings";
 import { realRunways } from "./world/runway";
 import type { JetSpec } from "./physics/aero";
 import { REAL_PROJECTION, type WorldProfile } from "./geo/worlds";
@@ -501,11 +502,11 @@ export class Engine {
     this.env.fogScale = 0.45;
     const noise = createNoiseTexture();
     const look = createStreamedMaterial(this.env, noise);
-    this.disposables.push(noise, look.material, look.waterTex);
+    this.disposables.push(noise, look.material, look.waterTex, look.blank);
     const { cities, discs } = this.placeCities(world, look.uniforms, 1);
     this.terrain = world;
     this.runways = realRunways(REAL_PROJECTION);
-    await world.start({ material: look.material, ...look.stream }, TIERS[this.quality.tier].terrain, discs, this.runways,
+    await world.start({ material: look.material, ...look.stream, buildings: new BuildingLook(this.env, EARTH_CURVE) }, TIERS[this.quality.tier].terrain, discs, this.runways,
       (f) => this.events.emit("progress", { value: 0.02 + f * 0.6, label: "Downloading Himalayan terrain…" }));
     if (this.disposed) return;
     this.hf = world;
@@ -691,7 +692,9 @@ export class Engine {
     this.trailR = new Trail(80, 0.24, 1.5, 0xffffff, 0.03, 2.2, true);
     this.contrail = new Trail(120, 1.2, 6, 0xf4f6fa, 0.08);
     this.trees = new Trees(tier.trees);
-    this.cityLights = new CityLights(this.env, hf, cities, tier.villages);
+    // the streamed world lights its real buildings and towns instead
+    const real = this.opts.world.id === "real";
+    this.cityLights = new CityLights(this.env, hf, real ? [] : cities, real ? 0 : tier.villages);
     this.runwayFx = new Runways(this.runways);
     this.runwayFx.curve = this.curve;
     if (this.curve) {

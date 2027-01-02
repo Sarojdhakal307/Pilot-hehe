@@ -82,7 +82,7 @@ export function runwayLevel(r: RunwayWorld, along: number): number {
 }
 
 /** Metres from the take-off end and right of the centreline. */
-function onStrip(r: RunwayWorld, x: number, z: number): [along: number, across: number] {
+export function onStrip(r: RunwayWorld, x: number, z: number): [along: number, across: number] {
   const s = Math.sin(r.heading), c = Math.cos(r.heading), dx = x - r.x, dz = z - r.z;
   return [dx * s - dz * c + r.length / 2, dx * c + dz * s];
 }

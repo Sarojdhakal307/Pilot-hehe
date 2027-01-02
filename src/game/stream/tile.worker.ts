@@ -7,11 +7,14 @@ import type { LoadedTile, TileRequest, TileResponse } from "./protocol";
 import { placeTrees } from "../terrain/scatter";
 import { gradeTile, stripWeight } from "../world/runway";
 import type { RunwayWorld } from "../world/world";
+import { AIRFIELD_ZOOM, kathmanduAirport, levelAprons, outlineCells, tidyCover, withoutOutlined } from "../world/airport";
+import { REAL_PROJECTION } from "../geo/worlds";
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 const loads = new Map<number, AbortController>();
 let cities: Float32Array = new Float32Array(0);
 let runways: RunwayWorld[] = [];
+const airport = kathmanduAirport(REAL_PROJECTION);
 
 async function load({ id, url, quantum, x, z, size, zoom, mask, town }: Extract<TileRequest, { type: "load" }>): Promise<void> {
   const ac = new AbortController();
@@ -25,11 +28,15 @@ async function load({ id, url, quantum, x, z, size, zoom, mask, town }: Extract<
     const raw = new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip")));
     const file = splitFile(new Uint8Array(await raw.arrayBuffer())), cover = decodeCover(file.cover), things = decodeFeatures(file.features);
     tiles = decodeTiles(file.heights, quantum).map((heights, k) => {
-      gradeTile({ heights, x: x + (k & 1) * size, z: z + (k >> 1) * size, size }, runways);
-      const buildings = zoom === 14 ? placeBuildings(file.features, things, k, heights, cover[k], size) : null;
+      const at = { x: x + (k & 1) * size, z: z + (k >> 1) * size, size }, strip = runways.find((r) => r.id === "kathmandu");
+      if (strip) levelAprons(airport, strip, { ...at, heights });
+      gradeTile({ ...at, heights }, runways);
+      if (zoom >= AIRFIELD_ZOOM) tidyCover(airport, at, cover[k]);
+      // the airport's own buildings are drawn with their outlines, not as boxes
+      const mapped = zoom === 14 ? placeBuildings(file.features, things, k, heights, cover[k], size) : null, buildings = withoutOutlined(airport, at, mapped);
       return {
         heights, cover: cover[k], mask: zoom >= 13 ? drawMask(things, k, mask, size) : null,
-        buildings, town: drawTown(buildings, town, size),
+        buildings, town: drawTown(outlineCells(airport, at, buildings), town, size),
       };
     });
   } catch {

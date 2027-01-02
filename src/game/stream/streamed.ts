@@ -62,6 +62,8 @@ export interface StreamedLook {
   uTown: { value: THREE.Texture };
   /** 1 when every building nearby is drawn as a box, 0 when some are only painted on the ground. */
   uBoxes: { value: number };
+  uAirport: { value: THREE.Texture };
+  uAirportRect: { value: THREE.Vector4 };
   buildings: BuildingLook;
 }
 

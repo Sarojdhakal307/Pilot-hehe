@@ -103,6 +103,11 @@ export const TRACKS: TrackSpec[] = [
   },
 ];
 
+/** Every place on the ground where simulated aircraft stop. */
+export function stopsOnGround(p: Projection): Array<{ x: number; z: number }> {
+  return TRACKS.flatMap((t) => t.legs.flatMap((l) => l.stops.filter((s) => s[2] === null && s[3] === 0).map((s) => p.toWorld(s[0], s[1]))));
+}
+
 /** What a track says about one moment. Angles in radians; heading 0 = north, clockwise; bank + = right. */
 export interface TrafficPose {
   x: number; y: number; z: number;

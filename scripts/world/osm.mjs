@@ -16,7 +16,7 @@ const ROADS = {
 };
 
 // ---------- protobuf ----------
-class Reader {
+export class Reader {
   constructor(buf, pos = 0, end = buf.length) { this.b = buf; this.p = pos; this.e = end; }
   varint() {
     const b = this.b;
@@ -48,7 +48,7 @@ class Reader {
 }
 
 /** Yields each data block of the file with its offset. from: skip blocks before this offset. */
-function* blocks(fd, from = 0) {
+export function* blocks(fd, from = 0) {
   const size = fs.fstatSync(fd).size, len = Buffer.alloc(4);
   for (let at = from; at < size; ) {
     const start = at;
@@ -66,7 +66,7 @@ function* blocks(fd, from = 0) {
     yield { start, data };
   }
 }
-function parseBlock(data) {
+export function parseBlock(data) {
   const b = { strings: null, groups: [], gran: 100, lat0: 0, lon0: 0 };
   new Reader(data).each((f, v) => {
     if (f === 1) b.strings = v;
@@ -77,8 +77,8 @@ function parseBlock(data) {
   });
   return b;
 }
-const stringTable = (r) => { const s = []; r.each((f, v) => { if (f === 1) s.push(v.bytes().toString()); }); return s; };
-function tagsOf(keys, vals, S) { const t = {}; for (let i = 0; i < keys.length; i++) t[S[keys[i]]] = S[vals[i]]; return t; }
+export const stringTable = (r) => { const s = []; r.each((f, v) => { if (f === 1) s.push(v.bytes().toString()); }); return s; };
+export function tagsOf(keys, vals, S) { const t = {}; for (let i = 0; i < keys.length; i++) t[S[keys[i]]] = S[vals[i]]; return t; }
 
 const isWater = (t) => t.natural === "water" || t.waterway === "riverbank" || t.landuse === "reservoir" || t.water === "river";
 

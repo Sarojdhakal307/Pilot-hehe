@@ -241,6 +241,35 @@ function pianoKeys(width: number): THREE.BufferGeometry {
   return g;
 }
 
+/** Seven-segment strokes of the digits: top, upper left, upper right, middle, lower left, lower right, bottom. */
+const DIGITS = ["1110111", "0010010", "1011101", "1011011", "0111010", "1101011", "1101111", "1010010", "1111111", "1111011"];
+
+/** A real runway's number, and the touchdown and aiming blocks beyond it, lying flat and read from -z to +z's far side. */
+function numberMarks(number: number, width: number, blocks: boolean): THREE.BufferGeometry {
+  const pos: number[] = [], box = (x0: number, x1: number, z0: number, z1: number) => pos.push(x0, 0, z0, x0, 0, z1, x1, 0, z0, x1, 0, z0, x0, 0, z1, x1, 0, z1);
+  const W = 5, H = 15, T = 1.3;
+  String(number).padStart(2, "0").split("").forEach((d, i) => {
+    const x = i ? 1.6 : -1.6 - W, s = DIGITS[+d];
+    if (s[0] === "1") box(x, x + W, -H, -H + T * 1.5);
+    if (s[3] === "1") box(x, x + W, -H / 2 - T * 0.75, -H / 2 + T * 0.75);
+    if (s[6] === "1") box(x, x + W, -T * 1.5, 0);
+    if (s[1] === "1") box(x, x + T, -H, -H / 2);
+    if (s[2] === "1") box(x + W - T, x + W, -H, -H / 2);
+    if (s[4] === "1") box(x, x + T, -H / 2, 0);
+    if (s[5] === "1") box(x + W - T, x + W, -H / 2, 0);
+  });
+  if (blocks) for (const side of [-1, 1]) {
+    const at = (x: number, w: number, z: number, l: number) => box(Math.min(side * x, side * (x + w)), Math.max(side * x, side * (x + w)), -z - l, -z);
+    for (let k = 0; k < 3; k++) at(width * 0.2 + k * 3.2, 1.8, 105, 22);
+    at(width * 0.2, 8, 345, 50); // aiming point
+    for (let k = 0; k < 2; k++) at(width * 0.2 + k * 3.2, 1.8, 555, 22);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Runway strips with markings and edge lights. */
 /** Beyond this, a runway is a speck (m). */
 const SEEN = 60000;
@@ -260,7 +289,7 @@ export class Runways {
       const t = tex.clone();
       t.repeat.set(1, r.length / 260);
       t.needsUpdate = true;
-      const mat = new THREE.MeshLambertMaterial({ map: t, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+      const mat = new THREE.MeshLambertMaterial({ map: t, color: r.profile ? 0xfff0dc : 0xffffff, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
       // in the strip's own frame the runway heads toward -z; a sloping one follows its height profile
       const rise = (z: number) => runwayLevel(r, r.length / 2 - z) - r.level;
       const bend = (g: THREE.BufferGeometry, z0 = 0) => {
@@ -287,6 +316,19 @@ export class Runways {
         k.position.set(0, 0.02, z);
         mesh.add(k);
         this.disposables.push(keysGeo);
+      }
+      if (r.profile) {
+        // the number each pilot sees on approach, just past that end's stripes
+        const own = Number(/(\d\d)$/.exec(r.name ?? "")?.[1] ?? 0);
+        if (own) for (const end of [1, -1]) {
+          const z = end * (r.length / 2 - 62) - (end > 0 ? r.displaced ?? 0 : 0), g = numberMarks(end > 0 ? own : ((own + 17) % 36) + 1, r.width, r.length > 1800);
+          if (end < 0) g.rotateY(Math.PI);
+          bend(g, z);
+          const m = new THREE.Mesh(g, keysMat);
+          m.position.set(0, 0.02, z);
+          mesh.add(m);
+          this.disposables.push(g);
+        }
       }
       // edge lights every 60 m
       const pts: number[] = [];

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { FOG_GLSL, TOWN_GLSL } from "../effects/shaderlib";
 import type { Environment } from "../effects/environment";
 import type { TerrainHeader } from "./heightfield";
+import { PAVEMENT_REACH } from "../world/airport";
 
 export const MAX_CITIES = 14;
 
@@ -106,6 +107,8 @@ uniform sampler2D uMask;
 uniform sampler2D uTown;
 uniform float uTownSize;
 uniform float uBoxes;
+uniform sampler2D uAirport;
+uniform vec4 uAirportRect; // north-west corner, one over the size
 varying vec4 vCover;
 varying vec2 vIceWater;
 varying vec2 vTile;
@@ -243,6 +246,38 @@ void main() {
 #endif
 
 #ifdef STREAMED
+  // the airport's taxiways and aprons, from a picture of distances to their edges and lines (see drawPavement)
+  float apron = 0.0;
+  vec2 apUv = (p - uAirportRect.xy) * uAirportRect.zw, apX = dFdx(apUv), apY = dFdy(apUv);
+  float px = max(length(dFdx(p)), length(dFdy(p))); // metres per pixel
+  if (uAirportRect.z > 0.0 && camDist < 25000.0 && apUv.x > 0.0 && apUv.x < 1.0 && apUv.y > 0.0 && apUv.y < 1.0) {
+    vec4 ap = (texture2DGradEXT(uAirport, apUv, apX, apY) - 0.5) * ${(PAVEMENT_REACH * 2).toFixed(1)};
+    float aaA = max(0.12, px * 0.6), paved = smoothstep(-aaA, aaA, ap.r), slab = smoothstep(-aaA, aaA, ap.a);
+    // worn, oily grass beside the pavement
+    col = mix(col, vec3(0.30, 0.275, 0.225), smoothstep(-5.0, -0.2, ap.r) * 0.45 * (1.0 - paved));
+    vec3 asphalt = vec3(0.235, 0.235, 0.235) * (0.9 + 0.2 * nFine) * (0.94 + 0.12 * n2);
+    vec3 concrete = vec3(0.40, 0.395, 0.375) * (0.93 + 0.14 * n2);
+    // slabs of 7.5 m in line with the runway
+    vec2 sl = vec2(p.x * 0.9171 + p.y * 0.3987, p.y * 0.9171 - p.x * 0.3987) / 7.5, sf = abs(fract(sl) - 0.5);
+    float joint = smoothstep(0.5 - (0.07 + px) / 7.5, 0.5 - 0.02 / 7.5, max(sf.x, sf.y)) * min(1.0, 0.14 / (px + 0.07));
+    concrete *= (0.95 + 0.1 * fract(sin(dot(floor(sl), vec2(12.9898, 78.233))) * 43758.5453)) * (1.0 - 0.45 * joint);
+    concrete *= 1.0 - 0.28 * smoothstep(0.62, 0.9, nFine * 0.6 + clump * 0.4); // oil stains
+    vec3 pave = mix(asphalt, concrete, slab);
+    // rubber and dust along the wheel tracks
+    pave *= 1.0 - 0.13 * smoothstep(4.5, 2.0, ap.b) * (1.0 - slab);
+    // yellow: the centre line, and a double line where the asphalt ends
+    float thin = px * 0.5 + 0.06, line = (1.0 - smoothstep(0.22, 0.22 + thin, abs(ap.g))) * step(ap.b, 3.5);
+    line = max(line, (1.0 - slab) * max(1.0 - smoothstep(0.1, 0.1 + thin, abs(ap.r - 0.8)), 1.0 - smoothstep(0.1, 0.1 + thin, abs(ap.r - 1.35))) * step(3.5, ap.b) * step(ap.b, 14.0)); // service roads are farther from any taxi line
+    line *= min(1.0, 0.45 / (px + 0.05));
+    pave = mix(pave, vec3(0.72, 0.5, 0.1), line * 0.9);
+    col = mix(col, pave, paved);
+    N = normalize(mix(N, normalize(vNormal), paved));
+    // pools of floodlight along the edges
+    apron = slab * (0.6 + 0.4 * pow(0.5 + 0.5 * cos(sl.x * 0.9) * cos(sl.y * 0.9), 2.0));
+  }
+#endif
+
+#ifdef STREAMED
   // the tile's buildings from above: their roofs (the boxes stop long before the eye does) and the shadows they cast
   float built = 0.0, builtShade = 0.0;
   // where only some are drawn as boxes, the others would be flat shapes up close: leave all of that out
@@ -363,6 +398,9 @@ void main() {
   lights = mix(lights * 0.45, urban * uNight * (0.035 + 0.2 * smoothstep(0.45, 0.8, nB.a) + 0.5 * built * step(0.6, fract(roofs.g * 17.3))), farTown);
 #endif
   c += vec3(1.0, 0.62, 0.28) * lights * 1.6;
+#ifdef STREAMED
+  c += col * vec3(1.0, 0.82, 0.58) * apron * uNight * 0.3; // floodlit aprons
+#endif
 
   c = applyFog(c, vWorld);
   gl_FragColor = vec4(c, 1.0);
@@ -400,7 +438,7 @@ export function createStreamedMaterial(env: Environment, noise: THREE.Texture, t
   const blank = new THREE.DataTexture(new Uint8Array(2), 1, 1, THREE.RGFormat, THREE.UnsignedByteType);
   blank.needsUpdate = true;
   const local = localUniforms(dry, noise, new THREE.Vector4(0, 0, 0, 0));
-  const stream = { uSplit: { value: 1.5 }, uAlt: { value: 0 }, uCurve: { value: EARTH_CURVE }, uMask: { value: blank as THREE.Texture }, uTown: { value: blank as THREE.Texture }, uTownSize: { value: townSize }, uBoxes: { value: 1 } };
+  const stream = { uSplit: { value: 1.5 }, uAlt: { value: 0 }, uCurve: { value: EARTH_CURVE }, uMask: { value: blank as THREE.Texture }, uTown: { value: blank as THREE.Texture }, uTownSize: { value: townSize }, uBoxes: { value: 1 }, uAirport: { value: blank as THREE.Texture }, uAirportRect: { value: new THREE.Vector4() } };
   const material = new THREE.ShaderMaterial({ uniforms: { ...env.uniforms, ...local, ...stream }, vertexShader: VERT, fragmentShader: FRAG, defines: { STREAMED: 1 } });
   return { material, uniforms: local, stream, waterTex: dry, blank };
 }

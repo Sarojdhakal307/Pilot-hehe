@@ -11,6 +11,9 @@ import type { Landscape } from "./terrain/surface";
 import type { TerrainView } from "./terrain/view";
 import { StreamedWorld } from "./stream/streamed";
 import { tileSize } from "./stream/tiles";
+import { AirportScene, pavementTexture } from "./effects/airport";
+import { drawPavement, kathmanduAirport, type Airport, type Pavement } from "./world/airport";
+import { stopsOnGround } from "./traffic/schedule";
 import { BuildingLook } from "./stream/buildings";
 import { realRunways } from "./world/runway";
 import type { JetSpec } from "./physics/aero";
@@ -275,6 +278,8 @@ export class Engine {
   private trees!: Trees;
   private cityLights: CityLights | null = null;
   private runwayFx: Runways | null = null;
+  private airport: { plan: Airport; pave: Pavement } | null = null;
+  private airportFx: AirportScene | null = null;
   private chuteFx: BrakeChute | null = null;
   private beacons: Beacons | null = null;
   private post: PostFX | null = null;
@@ -514,7 +519,11 @@ export class Engine {
     this.env.useReal();
     const noise = createNoiseTexture();
     const look = createStreamedMaterial(this.env, noise, tileSize(world.frame, world.manifest.maxZ));
-    this.disposables.push(noise, look.material, look.waterTex, look.blank);
+    const plan = kathmanduAirport(REAL_PROJECTION), pave = drawPavement(plan), paved = pavementTexture(pave);
+    this.airport = { plan, pave };
+    look.stream.uAirport.value = paved.texture;
+    look.stream.uAirportRect.value = paved.rect;
+    this.disposables.push(noise, look.material, look.waterTex, look.blank, paved.texture);
     const { cities, discs } = this.placeCities(world, look.uniforms, 1);
     this.terrain = world;
     this.runways = realRunways(REAL_PROJECTION);
@@ -718,6 +727,9 @@ export class Engine {
       this.fleet.curve = this.curve;
       this.scene.add(this.fleet.group);
       this.disposables.push(this.fleet);
+      this.airportFx = new AirportScene(this.env, this.curve, this.airport!.plan, this.airport!.pave, this.fleet.parkedModels, stopsOnGround(hf.projection));
+      this.scene.add(this.airportFx.group);
+      this.disposables.push(this.airportFx);
       const live = this.liveTraffic = new LiveTraffic(hf.projection);
       this.liveFeed = new LiveFeed((d) => live.receive(d.planes!, d.now));
       this.syncLiveSky(true);
@@ -2507,6 +2519,7 @@ export class Engine {
       this.soloClock = this.online ? this.net!.serverNow() : this.soloClock + simDt * 1000;
       this.fleet.update(this.soloClock, this.time, p.night, hf, cam, this.viewport.w, this.viewport.h);
       if (this.photo) this.fleet.hideTags();
+      if (hf instanceof StreamedWorld) this.airportFx?.update(cam.position, hf, p.night, !this.fleet.isLive);
     }
     if (this.combat?.active && this.net) {
       const trigger = this.state === "playing" && !this.battleHold && this.input.isHeld("fire");

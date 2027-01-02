@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Projection } from "../geo/projection";
 import type { RunwayWorld } from "../world/world";
 import type { MapContact, RemoteTag } from "../types";
+import type { ParkedModels } from "../effects/airport";
 import { TrafficSchedule, type TrafficKind, type TrafficPlane } from "./schedule";
 
 /** Drawn nearer than this (m); farther out only the lights and contrails show. */
@@ -95,6 +96,10 @@ export class Fleet {
 
   private get planes(): TrafficPlane[] {
     return this.live ?? this.schedule.planes;
+  }
+  /** The shapes and paint of parked aircraft. */
+  get parkedModels(): ParkedModels {
+    return { airliner: this.models.airliner.body, turboprop: this.models.turboprop.body, paint: this.paint };
   }
   get isLive(): boolean {
     return this.live !== null;

@@ -1128,6 +1128,7 @@ Planned for about 5 players at once, so the map data is served from the existing
 | R6 | All of Nepal and the other main airports | ✅ |
 | R7 | Live aircraft, real weather, a short-runway plane for Lukla | ✅ |
 | V1 | Realistic light, sky, clouds, ground and buildings | ✅ |
+| V2 | Kathmandu airport: taxiways, aprons, terminals, hangars, tower | ✅ |
 
 ### R1: foundations ✅
 
@@ -1303,7 +1304,26 @@ Real Nepal only; the classic world is unchanged. No new downloads, no map rebuil
 
 Limits: building heights are mostly estimates; the map keeps at most 5,000 buildings per 2 km tile, so the city centre still has gaps. Low and medium draw no house shadows near the camera.
 
-Next: V2 Kathmandu airport, V3 satellite ground colour, V4 trees and houses in the gaps, V5 the rest of Nepal.
+### V2: Kathmandu airport ✅
+
+Cut out of the OpenStreetMap extract by `scripts/build-airport.mjs` into `src/game/world/airports/kathmandu.json` (27 KB, ships with the game). No map rebuild or upload.
+
+- Pavement: `drawPavement` makes one picture of distances (2 m pixels, 7 MB in memory); the ground shader draws sharp taxiways, yellow lines, concrete slabs and night floodlight from it.
+- 47 buildings with their true outlines: both terminals, the arrivals building, the tower, hangars, cargo sheds. Windows light up at night; taxiways have blue edge lights.
+- Aircraft parked on the mapped stands are scenery. They keep clear of the simulated traffic's stands and are hidden while live aircraft are shown.
+- Aprons are levelled to the runway's height (`levelAprons`), and the airfield inside the fence is grass.
+- Every real runway now has its number, and long ones have touchdown and aiming marks.
+
+| Check (same laptop, 1280×720, out of Kathmandu) | Target | Measured |
+|---|---|---|
+| High and Low, capped at 60 | 60 fps | 60 fps, 99% of frames within 17 ms |
+| High, uncapped (V1: 113 fps) | well above 60 | 103 fps, with the laptop's CPU about half busy |
+| Extra loading time | under 0.5 s | 0.2 s (timed on its own, in Node) |
+| Real phone | – | **not tested** |
+
+Limits: building heights, colours and hangar shapes are estimates; there are no jet bridges, vehicles or signs; you can fly through buildings, as in the rest of the city.
+
+Next: V3 satellite ground colour, V4 trees and houses in the gaps, V5 the rest of Nepal.
 
 ---
 

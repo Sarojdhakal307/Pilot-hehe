@@ -33,6 +33,20 @@ vec3 applyFog(vec3 col, vec3 worldPos) {
 }
 `;
 
+/** Wall and roof colours of the real world's buildings, by colour number (0..1). */
+export const TOWN_GLSL = /* glsl */ `
+vec3 wallColor(float k) {
+  // brick, cream, white, ochre, pink, bare concrete
+  return k < 0.2 ? vec3(0.375, 0.25, 0.205) : k < 0.44 ? vec3(0.53, 0.47, 0.37) : k < 0.6 ? vec3(0.60, 0.585, 0.55)
+    : k < 0.7 ? vec3(0.48, 0.385, 0.285) : k < 0.77 ? vec3(0.50, 0.42, 0.385) : vec3(0.40, 0.385, 0.36);
+}
+vec3 roofColor(float k) {
+  // concrete, painted concrete, brick tile, rusty and blue sheet metal
+  float k2 = fract(k * 7.31), tone = 0.85 + 0.3 * fract(k * 23.7);
+  return (k2 < 0.58 ? vec3(0.37, 0.355, 0.33) : k2 < 0.72 ? vec3(0.49, 0.475, 0.45) : k2 < 0.83 ? vec3(0.365, 0.265, 0.225) : k2 < 0.94 ? vec3(0.36, 0.275, 0.235) : vec3(0.25, 0.33, 0.41)) * tone;
+}
+`;
+
 export const HASH_GLSL = /* glsl */ `
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);

@@ -5,7 +5,7 @@ import zlib from "node:zlib";
 import { REAL_PROJECTION, WORLDS } from "../src/game/geo/worlds";
 import { StreamedWorld } from "../src/game/stream/streamed";
 import { CELLS, MAP_FORMAT, SIDE, decodeTiles, hasFile, sampleTile, tileDistance, tileFrame, tileKey, tileSize, type WorldManifest } from "../src/game/stream/tiles";
-import { decodeCover, decodeFeatures, drawMask, placeBuildings, splitFile } from "../src/game/stream/features";
+import { decodeCover, decodeFeatures, drawMask, TOWN_TOP, drawTown, placeBuildings, splitFile } from "../src/game/stream/features";
 import { TILE_VERTICES, buildTile } from "../src/game/stream/build";
 import type { PlacedTile } from "../src/game/stream/protocol";
 // @ts-expect-error plain JavaScript, shared with the map build script
@@ -132,6 +132,16 @@ describe("what lies on the ground", () => {
     expect(b.size[2]).toBeGreaterThan(3);
     expect(placeBuildings(buf, f, 1, H, cls, M)).toBeNull();
     expect(() => placeBuildings(buf.subarray(0, buf.length - 3), f, 3, H, cls, M)).toThrow();
+  });
+  it("draws roofs from above: height where the building stands, nothing beside it", () => {
+    const N = 512, at = Float32Array.from([1000, 1300, 500, Math.PI / 2, 2000, 1300, 2000, 0]), size = Float32Array.from([40, 12, 30, 0.5, 20, 20, 300, 1]);
+    const t = drawTown({ at, size }, N, M)!, px = (x: number, z: number, c = 0) => t[(Math.floor((z / M) * N) * N + Math.floor((x / M) * N)) * 2 + c];
+    expect(px(1000, 500)).toBeCloseTo((30 / TOWN_TOP) * 255, -1);
+    expect(px(1000, 500, 1)).toBe(128);
+    expect(px(1000, 515)).toBeGreaterThan(100); // turned a quarter: the long side runs north to south
+    expect(px(1015, 500)).toBe(0);
+    expect(px(2000, 2000)).toBe(255); // taller than the picture can say
+    expect(drawTown(null, N, M)).toBeNull();
   });
 });
 

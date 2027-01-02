@@ -17,7 +17,7 @@ export function sunAt(ms: number, lon: number, lat: number): { elev: number; azi
 
 /** Lighting for the sun's height, between the game's own themes, then the reported clouds and haze. */
 export function liveSky(ms: number, weather: LiveWeather | null, out: ThemeParams): ThemeParams {
-  const sun = sunAt(ms, 84.5, 28), low = baseTheme(sun.azim < 180 ? "morning" : "sunset"), noon = baseTheme("noon"), night = baseTheme("night");
+  const sun = sunAt(ms, 84.5, 28), low = baseTheme(sun.azim < 180 ? "morning" : "sunset", true), noon = baseTheme("noon", true), night = baseTheme("night", true);
   if (sun.elev >= 4) blendThemes(low, noon, smoothstep(8, 38, sun.elev), out);
   else blendThemes(night, low, smoothstep(-9, 4, sun.elev), out);
   // the night's light is a moon that stays put; by day the sun is where it really is

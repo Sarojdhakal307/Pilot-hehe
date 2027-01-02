@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { FOG_GLSL } from "../effects/shaderlib";
+import { FOG_GLSL, TOWN_GLSL } from "../effects/shaderlib";
 import type { Environment } from "../effects/environment";
 import type { TerrainHeader } from "./heightfield";
 
@@ -103,9 +103,13 @@ varying vec2 vShade;
 varying float vUrban;
 #ifdef STREAMED
 uniform sampler2D uMask;
+uniform sampler2D uTown;
+uniform float uTownSize;
+uniform float uBoxes;
 varying vec4 vCover;
 varying vec2 vIceWater;
 varying vec2 vTile;
+${TOWN_GLSL}
 #endif
 ${FOG_GLSL}
 
@@ -124,6 +128,9 @@ void main() {
     float d0 = texture2D(uNoise, p / 140.0).g, dx = texture2D(uNoise, (p + vec2(6.0, 0.0)) / 140.0).g, dz = texture2D(uNoise, (p + vec2(0.0, 6.0)) / 140.0).g;
     float e0 = texture2D(uNoise, p / 23.0).b, ex = texture2D(uNoise, (p + vec2(1.5, 0.0)) / 23.0).b, ez = texture2D(uNoise, (p + vec2(0.0, 1.5)) / 23.0).b;
     vec3 bump = vec3(d0 - dx, 0.0, d0 - dz) * 3.2 + vec3(e0 - ex, 0.0, e0 - ez) * 1.6;
+#ifdef STREAMED
+    bump *= mix(0.5, 1.0, smoothstep(0.05, 0.3, slope)); // plains and towns are smooth
+#endif
     N = normalize(N + bump * nearK * (0.35 + slope));
   }
   vec4 nA = texture2D(uNoise, p / 2400.0);
@@ -142,10 +149,19 @@ void main() {
   vec3 cField = mix(vec3(0.33, 0.40, 0.15), vec3(0.52, 0.50, 0.27), n2);
   cField = mix(cField, vec3(0.22, 0.32, 0.11), step(0.6, nFine) * 0.6);
   vec3 cForest = mix(vec3(0.075, 0.16, 0.055), vec3(0.15, 0.24, 0.085), n2 * 0.7 + nFine * 0.3);
+#ifdef STREAMED
+  // seen from the air, real woods and fields are far darker and browner than the classic palette
+  cField = mix(vec3(0.265, 0.275, 0.165), vec3(0.395, 0.355, 0.25), n2);
+  cField = mix(cField, vec3(0.195, 0.235, 0.125), step(0.6, nFine) * 0.6);
+  cForest = mix(vec3(0.10, 0.137, 0.075), vec3(0.165, 0.195, 0.105), n2 * 0.7 + nFine * 0.3);
+#endif
   // canopy texture: clumps of trees with darker gaps between them
   float clump = texture2D(uNoise, p / 15.0).a;
   cForest *= 0.72 + 0.5 * smoothstep(0.3, 0.75, clump);
   vec3 cTerrace = mix(vec3(0.44, 0.40, 0.21), vec3(0.30, 0.35, 0.14), nFine);
+#ifdef STREAMED
+  cTerrace = mix(vec3(0.39, 0.345, 0.21), vec3(0.265, 0.29, 0.14), nFine);
+#endif
   vec3 cAlpine = mix(vec3(0.27, 0.28, 0.15), vec3(0.42, 0.36, 0.25), n2);
   vec3 cRock = mix(vec3(0.30, 0.28, 0.26), vec3(0.46, 0.43, 0.39), nFine * 0.6 + n3 * 0.4);
   // layered strata on cliffs, warped so the bands follow the rock
@@ -162,8 +178,7 @@ void main() {
   // mapped land cover, with the edges between classes broken up
   vec4 land = smoothstep(vec4(0.3), vec4(0.7), vCover + (nB.g * 0.6 + nFine * 0.4 - 0.5) * 0.5);
   float forest = land.x;
-  cForest *= 1.22; // real hillsides are wooded for miles: keep the shaded ones readable
-  vec3 cGrass = mix(vec3(0.24, 0.31, 0.11), vec3(0.37, 0.38, 0.18), n2);
+  vec3 cGrass = mix(vec3(0.225, 0.25, 0.14), vec3(0.325, 0.31, 0.205), n2);
   vec3 col = mix(cGrass, cAlpine, smoothstep(2900.0, 4000.0, hj));
   col = mix(col, cArid, north * smoothstep(3200.0, 4200.0, hj));
   col = mix(col, mix(cField, cTerrace, smoothstep(0.03, 0.14, slope)), land.y);
@@ -193,9 +208,12 @@ void main() {
   // clamped: antialiased triangle edges read past the vertex values, and a negative colour turns black
   float urban = clamp(vUrban, 0.0, 1.0) * (0.65 + 0.35 * nFine) * (1.0 - snow);
   // past the range where buildings are drawn, the ground takes the colour of roofs, walls and the gaps between them
-  vec3 cTown = mix(vec3(0.34, 0.31, 0.29), vec3(0.60, 0.56, 0.52), texture2D(uNoise, p / 90.0).a);
-  cTown = mix(cTown, vec3(0.50, 0.33, 0.25), smoothstep(0.5, 0.8, n3) * 0.5);
-  cTown = mix(mix(vec3(0.46, 0.43, 0.38), vec3(0.58, 0.54, 0.48), nFine), cTown, smoothstep(1500.0, 4000.0, camDist));
+  float yards = smoothstep(0.52, 0.78, nFine * 0.55 + nB.g * 0.45);
+  vec3 cYard = mix(mix(vec3(0.25, 0.235, 0.21), vec3(0.345, 0.32, 0.285), nFine), vec3(0.18, 0.215, 0.11), yards * 0.75);
+  vec3 cTown = mix(vec3(0.27, 0.255, 0.24), vec3(0.47, 0.445, 0.41), texture2D(uNoise, p / 90.0).a);
+  cTown = mix(cTown, vec3(0.36, 0.275, 0.235), smoothstep(0.45, 0.8, n3) * 0.5);
+  cTown = mix(cTown, vec3(0.17, 0.205, 0.11), yards * 0.5);
+  cTown = mix(cYard, cTown, smoothstep(5000.0, 8000.0, camDist));
   col = mix(col, cTown, min(1.0, urban * 1.15));
 #else
   float urban = vUrban * (0.65 + 0.35 * nFine) * (1.0 - snow);
@@ -224,6 +242,25 @@ void main() {
   float water = smoothstep(0.34, 0.44, wm) * (1.0 - snow * 0.8) * (1.0 - smoothstep(0.12, 0.3, slope));
 #endif
 
+#ifdef STREAMED
+  // the tile's buildings from above: their roofs (the boxes stop long before the eye does) and the shadows they cast
+  float built = 0.0, builtShade = 0.0;
+  // where only some are drawn as boxes, the others would be flat shapes up close: leave all of that out
+  float town = mix(smoothstep(900.0, 1600.0, camDist), 1.0, uBoxes);
+  vec2 roofs = texture2D(uTown, vTile).rg;
+  if (town > 0.0 && camDist < 12000.0) {
+    float fade = 1.0 - smoothstep(9000.0, 12000.0, camDist), painted = smoothstep(350.0, 1100.0, camDist);
+    built = smoothstep(1.0, 2.6, roofs.r * 60.0) * town;
+    col = mix(col, roofColor(roofs.g), built * painted * fade);
+    vec2 toSun = uSunDir.xz / max(uSunDir.y, 0.2) / uTownSize;
+    for (int i = 0; i < 4; i++) {
+      float s = i == 0 ? 2.0 : i == 1 ? 4.6 : i == 2 ? 7.8 : 12.0;
+      builtShade = max(builtShade, smoothstep(-1.7, 0.3, texture2D(uTown, vTile + toSun * s).r * 60.0 - s));
+    }
+    builtShade *= (1.0 - built * painted) * fade * town;
+  }
+#endif
+
   // the palette above is authored in display-ish values; move it towards linear albedo so
   // lit slopes keep their saturation through ACES instead of washing out to pastel
   col = pow(col, vec3(1.4)) * 1.12;
@@ -234,7 +271,9 @@ void main() {
   float ao = baked ? vShade.x : 0.85, vis = baked ? vShade.y : 1.0;
 #ifdef STREAMED
   ao = min(ao, 1.0);
-  vis = clamp(vis, 0.0, 1.0);
+  vis = clamp(vis, 0.0, 1.0) * (1.0 - builtShade * 0.9);
+  // less sky between close walls
+  ao *= 1.0 - 0.45 * town * smoothstep(0.5, 9.0, texture2D(uTown, vTile, 2.5).r * 60.0) * (1.0 - built);
 #endif
   vec3 viewDir = normalize(vWorld - cameraPosition);
 
@@ -278,6 +317,9 @@ void main() {
     vec2 flow = lake > 0.5 ? wind * 0.8 : wind * 3.0;
     vec2 rip = texture2D(uNoise, p / 70.0 + uTime * flow * 0.004).rg - 0.5;
     rip += (texture2D(uNoise, p / 23.0 - uTime * flow.yx * 0.009).ba - 0.5) * 0.6;
+#ifdef STREAMED
+    slope *= 1.0 - smoothstep(200.0, 2500.0, camDist); // a big lake in full view would show the swell as stripes
+#endif
     slope = slope * (1.0 - far * 0.8) + rip * mix(0.16, 0.05, far) * (lake > 0.5 ? 0.6 : 1.3);
     vec3 wn = normalize(vec3(slope.x, 1.0, slope.y));
     float cosV = max(dot(-viewDir, wn), 0.0);
@@ -287,6 +329,10 @@ void main() {
     vec3 deep = mix(vec3(0.16, 0.36, 0.38), vec3(0.03, 0.12, 0.17), lake);
     vec3 shallow = mix(vec3(0.36, 0.52, 0.5), vec3(0.18, 0.34, 0.32), lake);
     vec3 wcol = mix(shallow, deep, depth);
+#ifdef STREAMED
+    // the hills' rivers carry silt: olive grey up close to towns and fields, milky blue only near the snows
+    wcol = mix(wcol, mix(vec3(0.27, 0.28, 0.215), vec3(0.14, 0.175, 0.145), depth), (1.0 - lake) * (1.0 - smoothstep(1500.0, 2600.0, h)) * 0.85);
+#endif
     // light that enters the water scatters back out, absorbed more in deep water
     vec3 wc = wcol * (uSunColor * (0.18 + 0.12 * (1.0 - depth)) * vis + amb * 0.9);
     // reflection of the sky dome along the reflected ray
@@ -314,7 +360,7 @@ void main() {
 #ifdef STREAMED
   // street lights between the buildings; past them, the whole town as a patchy glow (far speckles average out to nothing)
   float farTown = smoothstep(1500.0, 4500.0, camDist);
-  lights = mix(lights * 0.45, urban * uNight * (0.05 + 0.3 * smoothstep(0.45, 0.8, nB.a)), farTown);
+  lights = mix(lights * 0.45, urban * uNight * (0.035 + 0.2 * smoothstep(0.45, 0.8, nB.a) + 0.5 * built * step(0.6, fract(roofs.g * 17.3))), farTown);
 #endif
   c += vec3(1.0, 0.62, 0.28) * lights * 1.6;
 
@@ -343,15 +389,18 @@ function localUniforms(water: THREE.Texture, noise: THREE.Texture, waterXf: THRE
 /** Effective earth radius for sight lines: light bends down a little, which hides some of the curve. */
 export const EARTH_CURVE = 1 / (2 * 6371000 * (7 / 6));
 
-/** The streamed world's material: the same look, with level blending and the earth's curve in the vertex shader. */
-export function createStreamedMaterial(env: Environment, noise: THREE.Texture) {
+/**
+ * The streamed world's material: its own palette, with level blending and the earth's curve in the vertex shader.
+ * townSize: side of the tiles that carry buildings (m).
+ */
+export function createStreamedMaterial(env: Environment, noise: THREE.Texture, townSize: number) {
   // water comes from each tile's own picture (uMask); the classic water map stays empty
   const dry = new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat, THREE.UnsignedByteType);
   dry.needsUpdate = true;
   const blank = new THREE.DataTexture(new Uint8Array(2), 1, 1, THREE.RGFormat, THREE.UnsignedByteType);
   blank.needsUpdate = true;
   const local = localUniforms(dry, noise, new THREE.Vector4(0, 0, 0, 0));
-  const stream = { uSplit: { value: 1.5 }, uAlt: { value: 0 }, uCurve: { value: EARTH_CURVE }, uMask: { value: blank as THREE.Texture } };
+  const stream = { uSplit: { value: 1.5 }, uAlt: { value: 0 }, uCurve: { value: EARTH_CURVE }, uMask: { value: blank as THREE.Texture }, uTown: { value: blank as THREE.Texture }, uTownSize: { value: townSize }, uBoxes: { value: 1 } };
   const material = new THREE.ShaderMaterial({ uniforms: { ...env.uniforms, ...local, ...stream }, vertexShader: VERT, fragmentShader: FRAG, defines: { STREAMED: 1 } });
   return { material, uniforms: local, stream, waterTex: dry, blank };
 }

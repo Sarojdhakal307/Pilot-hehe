@@ -30,6 +30,7 @@ interface Tile {
   land: LoadedTile;
   /** The picture on the GPU, only while the tile is drawn. */
   mask: THREE.DataTexture | null;
+  town: THREE.DataTexture | null;
   houses: THREE.Mesh | null;
   mesh: THREE.Mesh | null;
   /** In-flight build request (0 = none), and the sun the mesh is lit for. */
@@ -58,6 +59,9 @@ export interface StreamedLook {
   uSplit: { value: number };
   uAlt: { value: number };
   uMask: { value: THREE.Texture };
+  uTown: { value: THREE.Texture };
+  /** 1 when every building nearby is drawn as a box, 0 when some are only painted on the ground. */
+  uBoxes: { value: number };
   buildings: BuildingLook;
 }
 
@@ -172,6 +176,7 @@ export class StreamedWorld implements Landscape, TerrainView {
     if (this.look) {
       this.look.uSplit.value = q.split;
       this.look.buildings.setRange(q.buildings.range);
+      this.look.uBoxes.value = q.buildings.share < 1 ? 0 : 1;
     }
     if (trees) for (const t of this.tiles.values()) if (t.z === this.manifest.maxZ) t.sun = 0; // rebuild with the new tree budget
     this.dirty = true;
@@ -261,7 +266,7 @@ export class StreamedWorld implements Landscape, TerrainView {
     for (const t of this.tiles.values()) {
       const on = t.drawn === this.pass;
       if (t.mesh) t.mesh.visible = on;
-      if (t.mask && !on && this.pass - t.drawn > 50) { t.mask.dispose(); t.mask = null; }
+      if (!on && this.pass - t.drawn > 50) this.dropPictures(t);
       if (!t.land.buildings) continue;
       // fewer, and only the bigger ones, toward the edge of the range
       const near = on ? 1 - tileDistance(this.frame, t.z, t.x, t.y, camX, camZ, alt) / range : 0;
@@ -292,22 +297,31 @@ export class StreamedWorld implements Landscape, TerrainView {
     t.houses = null;
   }
 
-  /** Shows a tile's rivers and roads just before it is drawn. All tiles share one material. */
+  private dropPictures(t: Tile): void {
+    t.mask?.dispose();
+    t.town?.dispose();
+    t.mask = t.town = null;
+  }
+
+  private picture(data: Uint8Array): THREE.DataTexture {
+    const side = Math.sqrt(data.length / 2), tex = new THREE.DataTexture(data, side, side, THREE.RGFormat, THREE.UnsignedByteType);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  /** Shows a tile's rivers, roads and roofs just before it is drawn. All tiles share one material. */
   private showMask(t: Tile): void {
-    const u = this.look!.uMask;
-    if (t.land.mask && !t.mask) {
-      const side = Math.sqrt(t.land.mask.length / 2);
-      const tex = new THREE.DataTexture(t.land.mask, side, side, THREE.RGFormat, THREE.UnsignedByteType);
-      tex.magFilter = THREE.LinearFilter;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.generateMipmaps = true;
-      tex.anisotropy = 4;
-      tex.needsUpdate = true;
-      t.mask = tex;
-    }
-    const want = t.mask ?? this.blank;
-    if (u.value === want) return;
-    u.value = want;
+    const { uMask, uTown } = this.look!;
+    if (t.land.mask && !t.mask) t.mask = this.picture(t.land.mask);
+    if (t.land.town && !t.town) t.town = this.picture(t.land.town);
+    const mask = t.mask ?? this.blank, town = t.town ?? this.blank;
+    if (uMask.value === mask && uTown.value === town) return;
+    uMask.value = mask;
+    uTown.value = town;
     this.look!.material.uniformsNeedUpdate = true;
   }
 
@@ -390,7 +404,7 @@ export class StreamedWorld implements Landscape, TerrainView {
     this.byLoad.set(f.loadId, f);
     const side = tileSize(this.frame, f.z);
     this.send(f.worker, {
-      type: "load", id: f.loadId, x: this.frame.x0 + f.x * side, z: this.frame.z0 + f.y * side, size: side / 2, zoom: f.z + 1, mask: this.quality!.split < 1.5 ? 128 : 256, quantum: this.manifest.quantum[f.z + 1],
+      type: "load", id: f.loadId, x: this.frame.x0 + f.x * side, z: this.frame.z0 + f.y * side, size: side / 2, zoom: f.z + 1, mask: this.quality!.split < 1.5 ? 128 : 256, town: this.quality!.split < 1.5 ? 256 : 512, quantum: this.manifest.quantum[f.z + 1],
       url: new URL(`${this.base}/${f.z}/${f.x}/${f.y}.bin`, window.location.href).href,
     });
   }
@@ -439,7 +453,7 @@ export class StreamedWorld implements Landscape, TerrainView {
         f.failures = 0;
         f.tiles = m.tiles.map((land, k) => {
           const z = f.z + 1, x = f.x * 2 + (k & 1), y = f.y * 2 + (k >> 1), key = tileKey(z, x, y);
-          const t: Tile = { key, z, x, y, heights: land.heights, land, mask: null, houses: null, mesh: null, building: 0, sun: 0, trees: null, drawn: 0 };
+          const t: Tile = { key, z, x, y, heights: land.heights, land, mask: null, town: null, houses: null, mesh: null, building: 0, sun: 0, trees: null, drawn: 0 };
           this.tiles.set(key, t);
           return t;
         });
@@ -510,7 +524,7 @@ export class StreamedWorld implements Landscape, TerrainView {
       if (f.tiles.some((t) => this.families.get(t.key)?.state === "ready" || this.families.get(t.key)?.state === "loading")) continue;
       for (const t of f.tiles) {
         if (t.mesh) { this.group.remove(t.mesh); this.release(t.mesh); }
-        t.mask?.dispose();
+        this.dropPictures(t);
         this.dropHouses(t);
         if (t.building) this.byBuild.delete(t.building);
         this.tiles.delete(t.key);
@@ -560,7 +574,7 @@ export class StreamedWorld implements Landscape, TerrainView {
     for (const w of this.workers) w.terminate();
     for (const t of this.tiles.values()) {
       if (t.mesh) this.release(t.mesh);
-      t.mask?.dispose();
+      this.dropPictures(t);
       this.dropHouses(t);
     }
     this.look?.buildings.dispose();

@@ -2,7 +2,7 @@
 // Downloads, decodes and meshes streamed terrain tiles off the main thread.
 import { buildTile, placedSampler } from "./build";
 import { CELLS, decodeTiles } from "./tiles";
-import { LAND, decodeCover, decodeFeatures, drawMask, placeBuildings, splitFile } from "./features";
+import { LAND, decodeCover, decodeFeatures, drawMask, drawTown, placeBuildings, splitFile } from "./features";
 import type { LoadedTile, TileRequest, TileResponse } from "./protocol";
 import { placeTrees } from "../terrain/scatter";
 import { gradeTile, stripWeight } from "../world/runway";
@@ -13,7 +13,7 @@ const loads = new Map<number, AbortController>();
 let cities: Float32Array = new Float32Array(0);
 let runways: RunwayWorld[] = [];
 
-async function load({ id, url, quantum, x, z, size, zoom, mask }: Extract<TileRequest, { type: "load" }>): Promise<void> {
+async function load({ id, url, quantum, x, z, size, zoom, mask, town }: Extract<TileRequest, { type: "load" }>): Promise<void> {
   const ac = new AbortController();
   loads.set(id, ac);
   let tiles: LoadedTile[] | null = null, bytes = 0;
@@ -26,9 +26,10 @@ async function load({ id, url, quantum, x, z, size, zoom, mask }: Extract<TileRe
     const file = splitFile(new Uint8Array(await raw.arrayBuffer())), cover = decodeCover(file.cover), things = decodeFeatures(file.features);
     tiles = decodeTiles(file.heights, quantum).map((heights, k) => {
       gradeTile({ heights, x: x + (k & 1) * size, z: z + (k >> 1) * size, size }, runways);
+      const buildings = zoom === 14 ? placeBuildings(file.features, things, k, heights, cover[k], size) : null;
       return {
         heights, cover: cover[k], mask: zoom >= 13 ? drawMask(things, k, mask, size) : null,
-        buildings: zoom === 14 ? placeBuildings(file.features, things, k, heights, cover[k], size) : null,
+        buildings, town: drawTown(buildings, town, size),
       };
     });
   } catch {
@@ -36,7 +37,7 @@ async function load({ id, url, quantum, x, z, size, zoom, mask }: Extract<TileRe
   }
   loads.delete(id);
   const out: TileResponse = { type: "loaded", id, tiles, bytes, aborted: ac.signal.aborted };
-  ctx.postMessage(out, tiles ? tiles.flatMap((t) => [t.heights.buffer, t.cover.buffer, ...(t.mask ? [t.mask.buffer] : []), ...(t.buildings ? [t.buildings.at.buffer, t.buildings.size.buffer] : [])]) : []);
+  ctx.postMessage(out, tiles ? tiles.flatMap((t) => [t.heights.buffer, t.cover.buffer, ...(t.mask ? [t.mask.buffer] : []), ...(t.town ? [t.town.buffer] : []), ...(t.buildings ? [t.buildings.at.buffer, t.buildings.size.buffer] : [])]) : []);
 }
 
 ctx.onmessage = (e: MessageEvent<TileRequest>) => {

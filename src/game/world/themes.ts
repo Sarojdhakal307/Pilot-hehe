@@ -59,6 +59,21 @@ const T: Record<Exclude<WorldThemeId, "auto">, ThemeParams> = {
   },
 };
 
+/**
+ * The real world's daylight: ground as dark as it really is under a lower exposure, a deeper sky, bluer haze,
+ * and a noon sun low enough to give buildings and hills a shaded side.
+ */
+const REAL: typeof T = {
+  ...T,
+  morning: { ...T.morning, exposure: 0.74, skyZenith: [0.15, 0.33, 0.72], skyHorizon: [0.74, 0.76, 0.82], fogColor: [0.6, 0.67, 0.78], fogDensity: 7.5e-5, cloudBase: 3900 },
+  noon: {
+    ...T.noon, sunElev: 46, sunAzim: 215, sunColor: [2.45, 2.28, 2.02], exposure: 0.62, skyZenith: [0.085, 0.25, 0.68], skyHorizon: [0.5, 0.68, 0.94],
+    fogColor: [0.43, 0.58, 0.82], fogDensity: 5.2e-5, ambSky: [0.4, 0.53, 0.78], ambGround: [0.22, 0.2, 0.17], clouds: 0.6, cloudBase: 4000,
+  },
+  sunset: { ...T.sunset, exposure: 0.86, cloudBase: 4000 },
+  snowy: { ...T.snowy, exposure: 0.8 },
+};
+
 const CYCLE: Array<Exclude<WorldThemeId, "auto" | "snowy">> = ["morning", "noon", "sunset", "night"];
 /** Real seconds for one full auto day. */
 export const AUTO_DAY_SECONDS = 16 * 60;
@@ -87,14 +102,15 @@ export function cloneTheme(p: ThemeParams): ThemeParams {
   return JSON.parse(JSON.stringify(p));
 }
 
-export function themeParams(id: WorldThemeId, autoTime: number, out: ThemeParams): ThemeParams {
-  if (id !== "auto") return blendThemes(T[id], T[id], 0, out);
+export function themeParams(id: WorldThemeId, autoTime: number, out: ThemeParams, real = false): ThemeParams {
+  const t = real ? REAL : T;
+  if (id !== "auto") return blendThemes(t[id], t[id], 0, out);
   const phase = ((autoTime / AUTO_DAY_SECONDS) % 1) * CYCLE.length;
   const i = Math.floor(phase), f = phase - i;
   const s = f * f * (3 - 2 * f);
-  return blendThemes(T[CYCLE[i]], T[CYCLE[(i + 1) % CYCLE.length]], s, out);
+  return blendThemes(t[CYCLE[i]], t[CYCLE[(i + 1) % CYCLE.length]], s, out);
 }
 
-export function baseTheme(id: Exclude<WorldThemeId, "auto">): ThemeParams {
-  return T[id];
+export function baseTheme(id: Exclude<WorldThemeId, "auto">, real = false): ThemeParams {
+  return (real ? REAL : T)[id];
 }

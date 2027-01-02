@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Environment } from "./environment";
 import { FOG_GLSL } from "./shaderlib";
-import { rng } from "../core/math";
+import { rng, smoothstep, valueNoise } from "../core/math";
 
 /** A soft cumulus puff drawn on a canvas once at start-up. */
 export function createPuffTexture(): THREE.Texture {
@@ -23,6 +23,37 @@ export function createPuffTexture(): THREE.Texture {
   return tex;
 }
 
+/**
+ * Two cumulus puffs side by side, for the real world's clouds: billowing tops, a flat base. Red and green hold
+ * which way the surface faces (so the sun can light it), blue how thick it is, alpha how dense.
+ */
+export function createCumulusTexture(): THREE.Texture {
+  const S = 192, W = S * 2, data = new Uint8Array(W * S * 4), high = new Float32Array(W * S);
+  for (let y = 0; y < S; y++) for (let x = 0; x < W; x++) {
+    const u = ((x % S) + 0.5) / S * 2 - 1, v = (y + 0.5) / S * 2 - 1, k = x < S ? 0 : 40;
+    // rounded lumps at a few sizes
+    let lumps = 0;
+    for (let o = 0, f = 2.6, amp = 0.5; o < 5; o++, f *= 2.07, amp *= 0.44) lumps += (1 - Math.abs(valueNoise(u * f + k + o * 9.1, v * f - k))) * amp;
+    const low = v < -0.3 ? (-0.3 - v) * 1.9 : 0;
+    high[y * W + x] = Math.max(0, 1 - Math.hypot(u, v * 1.05) * 1.12 - low + (lumps - 0.56) * 0.8);
+  }
+  for (let y = 0; y < S; y++) for (let x = 0; x < W; x++) {
+    const side = x < S ? 0 : S, at = (px: number, py: number) => high[Math.min(S - 1, Math.max(0, py)) * W + Math.min(side + S - 1, Math.max(side, px))];
+    const h = at(x, y), i = (y * W + x) * 4, nx = (at(x - 3, y) - at(x + 3, y)) * 6, ny = (at(x, y - 3) - at(x, y + 3)) * 6, l = Math.hypot(nx, ny, 1);
+    const rim = Math.max(Math.abs(((x % S) + 0.5) / S * 2 - 1), Math.abs((y + 0.5) / S * 2 - 1));
+    data[i] = (nx / l * 0.5 + 0.5) * 255;
+    data[i + 1] = (ny / l * 0.5 + 0.5) * 255;
+    data[i + 2] = Math.min(1, h * 1.5) * 255;
+    data[i + 3] = smoothstep(0.02, 0.5, h) * (1 - smoothstep(0.86, 0.99, rim)) * 255;
+  }
+  const tex = new THREE.DataTexture(data, W, S, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 const CLOUD_VERT = /* glsl */ `
 attribute vec3 aOffset;
 attribute vec2 aScale;
@@ -34,6 +65,11 @@ varying vec2 vUv;
 varying float vAlpha;
 varying vec3 vWorld;
 varying float vSeed;
+#ifdef CUMULUS
+uniform vec3 uSunDir;
+varying vec3 vLight;
+varying vec3 vPuff;
+#endif
 void main() {
   vec2 rel = mod(aOffset.xz - cameraPosition.xz + uTile * 0.5, uTile) - uTile * 0.5;
   vec3 center = vec3(cameraPosition.x + rel.x, aOffset.y + uBase, cameraPosition.z + rel.y);
@@ -47,6 +83,11 @@ void main() {
   vUv = uv;
   vWorld = wp;
   vSeed = aSeed;
+#ifdef CUMULUS
+  vLight = (viewMatrix * vec4(uSunDir, 0.0)).xyz;
+  float r = fract(aScale.x * 0.137 + aOffset.x * 0.071);
+  vPuff = vec3(step(0.5, r), step(0.5, fract(r * 2.0)), clamp(aOffset.y / 900.0, 0.0, 1.0));
+#endif
   gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
 }
 `;
@@ -60,6 +101,26 @@ varying float vAlpha;
 varying vec3 vWorld;
 varying float vSeed;
 ${FOG_GLSL}
+#ifdef CUMULUS
+varying vec3 vLight; // the sun as the puff sees it: right, up, toward the camera
+varying vec3 vPuff;  // which picture, mirrored or not, height within the whole cloud
+void main() {
+  vec4 t = texture2D(uMap, vec2((vPuff.x + mix(vUv.x, 1.0 - vUv.x, vPuff.y)) * 0.5, vUv.y));
+  float a = t.a * vAlpha;
+  if (a < 0.01) discard;
+  vec3 n = vec3(t.xy * 2.0 - 1.0, 0.0);
+  n.x *= 1.0 - 2.0 * vPuff.y;
+  n.z = sqrt(max(0.0, 1.0 - dot(n.xy, n.xy)));
+  float toward = pow(max(dot(normalize(vWorld - cameraPosition), uSunDir), 0.0), 6.0);
+  float up = clamp(vPuff.z + (vUv.y - 0.5) * 0.45, 0.0, 1.0);
+  // light soaks in: soft on the shaded side, darker toward the flat base
+  float lit = smoothstep(-1.5, 0.95, dot(n, vLight)) * mix(0.35, 1.0, smoothstep(0.0, 0.55, up));
+  vec3 c = uCloudColor * (uSunColor * 0.52 * lit + uAmbSky * mix(0.75, 1.0, up)) + uSunColor * toward * (1.0 - t.b) * 0.5;
+  gl_FragColor = vec4(applyFog(c, vWorld), a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+#else
 void main() {
   float dens = texture2D(uMap, vUv).a;
   float a = dens * vAlpha;
@@ -75,6 +136,7 @@ void main() {
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }
+#endif
 `;
 
 /**
@@ -92,7 +154,8 @@ export class Clouds {
   private seeds!: Float32Array;
   private tile = 70000;
 
-  constructor(env: Environment, puff: THREE.Texture, maxCount = 720) {
+  /** cumulus: heaped clouds lit by the sun, drawn from createCumulusTexture (the real world). */
+  constructor(env: Environment, puff: THREE.Texture, maxCount = 720, cumulus = false) {
     this.maxCount = maxCount;
     const base = new THREE.PlaneGeometry(1, 1);
     this.geo = new THREE.InstancedBufferGeometry();
@@ -103,6 +166,19 @@ export class Clouds {
     const r = rng(42);
     const tile = 70000;
     let i = 0;
+    while (cumulus && i < maxCount) {
+      // one cloud: big puffs heaped in the middle, small ones round the rim, all standing on one flat base
+      const cx = r() * tile, cz = r() * tile, lift = r() * 350, seed = r(), wide = 500 + r() * r() * 1900, n = 9 + Math.floor(r() * 5 + wide / 260);
+      for (let k = 0; k < n && i < maxCount; k++, i++) {
+        const a = r() * 6.2832, d = Math.sqrt(r()), s = (wide * 0.35 + 380) * (1.25 - d * 0.75) * (0.75 + r() * 0.5);
+        offsets[i * 3] = cx + Math.cos(a) * d * wide;
+        offsets[i * 3 + 1] = lift + s * 0.3 + (1 - d) * r() * wide * 0.35;
+        offsets[i * 3 + 2] = cz + Math.sin(a) * d * wide * 0.8;
+        scales[i * 2] = s * 1.3;
+        scales[i * 2 + 1] = s;
+        seeds[i] = seed;
+      }
+    }
     while (i < maxCount) {
       const cx = r() * tile, cz = r() * tile, cy = r() * 2200, clusterSeed = r();
       const n = 5 + Math.floor(r() * 6);
@@ -124,7 +200,7 @@ export class Clouds {
     this.uniforms = { ...env.uniforms, uMap: { value: puff }, uTile: { value: tile }, uCoverage: { value: 0.5 }, uBase: { value: 4500 } };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms, vertexShader: CLOUD_VERT, fragmentShader: CLOUD_FRAG,
-      transparent: true, depthWrite: false,
+      transparent: true, depthWrite: false, defines: cumulus ? { CUMULUS: 1 } : {},
     });
     this.mesh = new THREE.Mesh(this.geo, mat);
     this.mesh.frustumCulled = false;

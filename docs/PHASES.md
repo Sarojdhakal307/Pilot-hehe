@@ -1127,6 +1127,7 @@ Planned for about 5 players at once, so the map data is served from the existing
 | R5 | Simulated air traffic; multiplayer in the real world | ✅ |
 | R6 | All of Nepal and the other main airports | ✅ |
 | R7 | Live aircraft, real weather, a short-runway plane for Lukla | ✅ |
+| V1 | Realistic light, sky, clouds, ground and buildings | ✅ |
 
 ### R1: foundations ✅
 
@@ -1282,6 +1283,27 @@ Limits:
 - Volunteers' receivers don't cover every valley, so low aircraft in the mountains are often missing. Heights are pressure heights and can be off by 100 m or more.
 - Only Kathmandu reports weather, so the same clouds are used everywhere. Wind is not simulated.
 - In a room, each player chooses live or simulated aircraft for themselves.
+
+### V1: realistic look, step 1 ✅
+
+Real Nepal only; the classic world is unchanged. No new downloads, no map rebuild.
+
+- Its own daylight (`REAL` in `themes.ts`): lower noon sun, deeper sky, bluer haze, ground colours as dark as real ones.
+- Lit cumulus clouds with flat bases.
+- Roof pictures: the tile worker draws each tile's buildings from above (`drawTown`). The ground shader turns them into roofs as far as detailed tiles reach (about 7 km, boxes stop at 3.4 km), cast shadows, and lit houses at night.
+- Buildings are mostly three and four storeys, with varied walls and roofs. Outlines over 95 m wide both ways are compounds, not roofs, and are left out.
+
+| Check (Intel Iris Xe laptop, 1280×720, out of Kathmandu) | Before | After |
+|---|---|---|
+| High, capped at 60 | 59.9 fps | 60 fps |
+| Low, capped at 60 | 60 fps | 60 fps |
+| High, uncapped (before: the live site) | 99 fps | 113 fps |
+| Low, uncapped (before: the live site) | 220 fps | 213 fps |
+| Real phone | – | **not tested** |
+
+Limits: building heights are mostly estimates; the map keeps at most 5,000 buildings per 2 km tile, so the city centre still has gaps. Low and medium draw no house shadows near the camera.
+
+Next: V2 Kathmandu airport, V3 satellite ground colour, V4 trees and houses in the gaps, V5 the rest of Nepal.
 
 ---
 

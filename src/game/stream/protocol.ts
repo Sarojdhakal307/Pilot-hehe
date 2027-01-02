@@ -19,12 +19,14 @@ export interface LoadedTile {
   /** Distances to water (red) and paving (green), or null when the tile has neither. */
   mask: Uint8Array | null;
   buildings: Buildings | null;
+  /** Roof heights and colours from above (see drawTown), or null without buildings. */
+  town: Uint8Array | null;
 }
 
 export type TileRequest =
   | { type: "setup"; cities: Float32Array; runways: RunwayWorld[] }
-  /** mask: pixels per side of the river and road pictures. x, z: the corner of the file's four tiles; size: the side of one. */
-  | { type: "load"; id: number; url: string; quantum: number; x: number; z: number; size: number; zoom: number; mask: number }
+  /** mask: pixels per side of the river and road pictures, town: of the roof pictures. x, z: the corner of the file's four tiles; size: the side of one. */
+  | { type: "load"; id: number; url: string; quantum: number; x: number; z: number; size: number; zoom: number; mask: number; town: number }
   | { type: "cancel"; id: number }
   /** around: the parent tile first (when there is one), then coarser ancestors for shadows beyond the edge. */
   | { type: "build"; id: number; tile: PlacedTile; cover: Uint8Array; around: PlacedTile[]; hasParent: boolean; sun: Vec3Tuple; trees: number };

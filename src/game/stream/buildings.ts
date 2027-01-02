@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { FOG_GLSL, HASH_GLSL } from "../effects/shaderlib";
+import { FOG_GLSL, HASH_GLSL, TOWN_GLSL } from "../effects/shaderlib";
 import type { Environment } from "../effects/environment";
 import type { Buildings } from "./features";
 
@@ -11,6 +11,8 @@ uniform float uRange;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec3 vWall;   // metres along the wall, metres up, 1 on the roof
+varying float vSide;  // which of the four walls
+varying vec4 vPlan;   // metres from the middle, half the width and depth
 varying vec2 vKind;   // colour number, building height
 void main() {
   float c = cos(aAt.w), s = sin(aAt.w);
@@ -24,6 +26,8 @@ void main() {
   vNormal = vec3(normal.x * c - normal.z * s, normal.y, normal.x * s + normal.z * c);
   vWorld = (modelMatrix * vec4(local, 1.0)).xyz;
   vWall = vec3(abs(normal.x) > 0.5 ? p.y : p.x, y, normal.y);
+  vSide = normal.x * 1.0 + normal.z * 2.0;
+  vPlan = vec4(p, aSize.xy * 0.5);
   vKind = vec2(aSize.w, aSize.z);
   gl_Position = projectionMatrix * (modelViewMatrix * vec4(local, 1.0) - viewMatrix * vec4(0.0, far * far * uCurve, 0.0, 0.0));
 }
@@ -35,28 +39,57 @@ uniform float uNight;
 varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec3 vWall;
+varying float vSide;  // which of the four walls
+varying vec4 vPlan;
 varying vec2 vKind;
 ${FOG_GLSL}
 ${HASH_GLSL}
+${TOWN_GLSL}
 void main() {
   float k = vKind.x, dist = length(vWorld - cameraPosition);
-  // brick, cream, white, ochre and bare concrete; roofs are concrete, blue or rust sheet metal
-  vec3 wall = k < 0.3 ? vec3(0.42, 0.22, 0.15) : k < 0.5 ? vec3(0.66, 0.58, 0.44) : k < 0.68 ? vec3(0.72, 0.71, 0.67) : k < 0.8 ? vec3(0.62, 0.43, 0.26) : vec3(0.44, 0.43, 0.41);
-  float k2 = fract(k * 7.31);
-  vec3 roof = k2 < 0.62 ? vec3(0.42, 0.41, 0.39) : k2 < 0.78 ? vec3(0.16, 0.27, 0.42) : k2 < 0.9 ? vec3(0.42, 0.2, 0.13) : vec3(0.55, 0.54, 0.52);
-  vec3 col = mix(wall, roof, step(0.5, vWall.z));
-  float lit = 0.0;
-  if (vWall.z < 0.5 && dist < 1600.0) {
-    // rows of windows, one per 3.1 m floor
-    vec2 cell = vec2(vWall.x / 2.6, vWall.y / 3.1), f = fract(cell);
-    float w = step(0.28, f.x) * step(f.x, 0.72) * step(0.3, f.y) * step(f.y, 0.78) * step(0.0, vWall.y) * (1.0 - smoothstep(700.0, 1600.0, dist));
-    col = mix(col, vec3(0.07, 0.09, 0.11), w * 0.8);
-    lit = w * step(0.55, hash12(floor(cell) + k * 91.0));
+  float lit = 0.0, glass = 0.0;
+  vec3 col;
+  if (vWall.z > 0.5) {
+    col = roofColor(k);
+    float near = (1.0 - smoothstep(500.0, 1300.0, dist)) * step(fract(k * 7.31), 0.72) * step(2.0, min(vPlan.z, vPlan.w));
+    if (near > 0.0) {
+      // flat roofs have a parapet round the edge, a stair head, and a water tank
+      vec2 inset = vPlan.zw - abs(vPlan.xy);
+      float edge = min(inset.x, inset.y);
+      vec3 d = col * (0.9 + 0.2 * hash12(floor(vPlan.xy / 1.6) + k * 57.0));
+      d = mix(d, col * 0.6, 1.0 - step(0.8, edge));
+      d = mix(d, col * 1.3, 1.0 - step(0.35, edge));
+      vec2 stair = abs(vPlan.xy - vPlan.zw * vec2(k < 0.5 ? 0.45 : -0.45, fract(k * 5.0) < 0.5 ? 0.45 : -0.45));
+      d = mix(d, col * (fract(k * 43.0) < 0.5 ? 1.22 : 0.74), step(max(stair.x, stair.y), 1.5) * step(3.2, min(vPlan.z, vPlan.w)));
+      vec2 tank = vPlan.xy - vPlan.zw * vec2(fract(k * 11.0) - 0.5, 0.5 - fract(k * 17.0));
+      d = mix(d, vec3(0.07), 1.0 - step(0.6, length(tank)));
+      col = mix(col, d, near);
+    }
+  } else {
+    col = wallColor(k);
+    float near = 1.0 - smoothstep(600.0, 1500.0, dist);
+    // houses are built to stand wall to wall: some sides are bare brick without windows
+    float blank = step(0.68, hash12(vec2(floor(vSide + 0.5) * 7.0 + 3.0, k * 97.0))) * step(vKind.y, 17.0);
+    col = mix(col, k < 0.6 ? vec3(0.36, 0.265, 0.225) : vec3(0.345, 0.325, 0.3), blank * 0.8);
+    if (near > 0.0) {
+      // rows of windows, one per 3 m floor, and the edge of each floor slab
+      float wide = mix(2.1, 3.3, fract(k * 19.0)), gap = mix(0.2, 0.32, fract(k * 37.0));
+      vec2 cell = vec2(vWall.x / wide + 0.5, vWall.y / 3.0), f = fract(cell);
+      float id = hash12(floor(cell) + k * 91.0);
+      float w = step(gap, f.x) * step(f.x, 1.0 - gap) * step(0.3, f.y) * step(f.y, 0.8) * step(0.0, vWall.y) * step(vWall.y, vKind.y - 0.5) * (1.0 - blank) * step(0.1, id);
+      col *= 1.0 + 0.18 * step(f.y, 0.07) * step(1.0, vWall.y) * near * (1.0 - blank);
+      glass = w * near;
+      col = mix(col, mix(vec3(0.09, 0.1, 0.115), vec3(0.2, 0.19, 0.17), step(0.75, id)), glass * 0.9);
+      lit = glass * step(0.55, id);
+    }
+    // dust and damp toward the street
+    col *= mix(0.72, 1.0, smoothstep(0.0, 5.0, vWall.y));
   }
   col = pow(col, vec3(1.4)) * 1.12;
   vec3 N = normalize(vNormal);
   vec3 amb = mix(uAmbGround, uAmbSky, N.y * 0.5 + 0.5) * mix(0.65, 1.0, clamp(vWall.y / 6.0, 0.0, 1.0));
   vec3 c = col * (uSunColor * max(dot(N, uSunDir), 0.0) + amb);
+  c += glass * uAmbSky * 0.12; // the sky in the panes
   c += vec3(1.0, 0.66, 0.32) * uNight * (lit * 1.3 + 0.05 * (1.0 - step(0.5, vWall.z)));
   gl_FragColor = vec4(applyFog(c, vWorld), 1.0);
   #include <tonemapping_fragment>

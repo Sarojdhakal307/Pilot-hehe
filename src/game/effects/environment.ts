@@ -38,7 +38,9 @@ export class Environment {
   readonly fog = new THREE.FogExp2(0xaaaaaa, 0.00004);
 
   /** Haze relative to the themes, which are tuned for the 3x compressed map. */
-  fogScale = 1;
+  private fogScale = 1;
+  /** True in the real world, which has its own daylight (see themes.ts). */
+  private real = false;
 
   params: ThemeParams = cloneTheme(baseTheme("noon"));
   private from: ThemeParams = cloneTheme(this.params);
@@ -56,11 +58,18 @@ export class Environment {
     this.sunLight.target.position.set(0, 0, 0);
   }
 
+  /** Switches to the real world's daylight and distances. */
+  useReal(): void {
+    this.real = true;
+    this.fogScale = 0.45;
+    this.setTheme(this.themeId, true);
+  }
+
   setTheme(id: WorldThemeId, instant = false): void {
     this.themeId = id;
     this.from = cloneTheme(this.params);
     if (this.live) return; // the live sky stays until it is switched off
-    themeParams(id, this.autoTime, this.target);
+    themeParams(id, this.autoTime, this.target, this.real);
     this.blend = instant ? 1 : 0;
     if (instant) this.params = cloneTheme(this.target);
   }
@@ -70,7 +79,7 @@ export class Environment {
     if (!live && !this.live) return;
     this.live = live;
     if (live) live(this.target);
-    else themeParams(this.themeId, this.autoTime, this.target);
+    else themeParams(this.themeId, this.autoTime, this.target, this.real);
     this.from = cloneTheme(this.params);
     this.blend = instant ? 1 : 0;
   }
@@ -85,7 +94,7 @@ export class Environment {
     if (this.live) this.live(this.target);
     else if (this.themeId === "auto") {
       this.autoTime += dt;
-      themeParams("auto", this.autoTime, this.target);
+      themeParams("auto", this.autoTime, this.target, this.real);
     }
     if (this.blend < 1) {
       this.blend = Math.min(1, this.blend + dt / 2.2);

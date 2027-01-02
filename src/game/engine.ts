@@ -10,6 +10,7 @@ import { HeightField, applyFlatZones } from "./terrain/heightfield";
 import type { Landscape } from "./terrain/surface";
 import type { TerrainView } from "./terrain/view";
 import { StreamedWorld } from "./stream/streamed";
+import { tileSize } from "./stream/tiles";
 import { BuildingLook } from "./stream/buildings";
 import { realRunways } from "./world/runway";
 import type { JetSpec } from "./physics/aero";
@@ -20,7 +21,7 @@ import { Environment } from "./effects/environment";
 import type { ThemeParams } from "./world/themes";
 import { createNoiseTexture } from "./effects/noiseTexture";
 import { Sky } from "./effects/sky";
-import { Clouds, SnowPlumes, createPuffTexture } from "./effects/clouds";
+import { Clouds, SnowPlumes, createCumulusTexture, createPuffTexture } from "./effects/clouds";
 import { Explosion, Snowfall, SpeedLines } from "./effects/particles";
 import { Trail } from "./effects/trails";
 import { Trees, CityLights, BrakeChute, Runways, Beacons } from "./effects/ground";
@@ -510,9 +511,9 @@ export class Engine {
     const world = await StreamedWorld.open(this.opts.world.terrainUrl, REAL_PROJECTION, this.abort.signal);
     if (this.disposed) return;
     this.curve = EARTH_CURVE;
-    this.env.fogScale = 0.45;
+    this.env.useReal();
     const noise = createNoiseTexture();
-    const look = createStreamedMaterial(this.env, noise);
+    const look = createStreamedMaterial(this.env, noise, tileSize(world.frame, world.manifest.maxZ));
     this.disposables.push(noise, look.material, look.waterTex, look.blank);
     const { cities, discs } = this.placeCities(world, look.uniforms, 1);
     this.terrain = world;
@@ -684,8 +685,9 @@ export class Engine {
 
   private buildWorld(hf: Landscape, cities: Array<{ x: number; z: number; r: number; lights: number }>): void {
     const tier = TIERS[this.quality.tier];
-    const puff = createPuffTexture();
+    const puff = createPuffTexture(), cumulus = this.curve ? createCumulusTexture() : null;
     this.disposables.push(puff);
+    if (cumulus) this.disposables.push(cumulus);
     const terrain = this.terrain!;
     this.scene.add(terrain.group);
     this.env.update(0, 0);
@@ -693,7 +695,7 @@ export class Engine {
     this.env.bakedSun.copy(this.env.uniforms.uSunDir.value);
 
     this.sky = new Sky(this.env);
-    this.clouds = new Clouds(this.env, puff);
+    this.clouds = cumulus ? new Clouds(this.env, cumulus, 1500, true) : new Clouds(this.env, puff);
     this.explosion = new Explosion(this.env, puff);
     this.remoteExplosion = new Explosion(this.env, puff, 160);
     this.snow = new Snowfall(this.env);
@@ -702,7 +704,7 @@ export class Engine {
     this.trailL = new Trail(80, 0.24, 1.5, 0xffffff, 0.03, 2.2, true);
     this.trailR = new Trail(80, 0.24, 1.5, 0xffffff, 0.03, 2.2, true);
     this.contrail = new Trail(120, 1.2, 6, 0xf4f6fa, 0.08);
-    this.trees = new Trees(tier.trees);
+    this.trees = new Trees(tier.trees, !!this.curve);
     // the streamed world lights its real buildings and towns instead
     const real = this.opts.world.id === "real";
     this.cityLights = new CityLights(this.env, hf, real ? [] : cities, real ? 0 : tier.villages);

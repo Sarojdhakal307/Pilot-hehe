@@ -1,4 +1,5 @@
 import { describe, expect, it, beforeEach } from "vitest";
+import { parseClientMsg } from "../src/game/net/protocol";
 import { RoomManager, COUNTDOWN_MS, freshBudget, type Conn } from "../src/server/game/rooms";
 import { serverCourse } from "../src/server/game/terrain";
 import { gateIndexFor, type BuiltCourse } from "../src/game/race/courses";
@@ -306,6 +307,18 @@ describe("rooms on the two maps", () => {
     }
     expect(a.room).toBeNull();
     expect(last(a, "error")!.message).toMatch(/classic world/);
+  });
+
+  it("starts at the real world's own airports there, and never on the classic map", () => {
+    for (const [world, start] of [["real", "pokhara"], ["classic", "kathmandu"]] as const) {
+      const a = fakeConn(`Start-${world}`);
+      mgr.connect(a);
+      mgr.handle(a, parseClientMsg(JSON.stringify({ t: "create", mode: "free", world, ...opts, start: "pokhara" }))!);
+      expect(roomOf(a).start).toBe(start);
+      mgr.handle(a, parseClientMsg(JSON.stringify({ t: "config", ...opts, start: "jomsom" }))!);
+      expect(roomOf(a).start).toBe(world === "real" ? "jomsom" : "kathmandu");
+    }
+    expect(parseClientMsg(JSON.stringify({ t: "create", mode: "free", world: "real", ...opts, start: "delhi" }))).toBeNull();
   });
 
   it("accepts the real world's far corners, and not on the classic map", () => {

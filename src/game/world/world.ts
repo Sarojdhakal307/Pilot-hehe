@@ -1,5 +1,6 @@
 import type { FlatZone, TerrainHeader } from "../terrain/heightfield";
 import { RUNWAYS, HIMALS } from "../himals/himals";
+import type { RealAirport } from "../types";
 import { DEG } from "../core/math";
 import { gridProjection, type Projection } from "../geo/projection";
 
@@ -9,7 +10,7 @@ export function geoToWorld(h: TerrainHeader, lon: number, lat: number): { x: num
 }
 
 export interface RunwayWorld {
-  id: keyof typeof RUNWAYS;
+  id: keyof typeof RUNWAYS | RealAirport;
   x: number;
   z: number;
   /** Radians, 0 = north (-z), clockwise. */

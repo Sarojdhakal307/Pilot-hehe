@@ -12,7 +12,7 @@ import { formatRaceTime } from "../hud/Hud";
 import { Medal, medalFor } from "./race";
 import { Icon, type IconName } from "./icons";
 import { skinBackground } from "./hangar";
-import { MODE_META, startName, type MenuMode } from "./meta";
+import { MODE_META, START_NAME, type MenuMode } from "./meta";
 import { RankChip, XpSummary } from "./pilot";
 import { LandingResults } from "./landing";
 import { ChallengeResults, anyChallenge } from "./challenge";
@@ -93,7 +93,7 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
           <p className="mm-tag mt-3 max-w-sm text-[0.95rem] text-white/80">{t("tagline", L)}</p>
           {preview && (
             <p className="mt-2 max-w-sm text-sm text-white/80">
-              Real Nepal preview: Kathmandu to Everest at true distances. Flights here aren&apos;t saved.{" "}
+              Real Nepal preview: the whole country at true distances. Flights here aren&apos;t saved.{" "}
               {/* a full page load: the other world needs a fresh engine */}
               <a href={CLASSIC_URL} className="underline">Back to the classic world</a>
             </p>
@@ -106,7 +106,7 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
             <span className="min-w-0">
               <span className="block text-lg font-extrabold leading-tight">{first ? "First flight" : "Fly now"}</span>
               <span className="block truncate text-[0.8rem]">
-                {first ? "A short guided take-off from Kathmandu" : `Explore · ${startName(settings.startLocation, preview)} · ${AIRCRAFT[settings.aircraft].name}`}
+                {first ? "A short guided take-off from Kathmandu" : `Explore · ${START_NAME[preview ? settings.realStart : settings.startLocation]} · ${AIRCRAFT[settings.aircraft].name}`}
               </span>
             </span>
             <span className="ui-kbd hidden sm:inline-grid" aria-hidden>Enter</span>

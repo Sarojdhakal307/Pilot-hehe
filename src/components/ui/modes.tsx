@@ -2,7 +2,9 @@
 
 // Mode screens for Explore, Strike (story campaign) and Dogfight. Race keeps its own screen (race.tsx).
 import { useState } from "react";
-import type { Settings, StartLocation, Stats } from "@/game/types";
+import type { Settings, Start, StartLocation, Stats } from "@/game/types";
+import { CLASSIC_STARTS, startsIn } from "@/game/world/starts";
+import { REAL_RUNWAYS } from "@/game/world/runway";
 import { HIMALS } from "@/game/himals/himals";
 import { ARENAS } from "@/game/combat/arena";
 import { CHAPTERS, DIFFICULTIES, DIFFICULTY, STORY, TEAMS, TEAM_KILLS, type Difficulty } from "@/game/combat/campaign";
@@ -10,12 +12,16 @@ import { DOGFIGHT_KILLS, HOSTILE_FORCE } from "@/game/combat/weapons";
 import { t } from "../i18n";
 import { ScreenFrame } from "./common";
 import { Icon } from "./icons";
-import { MODE_META, START_NAME, startName } from "./meta";
+import { MODE_META, START_NAME } from "./meta";
 
 const START_NOTE: Record<StartLocation, string> = {
   kathmandu: "Take off · 1,338 m", lukla: "Short strip · 2,845 m", "pokhara-air": "Airborne · lakes", "everest-air": "Airborne · Khumbu",
 };
-const STARTS = Object.keys(START_NAME) as StartLocation[];
+/** Length and elevation of a real runway. */
+function stripNote(s: Start): string | undefined {
+  const r = REAL_RUNWAYS.find((w) => w.id === s);
+  return r && `${r.length.toLocaleString("en")} m long · ${Math.round(r.profile[0][1]).toLocaleString("en")} m up`;
+}
 
 /** Strike chapters won, per start location: the difficulties beaten. */
 export type StrikeProgress = Partial<Record<StartLocation, Difficulty[]>>;
@@ -44,15 +50,15 @@ function Choice({ on, onClick, children, accent }: { on: boolean; onClick: () =>
   );
 }
 
-function StartChoice({ s, on, onClick, label }: { s: StartLocation; on: boolean; onClick: () => void; label?: string }) {
-  const ground = s === "kathmandu" || s === "lukla";
+function StartChoice({ s, on, onClick, real, label }: { s: Start; on: boolean; onClick: () => void; real?: boolean; label?: string }) {
+  const ground = !s.endsWith("-air"), note = (real ? stripNote(s) : undefined) ?? START_NOTE[s as StartLocation];
   return (
     <Choice on={on} onClick={onClick}>
       <span className="flex items-center gap-2.5">
         <Icon name={ground ? "runway" : "cloud"} size={18} style={{ color: on ? "var(--accent-2)" : "var(--muted)" }} />
         <span className="min-w-0">
           <span className="block text-sm font-semibold leading-tight">{label ?? START_NAME[s]}</span>
-          {!label && <span className="block text-xs" style={{ color: "var(--muted)" }}>{START_NOTE[s]}</span>}
+          {!label && <span className="block text-xs" style={{ color: "var(--muted)" }}>{note}</span>}
         </span>
       </span>
     </Choice>
@@ -66,12 +72,12 @@ const Cap = ({ children }: { children: React.ReactNode }) => <h3 className="ui-c
 export function ExploreSelect({ settings, stats, preview, onBack, onStartChange, onSolo, onTogether }: {
   settings: Settings; stats: Stats;
   /** The Real Nepal preview: its own places, and no tutorial. */
-  preview?: boolean; onBack: () => void; onStartChange: (s: StartLocation) => void;
-  onSolo: (start: StartLocation, tutorial: boolean) => void; onTogether: (start: StartLocation) => void;
+  preview?: boolean; onBack: () => void; onStartChange: (s: Start) => void;
+  onSolo: (start: Start, tutorial: boolean) => void; onTogether: (start: Start) => void;
 }) {
   const L = settings.language;
   const [tutorial, setTutorial] = useState(!settings.tutorialDone && !preview);
-  const start = settings.startLocation;
+  const start = preview ? settings.realStart : settings.startLocation;
   return (
     <ScreenFrame title="Explore" icon="explore" accent={MODE_META.explore.color} kicker="Mode" onBack={onBack} backLabel={t("back", L)}
       footer={
@@ -82,8 +88,8 @@ export function ExploreSelect({ settings, stats, preview, onBack, onStartChange,
       }>
       <p className="mb-4 text-sm" style={{ color: "var(--muted)" }}>
         Fly anywhere over Nepal. Points flow while you fly: the lower you are above the ground, the bigger the multiplier. Golden beams mark the great himals.
-        {!preview ? <>Find all {HIMALS.length} for a big bonus. With friends, you can share a jet, fly in formation and talk on the radio.</>
-          : "This preview covers Kathmandu to Everest, with seven of the ten. The other aircraft you meet are simulated, not live flights. Flights here aren't saved."}
+        Find all {HIMALS.length} for a big bonus. {!preview ? "With friends, you can share a jet, fly in formation and talk on the radio."
+          : "This preview has the whole country at its real size, with 16 airports. The other aircraft you meet are simulated, not live flights. Flights here aren't saved."}
       </p>
       <div className="callout mb-5">
         <Icon name="peak" size={18} style={{ color: "var(--gold)" }} />
@@ -92,7 +98,7 @@ export function ExploreSelect({ settings, stats, preview, onBack, onStartChange,
       </div>
       <Cap>{t("start", L)}</Cap>
       <div className="mb-5 grid grid-cols-2 gap-2">
-        {STARTS.map((s) => <StartChoice key={s} s={s} on={start === s} onClick={() => onStartChange(s)} label={preview ? startName(s, true) : undefined} />)}
+        {startsIn(preview ? "real" : "classic").map((s) => <StartChoice key={s} s={s} on={start === s} onClick={() => onStartChange(s)} real={preview} />)}
       </div>
       {!preview && <label className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-[var(--radius)] border p-3" style={{ borderColor: "var(--border)" }}>
         <input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={tutorial} onChange={(e) => setTutorial(e.target.checked)} />
@@ -205,7 +211,7 @@ export function DogfightSelect({ settings, busy, onBack, onQuick, onCreate }: {
       </div>
       <Cap>Arena (for a new room)</Cap>
       <div className="grid grid-cols-2 gap-2">
-        {STARTS.map((s) => <StartChoice key={s} s={s} on={start === s} onClick={() => setStart(s)} label={ARENAS[s].name} />)}
+        {CLASSIC_STARTS.map((s) => <StartChoice key={s} s={s} on={start === s} onClick={() => setStart(s)} label={ARENAS[s].name} />)}
       </div>
     </ScreenFrame>
   );

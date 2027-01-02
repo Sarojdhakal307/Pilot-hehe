@@ -1,4 +1,4 @@
-import type { StartLocation } from "@/game/types";
+import type { Start } from "@/game/types";
 import { COURSES } from "@/game/race/courses";
 import type { IconName } from "./icons";
 
@@ -16,11 +16,9 @@ export const MODE_META: Record<MenuMode, { icon: IconName; label: string; line: 
 /** The Landing Challenge's accent (it lives in the Challenges hub). */
 export const LANDING_ACCENT = "#3cc6d8";
 
-export const START_NAME: Record<StartLocation, string> = {
+export const START_NAME: Record<Start, string> = {
   kathmandu: "Kathmandu runway", lukla: "Lukla runway", "pokhara-air": "Over Pokhara", "everest-air": "Near Everest",
+  dhangadhi: "Dhangadhi runway", surkhet: "Surkhet runway", nepalgunj: "Nepalgunj runway", simikot: "Simikot runway", jumla: "Jumla runway", lumbini: "Lumbini runway",
+  jomsom: "Jomsom runway", pokhara: "Pokhara runway", bharatpur: "Bharatpur runway", simara: "Simara runway", janakpur: "Janakpur runway", tumlingtar: "Tumlingtar runway",
+  biratnagar: "Biratnagar runway", bhadrapur: "Bhadrapur runway",
 };
-
-/** The Real Nepal preview covers Kathmandu to Everest: its air starts are over Kathmandu and Lukla. */
-export function startName(s: StartLocation, preview = false): string {
-  return !preview ? START_NAME[s] : s === "pokhara-air" ? "Over Kathmandu" : s === "everest-air" ? "Over Lukla" : START_NAME[s];
-}

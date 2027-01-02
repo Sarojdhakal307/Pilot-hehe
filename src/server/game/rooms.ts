@@ -10,7 +10,8 @@ import {
 import type { AircraftId, PaintMod, SkinId } from "../../game/aircraft/catalog";
 import type { Difficulty } from "../../game/combat/campaign";
 import { COURSES, RaceTracker, clampLaps, gateIndexFor, respawnPoint, type BuiltCourse, type CourseId } from "../../game/race/courses";
-import type { StartLocation } from "../../game/types";
+import type { Start } from "../../game/types";
+import { classicStart, startOn } from "../../game/world/starts";
 import type { WorldId } from "../../game/geo/worlds";
 import type { Ground } from "../../game/terrain/surface";
 import { Battle } from "./battle";
@@ -137,7 +138,7 @@ export class Room {
     readonly mode: RoomMode,
     public course: CourseId,
     public laps: number,
-    public start: StartLocation,
+    public start: Start,
     public isPublic: boolean,
     private deps: RoomDeps,
     public difficulty: Difficulty = "pilot",
@@ -324,7 +325,7 @@ export class Room {
     if (this.mode !== "free" && this.phase !== "lobby" && this.phase !== "results") return "Wait until this round is over.";
     this.course = o.course;
     this.laps = clampLaps(COURSES[o.course], o.laps);
-    this.start = o.start;
+    this.start = startOn(this.world, o.start);
     this.isPublic = o.isPublic;
     this.difficulty = o.difficulty;
     this.missiles = o.missiles;
@@ -352,7 +353,7 @@ export class Room {
       this.results = null;
       this.battleResults = null;
       this.battle = new Battle({
-        now: this.deps.now, ground, start: this.start, mode: this.mode as "combat" | "dogfight", difficulty: this.difficulty,
+        now: this.deps.now, ground, start: classicStart(this.start), mode: this.mode as "combat" | "dogfight", difficulty: this.difficulty,
         teamOf: this.teamPlay ? (owner) => this.teamOf(owner) : undefined,
         missiles: this.missiles, planeOf: (owner) => this.players.get(owner)?.conn.plane?.aircraft ?? "fighter",
         send: (m) => this.broadcast(m), log: this.deps.log && ((s) => this.deps.log!(`room ${this.code}: ${s}`)),
@@ -864,7 +865,7 @@ export class RoomManager {
   }
 
   private create(mode: RoomMode, o: RoomOptions, world: WorldId): Room {
-    const room = new Room(this.newCode(), mode, o.course, clampLaps(COURSES[o.course], o.laps), o.start, o.isPublic, this.deps, o.difficulty, o.teams, o.missiles, world);
+    const room = new Room(this.newCode(), mode, o.course, clampLaps(COURSES[o.course], o.laps), startOn(world, o.start), o.isPublic, this.deps, o.difficulty, o.teams, o.missiles, world);
     this.rooms.set(room.code, room);
     return room;
   }

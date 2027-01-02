@@ -10,6 +10,7 @@ import { DOGFIGHT_KILLS } from "./weapons";
 import { TEAMS, TEAM_KILLS, chapterFor } from "./campaign";
 import type { CombatMarker, CombatTelemetry, MapContact, MissileTrack } from "../types";
 import { AIRCRAFT, ENEMY_PAINTS } from "../aircraft/catalog";
+import { classicStart } from "../world/starts";
 
 export type BattleKind = "combat" | "dogfight";
 export type { CombatMarker, CombatTelemetry };
@@ -256,7 +257,7 @@ export class CombatController {
     const b = this.bandits.get(id);
     if (!b?.leader) return null;
     const room = this.host.net.room;
-    return room ? chapterFor(room.start).leader : "Talon Lead";
+    return room ? chapterFor(classicStart(room.start)).leader : "Talon Lead";
   }
 
   /** Everything worth a dot on the map: enemy jets/bandits and missiles in flight (friends come from the engine). */

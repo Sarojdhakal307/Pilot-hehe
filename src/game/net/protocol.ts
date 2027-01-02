@@ -1,7 +1,8 @@
 // Wire protocol between the browser and the game server (WebSocket, JSON text frames).
 // Shared by both sides. Positions are world metres, times are server epoch milliseconds.
 import { COURSE_IDS, type CourseId } from "../race/courses";
-import type { StartLocation } from "../types";
+import type { Start } from "../types";
+import { isStart } from "../world/starts";
 import type { WorldId } from "../geo/worlds";
 import { isDifficulty, type Difficulty } from "../combat/campaign";
 import { isAircraft, isSkin, sanitizeMod, type AircraftId, type PaintMod, type SkinId } from "../aircraft/catalog";
@@ -67,7 +68,7 @@ export interface RoomInfo {
   mode: RoomMode;
   course: CourseId;
   laps: number;
-  start: StartLocation;
+  start: Start;
   isPublic: boolean;
   /** Strike difficulty. */
   difficulty: Difficulty;
@@ -113,7 +114,7 @@ export interface RoomListing {
   world: WorldId;
   mode: RoomMode;
   course: CourseId;
-  start: StartLocation;
+  start: Start;
   difficulty: Difficulty;
   teams: boolean;
   phase: RoomPhase;
@@ -137,7 +138,7 @@ export type RtcData =
 export interface RoomOptions {
   course: CourseId;
   laps: number;
-  start: StartLocation;
+  start: Start;
   isPublic: boolean;
   difficulty: Difficulty;
   teams: boolean;
@@ -215,12 +216,10 @@ export type ServerMsg =
   | { t: "ptt"; slot: number; on: boolean }
   | { t: "rtc"; from: number; d: RtcData };
 
-const START_LOCATIONS: StartLocation[] = ["kathmandu", "lukla", "pokhara-air", "everest-air"];
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
 const isCourse = (v: unknown): v is CourseId => typeof v === "string" && (COURSE_IDS as string[]).includes(v);
 const isMode = (v: unknown): v is RoomMode => typeof v === "string" && (ROOM_MODES as string[]).includes(v);
-const isStart = (v: unknown): v is StartLocation => typeof v === "string" && (START_LOCATIONS as string[]).includes(v);
 /** Undefined when missing, null when invalid. */
 const parseWorld = (v: unknown): WorldId | undefined | null => (v === undefined || v === "classic" || v === "real" ? v : null);
 const isSlot = (v: unknown): v is number => isInt(v, 0, MAX_PLAYERS - 1);

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Engine } from "@/game/engine";
-import type { Action, GameMode, RunSummary, Settings, StartLocation, TouchGroup, TouchGroupLayout } from "@/game/types";
+import type { Action, GameMode, RunSummary, Settings, Start, TouchGroup, TouchGroupLayout } from "@/game/types";
 import { defaultSettings } from "@/game/settings";
 import { loadSave, writeSave, recordFlight, EMPTY_STATS, type SaveData } from "@/game/storage/storage";
 import { PLACES } from "@/game/himals/himals";
@@ -39,7 +39,8 @@ import { levelFor, rankFor } from "@/game/progression/levels";
 import { PilotScreen } from "./ui/pilot";
 import { loadGhost, saveGhostIfBest } from "@/game/race/ghost";
 import { COURSE_IDS } from "@/game/race/courses";
-import { START_NAME, startName } from "./ui/meta";
+import { START_NAME } from "./ui/meta";
+import { classicStart, startsIn } from "@/game/world/starts";
 import { ReplayControls, PhotoPanel } from "./ui/replay";
 import { deleteReplay, listReplays, loadReplay, saveReplay, type ReplayMeta } from "@/game/replay/tape";
 import { LandingSelect } from "./ui/landing";
@@ -60,10 +61,10 @@ const achievementCtx = (): AchievementContext => ({ strike: loadStrikeProgress()
 type NetAction = { kind: "create"; mode: RoomMode; opts: RoomOptions; solo: boolean } | { kind: "quick"; mode: RoomMode };
 interface BattleOutcome { results: BattleRow[]; mode: RoomMode; victory: boolean; waves: number; winner: number | null; teamKills: [number, number] | null }
 
-type LastRun = { kind: "run"; mode: GameMode; start: StartLocation } | { kind: "race"; course: CourseId; laps: number }
+type LastRun = { kind: "run"; mode: GameMode; start: Start } | { kind: "race"; course: CourseId; laps: number }
   | { kind: "landing"; approach: ApproachId; difficulty: LandingDifficulty }
   | { kind: "challenge"; challenge: ChallengeKind; variant: string; difficulty: ChallengeDifficulty; passed?: boolean };
-const STARTS = Object.keys(START_NAME) as StartLocation[];
+const STARTS = startsIn(WORLD.id);
 
 /** The run after this one: the next course, or the next start location in the same mode. */
 function nextRun(r: LastRun): { run: LastRun; label: string } | null {
@@ -315,7 +316,7 @@ export default function GameApp() {
     void wake.current.acquire();
   }, [engine]);
 
-  const startRun = useCallback((mode: GameMode, start: StartLocation, withTutorial: boolean) => {
+  const startRun = useCallback((mode: GameMode, start: Start, withTutorial: boolean) => {
     if (!engine) return;
     engine.audio.unlock();
     engine.audio.click();
@@ -400,7 +401,7 @@ export default function GameApp() {
     const r = lastRun.current;
     return r.kind === "race" ? `${COURSES[r.course]?.name ?? r.course}${r.laps > 1 ? ` · ${r.laps} laps` : ""}` 
       : r.kind === "landing" ? `${APPROACHES[r.approach].name} · ${DIFFICULTY[r.difficulty].name}`
-      : r.kind === "challenge" ? `${CHALLENGES[r.challenge].name} · ${variantOf(r.challenge, r.variant).name} · ${CHALLENGES[r.challenge].levels[r.difficulty].name}` : startName(r.start, PREVIEW);
+      : r.kind === "challenge" ? `${CHALLENGES[r.challenge].name} · ${variantOf(r.challenge, r.variant).name} · ${CHALLENGES[r.challenge].levels[r.difficulty].name}` : START_NAME[r.start];
   }, []);
   const watchReplay = useCallback(() => {
     if (!engine) return;
@@ -555,7 +556,7 @@ export default function GameApp() {
     net.events.on("battle", (b) => {
       setBattleResults({ results: b.results, mode: b.mode, victory: b.victory, waves: b.waves, winner: b.winner, teamKills: b.teamKills });
       const r = net.room;
-      if (b.mode === "combat" && b.victory && r) setStrikeProgress(saveStrikeWin(r.start, r.difficulty));
+      if (b.mode === "combat" && b.victory && r) setStrikeProgress(saveStrikeWin(classicStart(r.start), r.difficulty));
       const mine = b.results.find((x) => x.slot === net.slot);
       if (mine && r && (b.mode === "combat" || b.mode === "dogfight")) {
         const me = r.players.find((x) => x.slot === net.slot);
@@ -587,7 +588,7 @@ export default function GameApp() {
       toast(`${nameOf(k.by)} ${how} ${nameOf(k.victim)}`, k.victim === mineJet ? "info" : k.by === mineJet ? "himal" : "hint");
     });
     net.events.on("wave", (w) => {
-      const leader = w.wave === w.waves && net.room ? chapterFor(net.room.start).leader : null;
+      const leader = w.wave === w.waves && net.room ? chapterFor(classicStart(net.room.start)).leader : null;
       if (latest.current.screen === "game") {
         toast(leader ? `FINAL WAVE: the ${leader} leads ${w.count - 1} fighters in. Follow the red arrows!` : `WAVE ${w.wave}/${w.waves}: ${w.count} ${HOSTILE_FORCE.name} fighters inbound`, "himal");
       }
@@ -755,7 +756,7 @@ export default function GameApp() {
           eng.audio.unlock();
           if (device.touch) void enterImmersive(latest.current.settings.orientation === "landscape");
           eng.startBattle({
-            mode: r.mode as "combat" | "dogfight", start: r.start, index: Math.max(0, owners.findIndex((p) => p.slot === jet)) + (myTeam > 0 ? 4 : 0),
+            mode: r.mode as "combat" | "dogfight", start: classicStart(r.start), index: Math.max(0, owners.findIndex((p) => p.slot === jet)) + (myTeam > 0 ? 4 : 0),
             startAt: r.startAt, clock: () => net.serverNow(),
           });
           setBattleResults(null);
@@ -1037,7 +1038,7 @@ export default function GameApp() {
       {screen === "menu" && (
         <MainMenu settings={settings} stats={save.stats} preview={PREVIEW}
           // one tap to the air: Explore from the chosen start, or the guided first flight
-          onFly={() => (settings.tutorialDone || PREVIEW ? startRun("mission", settings.startLocation, false) : startRun("free", "kathmandu", true))}
+          onFly={() => (settings.tutorialDone || PREVIEW ? startRun("mission", PREVIEW ? settings.realStart : settings.startLocation, false) : startRun("free", "kathmandu", true))}
           onMode={(m: MenuMode) => { engine?.audio.click(); setScreen(m === "explore" ? "modes" : m); }}
           onGuide={() => openOverlay("guide", "menu")}
           onHistory={() => setScreen("history")}
@@ -1058,7 +1059,7 @@ export default function GameApp() {
       )}
       {screen === "modes" && (
         <ExploreSelect settings={settings} preview={PREVIEW} stats={save.stats} onBack={() => setScreen("menu")}
-          onStartChange={(s) => updateSettings((x) => ({ ...x, startLocation: s }))}
+          onStartChange={(s) => updateSettings((x) => (PREVIEW ? { ...x, realStart: s } : { ...x, startLocation: classicStart(s) }))}
           // Explore = the mission rules (score, himal beams, bonus for all ten); the tutorial flies the forgiving free mode
           onSolo={(start, tut) => startRun(tut ? "free" : "mission", start, tut)}
           onTogether={(start) => runNet({ kind: "create", mode: "free", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams: false, missiles: DEFAULT_MISSILES } })} />
@@ -1170,7 +1171,7 @@ export default function GameApp() {
       )}
       {screen === "netresults" && room && battleResults && (
         <BattleResults settings={settings} results={battleResults.results} victory={battleResults.victory} mode={battleResults.mode}
-          waves={battleResults.waves} start={room.start} difficulty={room.difficulty as Difficulty}
+          waves={battleResults.waves} start={classicStart(room.start)} difficulty={room.difficulty as Difficulty}
           winnerTeam={battleResults.winner} teamKills={battleResults.teamKills} slot={slot} isHost={room.hostSlot === slot}
           onRematch={() => netRef.current?.rematch()} onLeave={leaveRoom} xp={PROGRESSION ? netXp : null} />
       )}

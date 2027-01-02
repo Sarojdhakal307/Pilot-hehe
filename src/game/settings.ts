@@ -1,5 +1,6 @@
 import type { Action, Settings } from "./types";
 import { VIEW_MODES, WORLD_THEMES, GRADE_IDS, HANGAR_LIGHTS, ASSIST_LEVELS } from "./types";
+import { CLASSIC_STARTS, startsIn } from "./world/starts";
 import { AIRCRAFT_IDS, SKIN_IDS, isSkin, sanitizeMod, type PaintMod, type SkinId } from "./aircraft/catalog";
 
 export const DEFAULT_BINDINGS: Record<Action, string[]> = {
@@ -83,6 +84,7 @@ export function defaultSettings(isTouch: boolean, isLowEnd: boolean): Settings {
     hints: true,
     raceGhost: true,
     startLocation: "kathmandu",
+    realStart: "kathmandu",
     tutorialDone: false,
     aircraft: "fighter",
     skin: "himal",
@@ -121,7 +123,8 @@ const ENUMS: Partial<Record<keyof Settings, readonly string[]>> = {
   hudColor: ["green", "amber", "cyan"],
   language: ["en", "ne"],
   orientation: ["landscape", "any"],
-  startLocation: ["kathmandu", "lukla", "pokhara-air", "everest-air"],
+  startLocation: CLASSIC_STARTS,
+  realStart: startsIn("real"),
   controlScheme: ["auto", "keyboard", "touch"],
   aircraft: AIRCRAFT_IDS,
   skin: SKIN_IDS,

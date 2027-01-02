@@ -107,12 +107,15 @@ export class StreamedWorld implements Landscape, TerrainView {
   private readonly grid = new THREE.BufferAttribute(tileGrid(), 3);
   private readonly index = new THREE.BufferAttribute(gridIndex(CELLS), 1);
 
-  /** base: where the tile folders are, e.g. /world/r4-1. */
+  /** base: where the tile folders are, e.g. /world/r6-1. */
   constructor(readonly manifest: WorldManifest, private readonly base: string, readonly projection: Projection) {
     if (manifest.cells !== CELLS || manifest.format !== MAP_FORMAT) throw new Error("This map was made for another version of the game. Reload the page.");
     this.frame = tileFrame(projection);
-    const a = projection.toWorld(manifest.detail.w, manifest.detail.n), b = projection.toWorld(manifest.detail.e, manifest.detail.s);
-    this.minX = a.x; this.minZ = a.z; this.maxX = b.x; this.maxZ = b.z;
+    const { z, y, rows } = manifest.detail, s = tileSize(this.frame, z);
+    this.minX = this.frame.x0 + Math.min(...rows.map((r) => r[0])) * s;
+    this.maxX = this.frame.x0 + (Math.max(...rows.map((r) => r[1])) + 1) * s;
+    this.minZ = this.frame.z0 + y * s;
+    this.maxZ = this.minZ + rows.length * s;
     this.group.name = "terrain";
   }
 
@@ -220,8 +223,11 @@ export class StreamedWorld implements Landscape, TerrainView {
     return 0;
   }
 
+  /** Inside the full-detail area, which follows the border, and at least margin from its edge (corners count as straight edges). */
   inBounds(x: number, z: number, margin = 0): boolean {
-    return x > this.minX + margin && x < this.maxX - margin && z > this.minZ + margin && z < this.maxZ - margin;
+    const d = this.manifest.detail, s = tileSize(this.frame, d.z);
+    const has = (px: number, pz: number) => hasFile(this.manifest, d.z, Math.floor((px - this.frame.x0) / s), Math.floor((pz - this.frame.z0) / s));
+    return has(x, z) && (!margin || (has(x - margin, z) && has(x + margin, z) && has(x, z - margin) && has(x, z + margin)));
   }
 
   // ---------------------------------------------------------------- streaming

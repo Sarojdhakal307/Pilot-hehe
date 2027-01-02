@@ -1124,8 +1124,8 @@ Planned for about 5 players at once, so the map data is served from the existing
 | R2 | Streamed terrain for Kathmandu, Lukla and Everest. Checkpoint: must run well on a real phone | Built; **phone check still open** |
 | R3 | Kathmandu and Lukla airports with real lengths and slopes; landing on slopes | ✅ |
 | R4 | Land cover, rivers, roads and buildings | ✅ |
-| R5 | Simulated air traffic; multiplayer in the real world | Built; waiting for review |
-| R6 | All of Nepal and the other main airports | ⏳ |
+| R5 | Simulated air traffic; multiplayer in the real world | ✅ |
+| R6 | All of Nepal and the other main airports | Built; **frame rate still to be measured** |
 | R7 | Optional: live aircraft, real weather, a short-runway plane for Lukla | ⏳ |
 
 ### R1: foundations ✅
@@ -1229,6 +1229,30 @@ Limits:
 - Nothing collides with the traffic, and it doesn't react to you: it can land on a runway you are standing on.
 - Traffic has no sound.
 - Back seats, formation, voice and reconnecting use the same code as the classic world and were not tried by hand in the real one.
+
+### R6: all of Nepal (built; frame rate still to be measured)
+
+- **Map:** full detail for every zoom-11 tile within 8 km of Nepal: 694 tiles of 17 × 17 km instead of 78. The manifest lists the first and last tile of each row, so the area follows the border instead of a rectangle, and so does the "turn back" warning.
+- **Airports:** 14 more, 16 in all: Dhangadhi, Surkhet, Nepalgunj, Simikot, Jumla, Lumbini, Jomsom, Pokhara (the new airport), Bharatpur, Simara, Janakpur, Tumlingtar, Biratnagar and Bhadrapur. Ends and lengths come from OpenStreetMap (Lumbini's from OurAirports), heights from the map's elevation data. Widths are the published ones where known.
+- **Starts:** the real world offers every airport, alone and in rooms, and keeps its own choice. The classic world keeps its four; a room there can't be set to an airport it doesn't have.
+- **Building the map:** seven strips, each in its own process, because the whole country doesn't fit in memory at once. About 22 minutes one strip at a time, with up to 1.15 GB of memory.
+- **Mountains:** all ten himals are there, raised to their published heights, and Machapuchare.
+
+| Check | Target | Measured |
+|---|---|---|
+| Map files | ≤ 350 MB | 279.7 MB in 15,414 files (41.3 MB before) |
+| The area the old map covered | unchanged | all 1,646 files compared are byte for byte the same |
+| Runways against the elevation data | within 5 m | within 2.7 m |
+| Take-off, all four jets, all 14 new runways (simulated) | no crash, within the runway | passed |
+| Classic world | unchanged | heights and flight identical |
+| Frame rate, download for the first view | as R4 | **not measured**: the laptop was on a nearly empty battery, which slowed the classic world to 15 fps as well |
+| Real phone; landing by hand at the new airports | works | **not tested** |
+
+Limits:
+
+- Simulated traffic still flies only between Kathmandu, Lukla and Everest Base Camp, and overhead.
+- Lengths are up to 3% too long in the far north, because of the map projection.
+- The border line on the map is approximate.
 
 ---
 

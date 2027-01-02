@@ -19,6 +19,8 @@ export interface TerrainQuality {
   split: number;
   /** Streamed world: how far buildings are drawn (m), and the share of them kept up close. */
   buildings: { range: number; share: number };
+  /** Streamed world: the same for trees. */
+  woods: { range: number; share: number };
 }
 
 interface Chunk {

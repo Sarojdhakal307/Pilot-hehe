@@ -82,6 +82,8 @@ void main() {
       col = mix(col, mix(vec3(0.09, 0.1, 0.115), vec3(0.2, 0.19, 0.17), step(0.75, id)), glass * 0.9);
       lit = glass * step(0.55, id);
     }
+    // windows too small to draw: the lit ones together
+    lit += (1.0 - near) * (1.0 - blank) * step(0.35, fract(k * 17.3)) * 0.12;
     // dust and damp toward the street
     col *= mix(0.72, 1.0, smoothstep(0.0, 5.0, vWall.y));
   }

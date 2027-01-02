@@ -1130,6 +1130,7 @@ Planned for about 5 players at once, so the map data is served from the existing
 | V1 | Realistic light, sky, clouds, ground and buildings | ✅ |
 | V2 | Kathmandu airport: taxiways, aprons, terminals, hangars, tower | ✅ |
 | V3 | Satellite ground colour for the Kathmandu Valley | ✅ |
+| V4 | Real woods, and the valley's missing houses | ✅ |
 
 ### R1: foundations ✅
 
@@ -1348,7 +1349,27 @@ The uncapped runs vary more than the picture costs, so read them as "no measurab
 
 Limits: 10 m pixels look soft from low height, and trees and houses don't always stand where the picture shows them. It shows autumn in every season. Hills keep a little of the real sun's shading.
 
-Next: V4 trees and houses in the gaps, V5 the rest of Nepal.
+### V4: woods and the missing houses ✅
+
+Real Nepal only. No map rebuild or upload.
+
+- Houses: the map files keep 5,000 buildings per 2 km tile, which left gaps in the city. `scripts/build-houses.mjs` writes the other 140,671 mapped buildings of the valley to `public/terrain/houses-v1/` (31 files, 0.9 MB in all). High and above download them tile by tile and draw them to 60% of the buildings' range.
+- Trees: `plantWoods` (tile worker) fills mapped forest with about one tree per 120 m², and puts groves on open ground and a few trees between houses. They stay off roads, water, roofs, runways and the airfield, and end at about 4,000 m.
+- `TreeLook` draws them in blocks of about 540 m. They thin out with distance and grow in one by one, so nothing pops. Broadleaf and conifer share one 26-triangle shape.
+- Range (share of trees drawn): low 900 m (40%), medium 1.4 km (70%), high 2.4 km, ultra 3.2 km, cinematic 4.2 km.
+- At night, distant house walls keep their window light, and far roofs are dimmer.
+
+| Check (same laptop, 1280×720, High unless noted) | Measured |
+|---|---|
+| Out of Kathmandu for 20 s, capped at 60 | 60 fps, 99% of frames within 17 ms |
+| Out of Kathmandu, uncapped (V3: 101 to 105 fps) | 89 fps |
+| The same on Low (V3: 198 fps) | 191 fps |
+| Still views, uncapped, development build: city centre, forest edge, Lukla | 79, 100, 89 fps |
+| Real phone | **not tested** |
+
+Limits: the map knows where forest is, not single trees, so each tree's place, size and kind is made up (the same for every player). Trees cast no shadows, and you can fly through them. Most building heights are still estimates. Low and medium don't get the extra houses.
+
+Next: V5 the rest of Nepal.
 
 ---
 

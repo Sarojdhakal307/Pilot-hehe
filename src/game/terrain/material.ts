@@ -420,7 +420,7 @@ void main() {
 #ifdef STREAMED
   // street lights between the buildings; past them, the whole town as a patchy glow (far speckles average out to nothing)
   float farTown = smoothstep(1500.0, 4500.0, camDist);
-  lights = mix(lights * 0.45, urban * uNight * (0.035 + 0.2 * smoothstep(0.45, 0.8, nB.a) + 0.5 * built * step(0.6, fract(roofs.g * 17.3))), farTown);
+  lights = mix(lights * 0.45, urban * uNight * (0.035 + 0.2 * smoothstep(0.45, 0.8, nB.a) + 0.28 * built * step(0.6, fract(roofs.g * 17.3))), farTown);
 #endif
   c += vec3(1.0, 0.62, 0.28) * lights * 1.6;
 #ifdef STREAMED

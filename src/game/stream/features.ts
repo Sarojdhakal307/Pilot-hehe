@@ -158,6 +158,13 @@ const WIDEST = 95;
 /** Buildings of one tile: [x, y, z, angle] from its north-west corner (y: lowest ground under it), and [width, depth, height] in metres with a colour number. */
 export interface Buildings { at: Float32Array; size: Float32Array }
 
+/** Two lists as one, the first list's buildings first. */
+export function joinBuildings(a: Buildings | null, b: Buildings | null): Buildings | null {
+  if (!a || !b) return a ?? b;
+  const join = (p: Float32Array, q: Float32Array) => { const out = new Float32Array(p.length + q.length); out.set(p); out.set(q, p.length); return out; };
+  return { at: join(a.at, b.at), size: join(a.size, b.size) };
+}
+
 /** heights and classes: the tile's; size: its side in metres. Heights the map doesn't know are estimated from the surroundings. */
 export function placeBuildings(buf: Uint8Array, f: Features, quarter: number, heights: Float32Array, classes: Uint8Array, size: number): Buildings | null {
   if (f.rest >= buf.length) return null;

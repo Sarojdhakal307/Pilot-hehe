@@ -88,16 +88,20 @@ export function encodeFeatures(lines, polys, x, y, side, metres, out) {
   for (const [kind, rings] of areas) { out.push(kind); varint(out, rings.length); rings.forEach(put); }
 }
 
-/** Buildings of one zoom-14 tile, seven bytes each, the most visible first. b: [x, y, w, d, angle, height] in tile units and metres. */
-export function encodeBuildings(list, metres, out) {
+/**
+ * Buildings of one zoom-14 tile, seven bytes each, the most visible first. b: [x, y, w, d, angle, height] in tile units and metres.
+ * from, to: which part of that order. Returns how many were written.
+ */
+export function encodeBuildings(list, metres, out, from = 0, to = MAX_BUILDINGS) {
   const hash = (b) => (Math.sin(b[0] * 127.1 + b[1] * 311.7) * 43758.5453) % 1;
   const size = (b) => b[2] * b[3] * metres * metres;
   const rank = new Map(list.map((b) => [b, size(b) > 500 ? size(b) : Math.abs(hash(b)) * 400 + (size(b) < 20 ? -400 : 0)]));
-  const top = list.filter((b) => size(b) >= 12).sort((a, b) => rank.get(b) - rank.get(a)).slice(0, MAX_BUILDINGS);
+  const top = list.filter((b) => size(b) >= 12).sort((a, b) => rank.get(b) - rank.get(a)).slice(from, to);
   varint(out, top.length);
   for (const b of top) {
     const x = Math.min(4095, Math.floor((b[0] % 1) * 4096)), y = Math.min(4095, Math.floor((b[1] % 1) * 4096));
     const len = (v) => Math.min(255, Math.max(1, Math.round(Math.sqrt(v * metres) * 15)));
     out.push(x & 255, (x >> 8) | ((y & 15) << 4), y >> 4, len(b[2]), len(b[3]), Math.round((((b[4] % Math.PI) + Math.PI) % Math.PI) / Math.PI * 255), Math.min(255, Math.round(b[5] * 2)));
   }
+  return top.length;
 }

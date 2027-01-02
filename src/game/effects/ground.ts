@@ -41,11 +41,10 @@ export class Trees {
   private version = -1;
   private mat = new THREE.MeshLambertMaterial({ vertexColors: true });
 
-  /** dark: the real world's woods, which are darker than the classic world's. */
-  constructor(private capacity: number, dark = false) {
+  constructor(private capacity: number) {
     const trunk = () => colorize(new THREE.CylinderGeometry(0.5, 0.7, 4, 5).translate(0, 2, 0), new THREE.Color(0.25, 0.17, 0.1));
-    const broadGeo = merge([trunk(), colorize(new THREE.IcosahedronGeometry(5.5, 0).scale(1, 0.9, 1).translate(0, 8, 0), dark ? new THREE.Color(0.07, 0.1, 0.042) : new THREE.Color(0.13, 0.27, 0.08))]);
-    const conGeo = merge([trunk(), colorize(new THREE.ConeGeometry(4, 15, 6).translate(0, 10, 0), dark ? new THREE.Color(0.045, 0.075, 0.045) : new THREE.Color(0.08, 0.2, 0.09))]);
+    const broadGeo = merge([trunk(), colorize(new THREE.IcosahedronGeometry(5.5, 0).scale(1, 0.9, 1).translate(0, 8, 0), new THREE.Color(0.13, 0.27, 0.08))]);
+    const conGeo = merge([trunk(), colorize(new THREE.ConeGeometry(4, 15, 6).translate(0, 10, 0), new THREE.Color(0.08, 0.2, 0.09))]);
     this.broad = new THREE.InstancedMesh(broadGeo, this.mat, capacity);
     this.conifer = new THREE.InstancedMesh(conGeo, this.mat, capacity);
     for (const m of [this.broad, this.conifer]) {

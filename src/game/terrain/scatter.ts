@@ -1,4 +1,4 @@
-// Deterministic tree placement, shared by the classic chunk worker and the streamed tile worker.
+// Deterministic tree placement of the classic world.
 import { hash2, valueNoise } from "../core/math";
 import { TREE_STRIDE } from "./protocol";
 
@@ -8,8 +8,6 @@ export interface TreeGround {
   heightAt(x: number, z: number): number;
   waterAt(x: number, z: number): number;
   flatness(x: number, z: number): number;
-  /** Share of forest (0..1) where the map knows it; without it trees follow height and noise. */
-  forest?(x: number, z: number): number;
 }
 
 /** cities: discs (x, z, radius) kept clear of trees. */
@@ -18,13 +16,6 @@ export function placeTrees(f: TreeGround, cities: Float32Array, ox: number, oz: 
   const cells = Math.floor(size / spacing);
   const out = new Float32Array(budget * TREE_STRIDE);
   let count = 0;
-  // mapped forest is dense: thin it evenly, or the budget would run out before the far side of the tile
-  let thin = 1;
-  if (f.forest) {
-    let sum = 0;
-    for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) sum += f.forest(ox + ((i + 0.5) / 16) * size, oz + ((j + 0.5) / 16) * size);
-    thin = Math.min(0.9, (budget * 0.95) / Math.max(1, (sum / 256) * cells * cells));
-  }
   for (let j = 0; j < cells && count < budget; j++) {
     for (let i = 0; i < cells && count < budget; i++) {
       const gx = Math.floor(ox / spacing) + i, gz = Math.floor(oz / spacing) + j;
@@ -34,8 +25,8 @@ export function placeTrees(f: TreeGround, cities: Float32Array, ox: number, oz: 
       if (h < 120 || h > 4100) continue;
       // forest density: patchy noise, peaks in the mid-hills, thinner in the farmed terai
       const patch = valueNoise(x / 1600, z / 1600) * 0.5 + 0.5;
-      let dens = f.forest ? f.forest(x, z) * thin : h < 600 ? 0.25 : h < 3200 ? 0.85 : 0.85 * (1 - (h - 3200) / 900);
-      if (!f.forest) dens *= patch * patch * 1.6;
+      let dens = h < 600 ? 0.25 : h < 3200 ? 0.85 : 0.85 * (1 - (h - 3200) / 900);
+      dens *= patch * patch * 1.6;
       if (r3 > dens) continue;
       if (f.waterAt(x, z) > 0.12) continue;
       if (f.flatness(x, z) > 0) continue;

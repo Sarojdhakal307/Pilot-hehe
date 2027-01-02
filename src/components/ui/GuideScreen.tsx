@@ -114,6 +114,8 @@ export function GuideScreen({ settings, stats, isTouch, onBack }: { settings: Se
             Elevation data: Terrain Tiles on AWS by Mapzen/Tilezen, derived from SRTM and other public sources
             (<a className="underline" href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noreferrer">attribution</a>).
             Real Nepal preview: produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+            {" "}Land cover © ESA WorldCover project 2021, contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium (<a className="underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a>).
+            {" "}Rivers, roads and buildings © <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap contributors</a> (ODbL).
             Border outline is approximate and for orientation only.
           </li>
         </ul>

@@ -19,7 +19,15 @@ export interface TerrainUniforms {
 }
 
 const VERT = /* glsl */ `
+#ifdef STREAMED
+attribute vec4 shade; // open sky, sunlight, permanent snow, water
+attribute vec4 cover; // forest, crops, built-up, bare
+varying vec4 vCover;
+varying vec2 vIceWater;
+varying vec2 vTile;
+#else
 attribute vec2 shade;
+#endif
 uniform vec4 uCities[${MAX_CITIES}];
 varying vec3 vWorld;
 varying vec3 vNormal;
@@ -44,6 +52,13 @@ void main() {
 #endif
   vWorld = wp.xyz;
   vNormal = normal;
+#ifdef STREAMED
+  vShade = shade.xy;
+  vIceWater = shade.zw;
+  vCover = cover;
+  vTile = position.xz;
+  vUrban = cover.z;
+#else
   vShade = shade;
   float u = 0.0;
   for (int i = 0; i < ${MAX_CITIES}; i++) {
@@ -52,6 +67,7 @@ void main() {
     u = max(u, 1.0 - smoothstep(c.z * 0.35, c.z, d));
   }
   vUrban = u;
+#endif
 #ifdef STREAMED
   // modelViewMatrix is computed in double precision, so ground far from the world origin doesn't jitter;
   // the earth's curve lowers distant ground
@@ -85,6 +101,12 @@ varying vec3 vWorld;
 varying vec3 vNormal;
 varying vec2 vShade;
 varying float vUrban;
+#ifdef STREAMED
+uniform sampler2D uMask;
+varying vec4 vCover;
+varying vec2 vIceWater;
+varying vec2 vTile;
+#endif
 ${FOG_GLSL}
 
 void main() {
@@ -136,6 +158,19 @@ void main() {
   vec3 cSnow = vec3(0.93, 0.95, 1.0);
   vec3 cGravel = mix(vec3(0.52, 0.50, 0.46), vec3(0.62, 0.60, 0.56), nFine);
 
+#ifdef STREAMED
+  // mapped land cover, with the edges between classes broken up
+  vec4 land = smoothstep(vec4(0.3), vec4(0.7), vCover + (nB.g * 0.6 + nFine * 0.4 - 0.5) * 0.5);
+  float forest = land.x;
+  cForest *= 1.22; // real hillsides are wooded for miles: keep the shaded ones readable
+  vec3 cGrass = mix(vec3(0.24, 0.31, 0.11), vec3(0.37, 0.38, 0.18), n2);
+  vec3 col = mix(cGrass, cAlpine, smoothstep(2900.0, 4000.0, hj));
+  col = mix(col, cArid, north * smoothstep(3200.0, 4200.0, hj));
+  col = mix(col, mix(cField, cTerrace, smoothstep(0.03, 0.14, slope)), land.y);
+  col = mix(col, mix(cGravel * 0.85, cRock, smoothstep(0.1, 0.35, slope)), land.w);
+  col = mix(col, cRock, smoothstep(0.38, 0.66, slope + (n3 - 0.5) * 0.25) * smoothstep(1500.0, 3200.0, hj));
+  col = mix(col, cForest * mix(vec3(1.0), vec3(0.72, 0.8, 0.9), smoothstep(2500.0, 3300.0, hj)), forest * (1.0 - smoothstep(0.7, 0.95, slope)));
+#else
   vec3 col = cField;
   col = mix(col, cForest, smoothstep(180.0, 650.0, hj) * (0.55 + 0.45 * n1));
   float terr = smoothstep(450.0, 800.0, hj) * (1.0 - smoothstep(1900.0, 2600.0, hj)) * (1.0 - smoothstep(0.07, 0.28, slope));
@@ -144,22 +179,50 @@ void main() {
   col = mix(col, cArid, north * smoothstep(2600.0, 3700.0, hj));
   col = mix(col, cRock, smoothstep(0.32, 0.6, slope + (n3 - 0.5) * 0.25) * smoothstep(1200.0, 3200.0, hj));
   col = mix(col, cRock, smoothstep(4700.0, 5300.0, hj) * (1.0 - north * 0.6));
+#endif
 
   float snowLine = uSnowLine + north * 800.0 + (n2 - 0.5) * 450.0;
   float snow = smoothstep(snowLine - 160.0, snowLine + 160.0, hj) * (1.0 - smoothstep(0.5, 0.74, slope + (nFine - 0.5) * 0.15));
   snow = max(snow, uSnowCover * smoothstep(1700.0, 2900.0, hj) * (1.0 - smoothstep(0.35, 0.6, slope)));
+#ifdef STREAMED
+  snow = max(snow * (1.0 - forest * 0.8), smoothstep(0.35, 0.65, vIceWater.x + (n3 - 0.5) * 0.3)); // glaciers
+#endif
   col = mix(col, cSnow, snow);
 
+#ifdef STREAMED
+  // clamped: antialiased triangle edges read past the vertex values, and a negative colour turns black
+  float urban = clamp(vUrban, 0.0, 1.0) * (0.65 + 0.35 * nFine) * (1.0 - snow);
+  // past the range where buildings are drawn, the ground takes the colour of roofs, walls and the gaps between them
+  vec3 cTown = mix(vec3(0.34, 0.31, 0.29), vec3(0.60, 0.56, 0.52), texture2D(uNoise, p / 90.0).a);
+  cTown = mix(cTown, vec3(0.50, 0.33, 0.25), smoothstep(0.5, 0.8, n3) * 0.5);
+  cTown = mix(mix(vec3(0.46, 0.43, 0.38), vec3(0.58, 0.54, 0.48), nFine), cTown, smoothstep(1500.0, 4000.0, camDist));
+  col = mix(col, cTown, min(1.0, urban * 1.15));
+#else
   float urban = vUrban * (0.65 + 0.35 * nFine) * (1.0 - snow);
   col = mix(col, mix(vec3(0.48, 0.45, 0.41), vec3(0.64, 0.6, 0.54), nFine), urban * 0.8);
+#endif
 
   // water mask: rivers (strength 0.16..0.94) and lakes (1.0)
+#ifdef STREAMED
+  // distances to the nearest bank and road edge: half is the edge itself
+  vec2 mask = texture2D(uMask, vTile).rg;
+  float wm = max(mask.r > 0.0 ? clamp(0.39 + (mask.r - 0.5) * 1.25, 0.0, 1.0) : 0.0, smoothstep(0.4, 0.95, vIceWater.y) * 0.72);
+  float aa = clamp(fwidth(mask.g), 0.02, 0.5);
+  float road = smoothstep(0.5 - aa, 0.5 + aa, mask.g) * (1.0 - smoothstep(9000.0, 15000.0, camDist));
+#else
   vec2 wuv = (p - uWaterXf.xy) * uWaterXf.zw;
   float wm = texture2D(uWater, wuv).r;
+#endif
   float gravel = smoothstep(0.2, 0.32, wm) * (1.0 - smoothstep(1800.0, 3200.0, h)) * (1.0 - snow) * (1.0 - smoothstep(0.15, 0.35, slope));
   col = mix(col, cGravel, gravel * 0.75);
   // water only lies on near-flat ground: the coarse mask must not paint lakes up the banks
+#ifdef STREAMED
+  // mapped water stays water in a steep gorge; roads cross it on bridges
+  float water = smoothstep(0.34, 0.44, wm) * (1.0 - snow * 0.8) * (1.0 - smoothstep(0.45, 0.7, slope)) * (1.0 - road);
+  col = mix(col, vec3(0.37, 0.355, 0.335) * (0.88 + 0.24 * nFine), road * (1.0 - snow * 0.7));
+#else
   float water = smoothstep(0.34, 0.44, wm) * (1.0 - snow * 0.8) * (1.0 - smoothstep(0.12, 0.3, slope));
+#endif
 
   // the palette above is authored in display-ish values; move it towards linear albedo so
   // lit slopes keep their saturation through ACES instead of washing out to pastel
@@ -169,6 +232,10 @@ void main() {
   // a chunk whose shading hasn't been baked yet has zeros here: light it plainly instead of black
   bool baked = vShade.x > 0.0;
   float ao = baked ? vShade.x : 0.85, vis = baked ? vShade.y : 1.0;
+#ifdef STREAMED
+  ao = min(ao, 1.0);
+  vis = clamp(vis, 0.0, 1.0);
+#endif
   vec3 viewDir = normalize(vWorld - cameraPosition);
 
   // soft jet shadow cast along the sun direction
@@ -244,6 +311,11 @@ void main() {
 
   // city glow at night: warm speckles over urban ground
   float lights = urban * uNight * smoothstep(0.55, 0.9, texture2D(uNoise, p / 55.0).a * 0.5 + nFine * 0.6);
+#ifdef STREAMED
+  // street lights between the buildings; past them, the whole town as a patchy glow (far speckles average out to nothing)
+  float farTown = smoothstep(1500.0, 4500.0, camDist);
+  lights = mix(lights * 0.45, urban * uNight * (0.05 + 0.3 * smoothstep(0.45, 0.8, nB.a)), farTown);
+#endif
   c += vec3(1.0, 0.62, 0.28) * lights * 1.6;
 
   c = applyFog(c, vWorld);
@@ -273,13 +345,15 @@ export const EARTH_CURVE = 1 / (2 * 6371000 * (7 / 6));
 
 /** The streamed world's material: the same look, with level blending and the earth's curve in the vertex shader. */
 export function createStreamedMaterial(env: Environment, noise: THREE.Texture) {
-  // rivers and lakes arrive with the land cover data; until then the whole world is dry
+  // water comes from each tile's own picture (uMask); the classic water map stays empty
   const dry = new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat, THREE.UnsignedByteType);
   dry.needsUpdate = true;
+  const blank = new THREE.DataTexture(new Uint8Array(2), 1, 1, THREE.RGFormat, THREE.UnsignedByteType);
+  blank.needsUpdate = true;
   const local = localUniforms(dry, noise, new THREE.Vector4(0, 0, 0, 0));
-  const stream = { uSplit: { value: 1.5 }, uAlt: { value: 0 }, uCurve: { value: EARTH_CURVE } };
+  const stream = { uSplit: { value: 1.5 }, uAlt: { value: 0 }, uCurve: { value: EARTH_CURVE }, uMask: { value: blank as THREE.Texture } };
   const material = new THREE.ShaderMaterial({ uniforms: { ...env.uniforms, ...local, ...stream }, vertexShader: VERT, fragmentShader: FRAG, defines: { STREAMED: 1 } });
-  return { material, uniforms: local, stream, waterTex: dry };
+  return { material, uniforms: local, stream, waterTex: dry, blank };
 }
 
 export function createTerrainMaterials(env: Environment, header: TerrainHeader, water: Uint8Array, noise: THREE.Texture) {

@@ -3,8 +3,10 @@ import type { MapContact } from "@/game/types";
 
 const FRIEND = "#5fb8ff", ENEMY = "#ff4a3d", LEADER = "#ff2bd6", MISSILE = "#ffa31a";
 
+const TRAFFIC = "#b9d3e4";
+
 function contactColor(c: MapContact): string {
-  return c.kind === "friend" ? FRIEND : c.kind === "leader" ? LEADER : c.kind === "missile" || c.kind === "threat" ? MISSILE : ENEMY;
+  return c.kind === "traffic" ? TRAFFIC : c.kind === "friend" ? FRIEND : c.kind === "leader" ? LEADER : c.kind === "missile" || c.kind === "threat" ? MISSILE : ENEMY;
 }
 
 /** A small arrowhead pointing along `rot` (radians, 0 = up the screen). */
@@ -100,14 +102,14 @@ export function drawMinimap(
       continue;
     }
     if (d > R - 9) {
-      if (c.kind === "friend") continue;
+      if (c.kind === "friend" || c.kind === "traffic") continue;
       // chevron on the rim, pointing out toward the enemy
       sx *= (R - 9) / d;
       sy *= (R - 9) / d;
       arrow(ctx, cx + sx, cy + sy, Math.atan2(sx, -sy), c.kind === "leader" ? 7 : 5.5, col);
       continue;
     }
-    arrow(ctx, cx + sx, cy + sy, c.heading - hr, c.kind === "leader" ? 7 : 5.5, col);
+    arrow(ctx, cx + sx, cy + sy, c.heading - hr, c.kind === "leader" ? 7 : c.kind === "traffic" ? 4 : 5.5, col);
   }
   // north marker
   const nx = cx + Math.sin(-hr) * (R - 9), ny = cy - Math.cos(-hr) * (R - 9);
@@ -191,7 +193,7 @@ export function drawBigMap(
       ctx.fill();
       continue;
     }
-    arrow(ctx, a, b, c.heading, c.kind === "leader" ? 9 : 7, col);
+    arrow(ctx, a, b, c.heading, c.kind === "leader" ? 9 : c.kind === "traffic" ? 5 : 7, col);
     if (c.id < 100 || c.kind === "leader") {
       const tw = ctx.measureText(c.name).width;
       ctx.fillStyle = "rgba(0,0,0,0.6)";

@@ -4,8 +4,11 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { REAL_PROJECTION, WORLDS } from "../src/game/geo/worlds";
 import { CELLS, SIDE, decodeTiles, hasFile, sampleTile, tileDistance, tileFrame, tileKey, tileSize, type WorldManifest } from "../src/game/stream/tiles";
+import { decodeCover, decodeFeatures, drawMask, placeBuildings, splitFile } from "../src/game/stream/features";
 import { TILE_VERTICES, buildTile } from "../src/game/stream/build";
 import type { PlacedTile } from "../src/game/stream/protocol";
+// @ts-expect-error plain JavaScript, shared with the map build script
+import { encodeBuildings, encodeCover, encodeFeatures } from "../scripts/world/encode.mjs";
 import { worldFile } from "../src/server/world";
 
 /** The format's encoder, written from its description, to check the decoder against. */
@@ -86,6 +89,50 @@ describe("tile meshes", () => {
   });
 });
 
+describe("what lies on the ground", () => {
+  // one file with a river down the middle, a road across, a square lake with an island, and two buildings
+  const out: number[] = [];
+  const line = (kind: number, width: number, pts: number[][]) => ({ kind, width, pts, box: [0, 0, 2, 2] });
+  const ring = (a: number, b: number) => [[a, a], [b, a], [b, b], [a, b], [a, a]];
+  const M = 2164;
+  encodeFeatures([line(4, 40, [[0.5, 0], [0.5, 2]]), line(0, 0, [[0, 0.25], [2, 0.25]])], [{ kind: 0, rings: [ring(1.2, 1.8), ring(1.4, 1.6)], box: [1.2, 1.2, 1.8, 1.8] }], 0, 0, 2, M, out);
+  encodeBuildings([[0.25, 0.75, 20 / M, 10 / M, 0.5, 12]], M, out);
+  for (let k = 0; k < 2; k++) encodeBuildings([], M, out);
+  encodeBuildings([[1.5, 1.5, 120 / M, 60 / M, 0, 0]], M, out);
+  const buf = Uint8Array.from(out), f = decodeFeatures(buf), N = 256;
+  const px = (m: Uint8Array, u: number, v: number, c: number) => m[(Math.floor(v * N) * N + Math.floor(u * N)) * 2 + c];
+
+  it("keeps land classes through the file", () => {
+    const cls = Uint8Array.from({ length: 65 * 65 * 4 }, (_, i) => Math.floor(i / 50) % 7), enc: number[] = [];
+    encodeCover(cls, enc);
+    expect(decodeCover(Uint8Array.from(enc)).flatMap((t) => Array.from(t))).toEqual(Array.from(cls));
+    expect(() => decodeCover(Uint8Array.from(enc.slice(1)))).toThrow();
+  });
+  it("draws rivers, roads, and lakes with their islands", () => {
+    const nw = drawMask(f, 0, N, M)!, se = drawMask(f, 3, N, M)!;
+    expect(px(nw, 0.5, 0.6, 0)).toBeGreaterThan(200); // river
+    expect(px(nw, 0.3, 0.6, 0)).toBe(0);
+    expect(px(nw, 0.1, 0.25, 1)).toBeGreaterThan(127); // road
+    expect(px(nw, 0.1, 0.35, 1)).toBe(0);
+    expect(px(se, 0.3, 0.5, 0)).toBe(255); // lake
+    expect(px(se, 0.5, 0.5, 0)).toBe(0); // its island
+    expect(drawMask(decodeFeatures(Uint8Array.from([0, 0])), 0, N, M)).toBeNull();
+  });
+  it("puts buildings on their lowest ground, and estimates heights the map doesn't know", () => {
+    const H = new Float32Array(SIDE * SIDE).map((_, i) => 1000 + (i % SIDE) * 10), cls = new Uint8Array(65 * 65).fill(3);
+    const a = placeBuildings(buf, f, 0, H, cls, M)!, b = placeBuildings(buf, f, 3, H, cls, M)!;
+    expect(a.at[0]).toBeCloseTo(0.25 * M, -1);
+    expect(a.at[2]).toBeCloseTo(0.75 * M, -1);
+    expect(a.at[1]).toBeLessThan(sampleTile(H, 16, 48));
+    expect(a.size[0]).toBeCloseTo(20, 0);
+    expect(a.size[2]).toBe(12);
+    expect(b.size[0]).toBeCloseTo(120, -1);
+    expect(b.size[2]).toBeGreaterThan(3);
+    expect(placeBuildings(buf, f, 1, H, cls, M)).toBeNull();
+    expect(() => placeBuildings(buf.subarray(0, buf.length - 3), f, 3, H, cls, M)).toThrow();
+  });
+});
+
 describe("map files on the server", () => {
   it("serve the manifest and tiles, and nothing outside the folder", () => {
     expect(worldFile("/world/r2-1/manifest.json?x=1")).toBe("r2-1/manifest.json");
@@ -104,7 +151,7 @@ describe.skipIf(!fs.existsSync(path.join(dir, "manifest.json")))("the built map"
   const at = (lon: number, lat: number, z: number) => {
     const w = REAL_PROJECTION.toWorld(lon, lat), s = tileSize(f, z), u = (w.x - f.x0) / s, v = (w.z - f.z0) / s, x = Math.floor(u), y = Math.floor(v);
     const file = zlib.gunzipSync(fs.readFileSync(path.join(dir, `${z - 1}/${x >> 1}/${y >> 1}.bin`)));
-    return sampleTile(decodeTiles(file, m.quantum[z])[(x & 1) + 2 * (y & 1)], (u - x) * CELLS, (v - y) * CELLS);
+    return sampleTile(decodeTiles(splitFile(file).heights, m.quantum[z])[(x & 1) + 2 * (y & 1)], (u - x) * CELLS, (v - y) * CELLS);
   };
   it("has every file its manifest lists", () => {
     for (const [z, [x0, y0, x1, y1]] of Object.entries(m.files)) for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {

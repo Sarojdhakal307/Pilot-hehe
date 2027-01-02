@@ -10,6 +10,9 @@ import { HeightField, applyFlatZones } from "./terrain/heightfield";
 import type { Landscape } from "./terrain/surface";
 import type { TerrainView } from "./terrain/view";
 import { StreamedWorld } from "./stream/streamed";
+import { BuildingLook } from "./stream/buildings";
+import { realRunways } from "./world/runway";
+import type { JetSpec } from "./physics/aero";
 import { REAL_PROJECTION, type WorldProfile } from "./geo/worlds";
 import { TerrainSystem } from "./terrain/chunks";
 import { createStreamedMaterial, createTerrainMaterials, EARTH_CURVE, MAX_CITIES, type TerrainUniforms } from "./terrain/material";
@@ -20,7 +23,7 @@ import { Sky } from "./effects/sky";
 import { Clouds, SnowPlumes, createPuffTexture } from "./effects/clouds";
 import { Explosion, Snowfall, SpeedLines } from "./effects/particles";
 import { Trail } from "./effects/trails";
-import { Trees, CityLights, Runways, Beacons } from "./effects/ground";
+import { Trees, CityLights, BrakeChute, Runways, Beacons } from "./effects/ground";
 import { PostFX, type PhotoPass } from "./effects/postfx";
 import { Aircraft } from "./physics/flight";
 import { airDensity, msToKmh, speedOfSound } from "./physics/aero";
@@ -39,6 +42,7 @@ import { runwaysWorld, runwayZones, crestLine, headingVector, type RunwayWorld }
 import { Gates } from "./race/gates";
 import { COURSES, RaceTracker, buildCourse, gateIndexFor, gridSlot, respawnPoint, type BuiltCourse, type CourseId } from "./race/courses";
 import { RemotePlayers } from "./net/remotes";
+import { Fleet } from "./traffic/fleet";
 import { GhostRecorder, ghostPose, type GhostData, type GhostPose } from "./race/ghost";
 import { TAPE_HZ, TapeRecorder, tapePose, tapeDuration, emptyPose, TF_AB, TF_GEAR, TF_GROUND, type Tape, type TapeEvent } from "./replay/tape";
 import type { ReplayCam } from "./camera/cameraRig";
@@ -245,6 +249,9 @@ export class Engine {
   private terrainUniforms: TerrainUniforms | null = null;
   /** How fast distant ground drops away (the real world is round; the classic one is flat). */
   private curve = 0;
+  /** Simulated air traffic (real world only), and its clock when flying alone (ms). */
+  private fleet: Fleet | null = null;
+  private soloClock = Date.now();
   private disposables: Array<{ dispose(): void }> = [];
   private sky!: Sky;
   private clouds!: Clouds;
@@ -260,6 +267,7 @@ export class Engine {
   private trees!: Trees;
   private cityLights: CityLights | null = null;
   private runwayFx: Runways | null = null;
+  private chuteFx: BrakeChute | null = null;
   private beacons: Beacons | null = null;
   private post: PostFX | null = null;
   /** A post-processing pipeline whose shaders are still compiling (see switchPost). */
@@ -490,7 +498,7 @@ export class Engine {
     this.buildWorld(hf, cities);
   }
 
-  /** Nepal at true scale: tiles streamed around the camera. It has no runways yet (phase R3), so flights start in the air. */
+  /** Nepal at true scale: tiles streamed around the camera. */
   private async loadReal(): Promise<void> {
     const world = await StreamedWorld.open(this.opts.world.terrainUrl, REAL_PROJECTION, this.abort.signal);
     if (this.disposed) return;
@@ -498,16 +506,18 @@ export class Engine {
     this.env.fogScale = 0.45;
     const noise = createNoiseTexture();
     const look = createStreamedMaterial(this.env, noise);
-    this.disposables.push(noise, look.material, look.waterTex);
+    this.disposables.push(noise, look.material, look.waterTex, look.blank);
     const { cities, discs } = this.placeCities(world, look.uniforms, 1);
     this.terrain = world;
-    await world.start({ material: look.material, ...look.stream }, TIERS[this.quality.tier].terrain, discs,
+    this.runways = realRunways(REAL_PROJECTION);
+    await world.start({ material: look.material, ...look.stream, buildings: new BuildingLook(this.env, EARTH_CURVE) }, TIERS[this.quality.tier].terrain, discs, this.runways,
       (f) => this.events.emit("progress", { value: 0.02 + f * 0.6, label: "Downloading Himalayan terrain…" }));
     if (this.disposed) return;
     this.hf = world;
     this.places = PLACES.map((p) => {
       const peak = world.manifest.peaks[p.id];
-      const at = world.projection.toWorld(peak?.lon ?? p.lon, peak?.lat ?? p.lat);
+      const strip = p.id === "lukla" ? this.runways.find((r) => r.id === "lukla") : undefined;
+      const at = strip ?? world.projection.toWorld(peak?.lon ?? p.lon, peak?.lat ?? p.lat);
       return { ...p, x: at.x, y: p.height, z: at.z };
     });
     this.buildWorld(world, cities);
@@ -686,8 +696,20 @@ export class Engine {
     this.trailR = new Trail(80, 0.24, 1.5, 0xffffff, 0.03, 2.2, true);
     this.contrail = new Trail(120, 1.2, 6, 0xf4f6fa, 0.08);
     this.trees = new Trees(tier.trees);
-    this.cityLights = new CityLights(this.env, hf, cities, tier.villages);
+    // the streamed world lights its real buildings and towns instead
+    const real = this.opts.world.id === "real";
+    this.cityLights = new CityLights(this.env, hf, real ? [] : cities, real ? 0 : tier.villages);
     this.runwayFx = new Runways(this.runways);
+    this.runwayFx.curve = this.curve;
+    if (this.curve) {
+      this.chuteFx = new BrakeChute();
+      this.scene.add(this.chuteFx.group);
+      this.disposables.push(this.chuteFx);
+      this.fleet = new Fleet(hf.projection, this.runways);
+      this.fleet.curve = this.curve;
+      this.scene.add(this.fleet.group);
+      this.disposables.push(this.fleet);
+    }
     const himalPlaces = this.places.filter((p) => p.kind === "himal");
     this.plumes = new SnowPlumes(this.env, puff, himalPlaces.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
     this.beacons = new Beacons(this.places.map((p) => new THREE.Vector3(p.x, p.y + 50, p.z)));
@@ -850,9 +872,11 @@ export class Engine {
     let x = 0, z = 0, y = 0, heading = 0, speed = 0, onGround = true;
     const r = this.runways.find((rw) => rw.id === start);
     if (r) {
-      const d = headingVector(r.heading);
-      x = r.x - d.x * (r.length / 2 - 120);
-      z = r.z - d.z * (r.length / 2 - 120);
+      const at = this.lineUp(r);
+      // friends starting together line up one behind the other (the classic world keeps its one spot)
+      const queue = this.curve && this.online ? Math.max(0, this.net!.jetSlot) * (r.length < 1000 ? 18 : 40) : 0;
+      x = at.x + Math.sin(r.heading) * queue;
+      z = at.z - Math.cos(r.heading) * queue;
       heading = r.heading;
       y = hf.heightAt(x, z) + 2.3;
     } else {
@@ -900,7 +924,7 @@ export class Engine {
     this.input.flightEnabled = true;
     this.input.actionsEnabled = true;
     this.audio.unlock();
-    const where = start === "kathmandu" ? "Kathmandu runway 02" : start === "lukla" ? "Lukla runway 06" : "the air";
+    const where = r?.name ? r.name : start === "kathmandu" ? "Kathmandu runway 02" : start === "lukla" ? "Lukla runway 06" : "the air";
     this.events.emit("hint", { text: onGround ? `Cleared for take-off from ${where}. Full throttle, then pull up gently.` : "You have control. Dive low for maximum points!" });
   }
 
@@ -1591,8 +1615,14 @@ export class Engine {
     this.syncSeat();
   }
 
+  private tagList: RemoteTag[] = [];
+  /** Other players first, then the nearest simulated traffic. Reused between calls. */
   get remoteTags(): RemoteTag[] {
-    return this.remotes.tags;
+    if (!this.fleet) return this.remotes.tags;
+    const out = this.tagList;
+    out.length = 0;
+    out.push(...this.remotes.tags, ...this.fleet.tags);
+    return out;
   }
 
   private courseCache = new Map<string, BuiltCourse>();
@@ -2052,6 +2082,16 @@ export class Engine {
     const hf = this.hf!;
     const invulnerable = this.run.invulnerable(this.modeHost);
     if (this.formSlot !== null && this.formValid && !this.ac.onGround && this.formationStep()) return;
+    if (hf instanceof StreamedWorld) {
+      // parked on ground that is still loading: wait, or the jet would drop or jump when it arrives
+      if (this.ac.onGround && !hf.finestAt(this.ac.pos.x, this.ac.pos.z)) {
+        this.ac.pos.y = hf.heightAt(this.ac.pos.x, this.ac.pos.z) + this.ac.spec.gearHeight;
+        this.ac.prevPos.copy(this.ac.pos);
+        return;
+      }
+      // real runways are short: the landing flaps come with the gear, as in the Landing Challenge
+      this.ac.spec = this.ac.gearT > 0.98 ? this.flapSpec() : AIRCRAFT[this.settings.aircraft].spec;
+    }
     const sinkBefore = -this.ac.vel.y;
     const grounded = this.ac.onGround;
     const res = this.ac.step(STEP, this.input.controls, hf, invulnerable);
@@ -2070,6 +2110,13 @@ export class Engine {
       this.rig.shake(0.4);
       this.audio.touchdown(touchdownIntensity(sinkBefore));
     }
+  }
+
+  private flaps: { base: JetSpec; spec: JetSpec } | null = null;
+  private flapSpec(): JetSpec {
+    const base = AIRCRAFT[this.settings.aircraft].spec;
+    if (this.flaps?.base !== base) this.flaps = { base, spec: withFlaps(base) };
+    return this.flaps!.spec;
   }
 
   private crash(): void {
@@ -2378,7 +2425,7 @@ export class Engine {
     env.placeSun(this.renderPos);
 
     if (this.terrain instanceof StreamedWorld) {
-      if (this.state === "attract") { const at = this.airStart(this.settings.startLocation); this.terrain.prepare(at.x, at.z); }
+      if (this.state === "attract") { const r = this.runways.find((rw) => rw.id === this.settings.startLocation), at = r ? this.lineUp(r) : this.airStart(this.settings.startLocation); this.terrain.prepare(at.x, at.z); }
       else this.terrain.prepare(null);
     }
     this.terrain.update(cam.position.x, cam.position.z, cam.position.y, ac.vel.x, ac.vel.z);
@@ -2396,6 +2443,8 @@ export class Engine {
     this.snow.set(Math.max(p.snowfall, cw?.snow ?? 0), this.viewport.h);
     this.cityLights?.update(this.viewport.h * this.renderer.getPixelRatio(), p.night);
     this.runwayFx?.setNight(p.night);
+    this.runwayFx?.update(cam.position);
+    this.chuteFx?.update(ac.chute && this.state === "playing", this.renderPos, this.renderQuat, AIRCRAFT[this.settings.aircraft].shape.nozzleZ, dt);
     this.explosion.update(simDt);
     this.remoteExplosion?.update(dt);
     if (this.race) this.gates.update(this.race.tracker.k, cam.position, this.time);
@@ -2409,6 +2458,12 @@ export class Engine {
     if (this.landing) this.hoops.update(this.landing.nextHoop, this.time);
     this.updateGhost(p.night);
     if (this.net) this.remotes.update(this.net, dt, this.time, p.night, cam, this.viewport.w, this.viewport.h);
+    if (this.fleet) {
+      // a room shares the server's clock, so everyone sees the same traffic; alone it stops with the pause
+      this.soloClock = this.online ? this.net!.serverNow() : this.soloClock + simDt * 1000;
+      this.fleet.update(this.soloClock, this.time, p.night, hf, cam, this.viewport.w, this.viewport.h);
+      if (this.photo) this.fleet.hideTags();
+    }
     if (this.combat?.active && this.net) {
       const trigger = this.state === "playing" && !this.battleHold && this.input.isHeld("fire");
       this.combat.update(dt, trigger, this.seat.weapons, cam, this.viewport.w, this.viewport.h, p.night);
@@ -2756,11 +2811,12 @@ export class Engine {
   private contactList: MapContact[] = [];
   /**
    * Other aircraft for the minimap and big map: friendly jets (blue), enemy jets and bandits (red),
-   * missiles. Only while flying online; the list is reused between calls.
+   * missiles (only while flying online), and the real world's simulated traffic. Reused between calls.
    */
   mapContacts(): MapContact[] {
     const out = this.contactList;
     out.length = 0;
+    this.fleet?.contacts(out);
     const net = this.net, room = net?.room;
     if (!net || !room || !net.connected) return out;
     const mine = net.jetSlot;
@@ -2791,10 +2847,16 @@ export class Engine {
     return this.quality.tier;
   }
 
+  /** Where the jet waits for take-off: near the end of the runway, and right at the end of a very short one. */
+  private lineUp(r: RunwayWorld): { x: number; z: number } {
+    const d = headingVector(r.heading), back = r.length / 2 - (r.length < 1000 ? 20 : 120);
+    return { x: r.x - d.x * back, z: r.z - d.z * back };
+  }
+
   /** Where a flight that starts in the air begins. */
   private airStart(start: StartLocation): { x: number; z: number; heading: number } {
-    // the real world has no runways yet and covers Kathmandu to Everest: its valley starts are over Kathmandu
-    const real = this.opts.world.id === "real", valley = start === "pokhara-air" || (real && start === "kathmandu");
+    // the real world covers Kathmandu to Everest so far: its valley start is over Kathmandu
+    const real = this.opts.world.id === "real", valley = start === "pokhara-air";
     const p = this.places.find((pl) => pl.id === (valley ? (real ? "kathmandu" : "pokhara") : "lukla"))!;
     return { x: p.x, z: p.z, heading: valley ? (real ? 80 * DEG : 0) : 35 * DEG };
   }

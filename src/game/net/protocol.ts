@@ -2,6 +2,7 @@
 // Shared by both sides. Positions are world metres, times are server epoch milliseconds.
 import { COURSE_IDS, type CourseId } from "../race/courses";
 import type { StartLocation } from "../types";
+import type { WorldId } from "../geo/worlds";
 import { isDifficulty, type Difficulty } from "../combat/campaign";
 import { isAircraft, isSkin, sanitizeMod, type AircraftId, type PaintMod, type SkinId } from "../aircraft/catalog";
 
@@ -61,6 +62,8 @@ export interface PlayerInfo {
 
 export interface RoomInfo {
   code: string;
+  /** The map everyone here flies on. */
+  world: WorldId;
   mode: RoomMode;
   course: CourseId;
   laps: number;
@@ -107,6 +110,7 @@ export interface BattleRow {
 
 export interface RoomListing {
   code: string;
+  world: WorldId;
   mode: RoomMode;
   course: CourseId;
   start: StartLocation;
@@ -149,10 +153,11 @@ export type MissileEnd = "hit" | "decoy" | "evaded" | "ground" | "fuel";
 
 export type ClientMsg =
   | { t: "ping"; c: number }
-  | { t: "list" }
-  | { t: "quick"; mode: RoomMode }
-  | ({ t: "create"; mode: RoomMode } & RoomOptions)
-  | { t: "join"; code: string }
+  // world: the map the sender has loaded. Missing (older pages) means classic.
+  | { t: "list"; world?: WorldId }
+  | { t: "quick"; mode: RoomMode; world?: WorldId }
+  | ({ t: "create"; mode: RoomMode; world?: WorldId } & RoomOptions)
+  | { t: "join"; code: string; world?: WorldId }
   | { t: "leave" }
   | { t: "ready"; ready: boolean }
   | ({ t: "config" } & RoomOptions)
@@ -185,6 +190,8 @@ export type ServerMsg =
   | { t: "list"; rooms: RoomListing[] }
   | { t: "room"; room: RoomInfo; you: number }
   | { t: "left"; reason: string }
+  /** The room asked for is on the other map: the page has to load that one first. */
+  | { t: "world"; code: string; world: WorldId }
   | { t: "snap"; ts: number; p: SnapEntry[]; e: EntEntry[] }
   | { t: "gate"; slot: number; k: number; timeMs: number }
   | { t: "fin"; slot: number; place: number; timeMs: number }
@@ -214,6 +221,8 @@ const isInt = (v: unknown, lo: number, hi: number): v is number => typeof v === 
 const isCourse = (v: unknown): v is CourseId => typeof v === "string" && (COURSE_IDS as string[]).includes(v);
 const isMode = (v: unknown): v is RoomMode => typeof v === "string" && (ROOM_MODES as string[]).includes(v);
 const isStart = (v: unknown): v is StartLocation => typeof v === "string" && (START_LOCATIONS as string[]).includes(v);
+/** Undefined when missing, null when invalid. */
+const parseWorld = (v: unknown): WorldId | undefined | null => (v === undefined || v === "classic" || v === "real" ? v : null);
 const isSlot = (v: unknown): v is number => isInt(v, 0, MAX_PLAYERS - 1);
 const shortStr = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
 
@@ -224,9 +233,13 @@ export function normalizeRoomCode(v: unknown): string | null {
   return /^[A-HJ-NP-Z]{4}$/.test(c) ? c : null;
 }
 
+/** Farthest position a room on the classic map accepts. */
+export const CLASSIC_LIMIT = 400000;
+
 function inWorld(x: number, y: number, z: number): boolean {
-  // world is ~300 x 200 km, flight ceiling well under 20 km
-  return Math.abs(x) <= 400000 && Math.abs(z) <= 400000 && y >= -1000 && y <= 30000;
+  // the classic world is ~300 x 200 km (its rooms check CLASSIC_LIMIT too) and the real one reaches
+  // 414 km from its origin; the flight ceiling is well under 20 km
+  return Math.abs(x) <= 450000 && Math.abs(z) <= 450000 && y >= -1000 && y <= 30000;
 }
 
 function parseHandoff(v: unknown): Handoff | null | undefined {
@@ -266,20 +279,26 @@ export function parseClientMsg(raw: string): ClientMsg | null {
   if (raw.length > 2048 && m.t !== "rtc") return null;
   switch (m.t) {
     case "ping": return isNum(m.c) ? { t: "ping", c: m.c } : null;
-    case "list": return { t: "list" };
+    case "list": {
+      const world = parseWorld(m.world);
+      return world === null ? null : { t: "list", ...(world && { world }) };
+    }
     case "leave": return { t: "leave" };
     case "start": return { t: "start" };
     case "rematch": return { t: "rematch" };
     case "unboard": return { t: "unboard" };
     case "kickcrew": return { t: "kickcrew" };
     case "flare": return { t: "flare" };
-    case "quick": return isMode(m.mode) ? { t: "quick", mode: m.mode } : null;
+    case "quick": {
+      const world = parseWorld(m.world);
+      return isMode(m.mode) && world !== null ? { t: "quick", mode: m.mode, ...(world && { world }) } : null;
+    }
     case "ready": return typeof m.ready === "boolean" ? { t: "ready", ready: m.ready } : null;
     case "voice": return typeof m.on === "boolean" ? { t: "voice", on: m.on } : null;
     case "ptt": return typeof m.on === "boolean" ? { t: "ptt", on: m.on } : null;
     case "join": {
-      const code = normalizeRoomCode(m.code);
-      return code ? { t: "join", code } : null;
+      const code = normalizeRoomCode(m.code), world = parseWorld(m.world);
+      return code && world !== null ? { t: "join", code, ...(world && { world }) } : null;
     }
     case "create":
     case "config": {
@@ -294,7 +313,8 @@ export function parseClientMsg(raw: string): ClientMsg | null {
         missiles: (m.missiles as number | undefined) ?? DEFAULT_MISSILES,
       };
       if (m.t === "config") return { t: "config", ...o };
-      return isMode(m.mode) ? { t: "create", mode: m.mode, ...o } : null;
+      const world = parseWorld(m.world);
+      return isMode(m.mode) && world !== null ? { t: "create", mode: m.mode, ...(world && { world }), ...o } : null;
     }
     case "team": return isInt(m.team, 0, 1) ? { t: "team", team: m.team } : null;
     case "plane": {

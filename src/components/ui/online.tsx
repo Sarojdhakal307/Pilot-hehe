@@ -10,6 +10,8 @@ import { DEFAULT_MISSILES, MAX_PLAYERS, MISSILE_CHOICES, cleanName, crewAllowed,
 import { DOGFIGHT_KILLS, HOSTILE_FORCE } from "@/game/combat/weapons";
 import { CHAPTERS, DIFFICULTIES, DIFFICULTY, TEAMS, TEAM_KILLS, chapterFor, type Difficulty } from "@/game/combat/campaign";
 import { ARENAS } from "@/game/combat/arena";
+import type { WorldId } from "@/game/geo/worlds";
+import { startName } from "./meta";
 import { t } from "../i18n";
 import { ScreenFrame } from "./common";
 import { CoursePicker, Medal } from "./race";
@@ -26,6 +28,11 @@ const START_NAMES: Record<StartLocation, string> = {
   kathmandu: "Kathmandu runway", lukla: "Lukla runway", "pokhara-air": "Over Pokhara", "everest-air": "Near Everest",
 };
 
+const startLabel = (s: StartLocation, world?: WorldId) => (world === "real" ? startName(s, true) : START_NAMES[s]);
+
+/** Address of a room, on the map it flies on. */
+export const roomPath = (code: string, world: WorldId) => `/play?flags=${world === "real" ? "" : "-"}realWorld&room=${code}`;
+
 export const MODE_META: Record<RoomMode, { icon: IconName; label: string; blurb: string }> = {
   free: { icon: "explore", label: "Explore", blurb: "Fly together: share a jet, formate on a friend, talk on the radio." },
   race: { icon: "race", label: "Race", blurb: "Gate-to-gate race. Fastest time wins." },
@@ -35,11 +42,11 @@ export const MODE_META: Record<RoomMode, { icon: IconName; label: string; blurb:
 const MODE_ORDER: RoomMode[] = ["free", "race", "combat", "dogfight"];
 
 /** One-line description of a room for listings and headers. */
-export function roomLine(r: { mode: RoomMode; course: CourseId; start: StartLocation; difficulty: Difficulty; teams: boolean }): string {
+export function roomLine(r: { world?: WorldId; mode: RoomMode; course: CourseId; start: StartLocation; difficulty: Difficulty; teams: boolean }): string {
   if (r.mode === "race") return COURSES[r.course].name;
   if (r.mode === "combat") { const c = chapterFor(r.start); return `Ch. ${c.n} ${c.title} · ${DIFFICULTY[r.difficulty].label}`; }
   if (r.mode === "dogfight") return `${r.teams ? "Teams" : "Free-for-all"} · ${ARENAS[r.start].name}`;
-  return `Explore · ${START_NAMES[r.start]}`;
+  return `Explore · ${startLabel(r.start, r.world)}`;
 }
 
 function DifficultyPicker({ value, onChange }: { value: Difficulty; onChange: (d: Difficulty) => void }) {
@@ -123,7 +130,9 @@ export function Swatch({ color, size = 12 }: { color: number; size?: number }) {
 }
 
 /** Multiplayer hub: identity, quick match, create/join rooms, open room list. */
-export function OnlineHub({ settings, me, status, rooms, error, busy, onIdentify, onAccount, onQuick, onCreate, onJoin, onRefresh, onBack }: {
+export function OnlineHub({ settings, preview, me, status, rooms, error, busy, onIdentify, onAccount, onQuick, onCreate, onJoin, onRefresh, onBack }: {
+  /** Real Nepal: Explore rooms only. */
+  preview?: boolean;
   settings: Settings; me: Me | null; status: NetStatus; rooms: RoomListing[]; error: string | null; busy: boolean;
   onIdentify: (name: string) => void; onAccount: () => void; onQuick: (mode: RoomMode) => void;
   onCreate: (mode: RoomMode, o: RoomOptions) => void;
@@ -133,10 +142,11 @@ export function OnlineHub({ settings, me, status, rooms, error, busy, onIdentify
   const [name, setName] = useState(() => (typeof localStorage !== "undefined" ? localStorage.getItem("himaljet:nick") ?? "" : ""));
   const [code, setCode] = useState("");
   const [creating, setCreating] = useState(false);
-  const [mode, setMode] = useState<RoomMode>("race");
+  const [mode, setMode] = useState<RoomMode>(preview ? "free" : "race");
   const [course, setCourse] = useState<CourseId>("phewa");
   const [laps, setLaps] = useState(COURSES.phewa.defaultLaps);
-  const [start, setStart] = useState<StartLocation>("pokhara-air");
+  const [start, setStart] = useState<StartLocation>(preview ? "kathmandu" : "pokhara-air");
+  const modes = preview ? MODE_ORDER.slice(0, 1) : MODE_ORDER;
   const [isPublic, setPublic] = useState(true);
   const [difficulty, setDifficulty] = useState<Difficulty>("pilot");
   const [teams, setTeams] = useState(true);
@@ -183,8 +193,8 @@ export function OnlineHub({ settings, me, status, rooms, error, busy, onIdentify
         <p className="py-8 text-center" style={{ color: "var(--muted)" }}>{t("connecting", L)}</p>
       ) : creating ? (
         <div>
-          <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {MODE_ORDER.map((m) => (
+          <div className={`mb-3 grid gap-2 ${preview ? "" : "grid-cols-2 sm:grid-cols-4"}`}>
+            {modes.map((m) => (
               <button key={m} type="button" className="btn flex-col gap-1 py-2" aria-pressed={mode === m} onClick={() => setMode(m)}>
                 <Icon name={MODE_META[m].icon} size={20} />
                 <span className="text-sm font-bold">{MODE_META[m].label}</span>
@@ -212,7 +222,7 @@ export function OnlineHub({ settings, me, status, rooms, error, busy, onIdentify
             <div className="mb-3 grid grid-cols-2 gap-2">
               {(Object.keys(START_NAMES) as StartLocation[]).map((s) => (
                 <button key={s} type="button" className="btn text-sm" aria-pressed={start === s} onClick={() => setStart(s)}
-                  style={{ borderColor: start === s ? "var(--accent-2)" : undefined }}>{START_NAMES[s]}</button>
+                  style={{ borderColor: start === s ? "var(--accent-2)" : undefined }}>{startLabel(s, preview ? "real" : "classic")}</button>
               ))}
             </div>
           )}
@@ -229,8 +239,8 @@ export function OnlineHub({ settings, me, status, rooms, error, busy, onIdentify
         <div className="grid gap-5 md:grid-cols-2">
           <div className="grid content-start gap-2.5">
             <div className="field-label uppercase tracking-wider">Quick join</div>
-            <div className="grid grid-cols-2 gap-2">
-              {MODE_ORDER.map((m) => (
+            <div className={`grid gap-2 ${preview ? "" : "grid-cols-2"}`}>
+              {modes.map((m) => (
                 <button key={m} type="button" className={`btn h-12 ${m === "combat" ? "btn-primary" : ""}`} disabled={busy} onClick={() => onQuick(m)}>{MODE_META[m].icon} {MODE_META[m].label}</button>
               ))}
             </div>
@@ -360,7 +370,7 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
   const allReady = others.every((p) => p.ready);
   const battle = isBattleMode(room.mode);
   const seats = crewAllowed(room.mode) && (room.mode === "free" || room.phase === "lobby" || room.phase === "results");
-  const link = typeof location !== "undefined" ? `${location.origin}/play?room=${room.code}` : "";
+  const link = typeof location !== "undefined" ? `${location.origin}${room.world === "real" ? roomPath(room.code, room.world) : `/play?room=${room.code}`}` : "";
   const copy = async () => {
     try {
       if (navigator.share && /Mobi|Android/i.test(navigator.userAgent)) await navigator.share({ title: "Himal Jet", url: link });
@@ -533,7 +543,7 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
               {room.mode === "race" ? (
                 "The host picks the course and starts the race when everyone is ready. Fly through every gate in order; crash and you respawn at the last gate."
               ) : room.mode === "free" ? (
-                <>Everyone spawns {START_NAMES[room.start].toLowerCase()}. Take a friend&apos;s back seat to fly as a crew, or press <b>L</b> in flight to formate on the nearest jet: the autopilot flies you onto their wing and holds it (move the stick hard to break away). Voice: the crew hears each other on the intercom, formations share an open channel, and <b>V</b> keys the radio to everyone.</>
+                <>Everyone spawns {startLabel(room.start, room.world).toLowerCase()}. Take a friend&apos;s back seat to fly as a crew, or press <b>L</b> in flight to formate on the nearest jet: the autopilot flies you onto their wing and holds it (move the stick hard to break away). Voice: the crew hears each other on the intercom, formations share an open channel, and <b>V</b> keys the radio to everyone.</>
               ) : room.mode === "combat" ? (
                 <>{chapter.waves} waves of <b>{HOSTILE_FORCE.name}</b> fighters over the {ARENAS[room.start].name}, and the <b>{chapter.leader}</b> in the last. Enemies show <b style={{ color: "#ff4a3d" }}>red</b> on the minimap and the HUD; friends <b style={{ color: "#5fb8ff" }}>blue</b>. The nearest target locks by itself: keep it near the nose until LOCK, then fire (<b>K</b>). The gun (<b>J</b>) hits where the small circle sits. Flares <b>X</b>. Two to a jet: the back seat runs the weapons, and <b>Y</b> swaps seats.</>
               ) : teamPlay ? (

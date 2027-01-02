@@ -36,7 +36,7 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
   onOnline: () => void; onBoards: () => void; onAccount: () => void;
   /** Pilot progress, when progression is switched on. */
   progress?: Progress; onPilot?: () => void;
-  /** The true-scale preview: Explore only, nothing online. */
+  /** The true-scale preview: Explore only, alone or in rooms; no rankings. */
   preview?: boolean;
   /** Signed-in name and colour, if any. */
   account: { name: string; color: number; guest: boolean } | null;
@@ -57,7 +57,7 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
   const skin = applyMod(SKINS[settings.skin], settings.paintMods[settings.skin]);
   const online: Array<[IconName, string, () => void]> = [["rooms", "Rooms", onOnline], ["trophy", L === "ne" ? t("leaderboards", L) : "Rankings", onBoards]];
   const tools: Array<[IconName, string, () => void]> = [
-    ...(preview ? [] : online), ["guide", t("guide", L), onGuide],
+    ...(preview ? online.slice(0, 1) : online), ["guide", t("guide", L), onGuide],
     ["history", t("history", L), onHistory], ["settings", t("settings", L), onSettings],
   ];
   return (

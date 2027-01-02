@@ -1,22 +1,33 @@
-// Builds the true-scale "Real Nepal" terrain tiles from the Copernicus GLO-30 elevation model.
+// Builds the true-scale "Real Nepal" map tiles: heights (Copernicus GLO-30), land cover (ESA WorldCover)
+// and rivers, roads and buildings (OpenStreetMap).
 //
 //   node scripts/build-world.mjs            → world-data/<VERSION>/ (git-ignored; copy it to the server)
 //
 // Tiles are standard Web Mercator XYZ tiles of 64x64 cells, stored with a one-sample border (67x67).
 // A file {z}/{x}/{y}.bin holds the four children of tile z/x/y, because they are always loaded
-// together: for each child (NW, NE, SW, SE) planar-predicted residuals as zigzag varints, in units
-// of `quantum[z + 1]` metres, all gzipped. manifest.json says which files exist.
+// together. Gzipped; inside are the byte lengths of the first two of three parts (two uint32), then
+//   heights:  per child (NW, NE, SW, SE) planar-predicted residuals as zigzag varints, in units of
+//             `quantum[z + 1]` metres
+//   cover:    per child 65x65 land classes in runs
+//   features: roads, rivers and areas (files of zoom 12 and 13), then buildings per child (zoom 13)
+// manifest.json says which files exist.
 //
-// Downloads are read by HTTP range and kept in scripts/.cache/dem, so a second run needs no network.
+// Elevation and land cover are read by HTTP range. The OpenStreetMap extract of Nepal (about 400 MB,
+// Geofabrik) is downloaded once. Everything stays in scripts/.cache, so a second run needs no network.
 
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
+import { landSampler } from "./world/landcover.mjs";
+import { readOsm } from "./world/osm.mjs";
+import { encodeBuildings, encodeCover, encodeFeatures } from "./world/encode.mjs";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const CACHE = path.join(ROOT, "scripts", ".cache", "dem");
-const VERSION = "r2-1";
+const VERSION = "r4-1";
 const OUT = path.join(ROOT, "world-data", VERSION);
 
 const CELLS = 64, N = CELLS + 3;
@@ -186,6 +197,61 @@ function vertex(z, gx, gy) {
   return baseDem(lonOf(gx / CELLS, z), latOf(gy / CELLS, z));
 }
 
+// ---------- land cover ----------
+const cacheOf = (d) => path.join(ROOT, "scripts", ".cache", d);
+const fineLand = await landSampler({ w: gLon(0), e: gLon(gw - 1), n: gLat(0), s: gLat(gh - 1) }, 1, cacheOf("cover"), log);
+const baseLand = await landSampler({ w: rootBox.w, e: rootBox.e, s: rootBox.s, n: rootBox.n }, 4, cacheOf("cover"), log);
+const mode = (list) => { const n = new Uint8Array(8); let best = list[0]; for (const c of list) if (++n[c] > n[best]) best = c; return best; };
+const land = new Uint8Array(gw * gh);
+for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+  const c = [];
+  for (const [a, b] of [[0, 0], [-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]]) c.push(fineLand(gLon(i + a), gLat(j + b)));
+  land[j * gw + i] = mode(c);
+}
+/** Land class at a grid vertex of zoom z: the most common one around it. */
+function landAt(z, gx, gy) {
+  const s = 2 ** (MAX_Z - z), i = gx * s - gx0, j = gy * s - gy0, r = s / 3, c = [];
+  const fineHere = i >= r && j >= r && i < gw - r && j < gh - r;
+  if (fineHere && s === 1) return land[j * gw + i];
+  for (const [a, b] of [[0, 0], [-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]) {
+    c.push(fineHere ? land[Math.round(j + b * r) * gw + Math.round(i + a * r)] : baseLand(lonOf((gx + a / 3) / CELLS, z), latOf((gy + b / 3) / CELLS, z)));
+  }
+  return mode(c);
+}
+
+// ---------- roads, rivers, buildings ----------
+const OSM = path.join(cacheOf("osm"), "nepal.osm.pbf");
+if (!fs.existsSync(OSM)) {
+  log("downloading the OpenStreetMap extract of Nepal (about 400 MB)");
+  fs.mkdirSync(path.dirname(OSM), { recursive: true });
+  const res = await fetch("https://download.geofabrik.de/asia/nepal-latest.osm.pbf");
+  if (!res.ok) throw new Error(`HTTP ${res.status} for the OpenStreetMap extract`);
+  await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(`${OSM}.part`));
+  fs.renameSync(`${OSM}.part`, OSM);
+}
+const osm = readOsm(OSM, { w: gLon(0) - 0.01, e: gLon(gw - 1) + 0.01, n: gLat(0) + 0.01, s: gLat(gh - 1) - 0.01 }, log);
+/** Size of a zoom-14 tile in the game world (true at 27.8 N, see src/game/geo/worlds.ts). */
+const TILE = (40075016.7 * Math.cos(27.8 * DEG)) / 2 ** MAX_Z;
+const bounds = (pts) => pts.reduce((b, p) => [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])], [Infinity, Infinity, -Infinity, -Infinity]);
+for (const l of osm.lines) l.box = bounds(l.pts);
+for (const p of osm.polys) p.box = bounds(p.rings.flat());
+/** Things by the zoom-11 tile they touch, so each file only looks at its neighbourhood. */
+const near = (list) => {
+  const m = new Map();
+  for (const o of list) for (let x = Math.floor(o.box[0] / 8 - 0.02); x <= o.box[2] / 8 + 0.02; x++) for (let y = Math.floor(o.box[1] / 8 - 0.02); y <= o.box[3] / 8 + 0.02; y++) {
+    const k = x * 4096 + y;
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(o);
+  }
+  return (x, y) => m.get(Math.floor(x / 8) * 4096 + Math.floor(y / 8)) ?? [];
+};
+const linesNear = near(osm.lines), polysNear = near(osm.polys), buildingsIn = new Map();
+for (let i = 0; i < osm.buildings.length; i += 6) {
+  const b = osm.buildings.subarray(i, i + 6), k = Math.floor(b[0]) * 16384 + Math.floor(b[1]);
+  if (!buildingsIn.has(k)) buildingsIn.set(k, []);
+  buildingsIn.get(k).push(b);
+}
+
 // ---------- encode ----------
 function encodeTile(z, x, y, bytes) {
   const q = QUANTUM(z), H = new Int32Array(N * N);
@@ -212,9 +278,23 @@ for (let z = ROOT_Z; z < MAX_Z; z++) {
   for (let x = x0; x <= x1; x++) {
     fs.mkdirSync(path.join(OUT, String(z), String(x)), { recursive: true });
     for (let y = y0; y <= y1; y++) {
-      const bytes = [];
-      for (let c = 0; c < 4; c++) encodeTile(z + 1, x * 2 + (c & 1), y * 2 + (c >> 1), bytes);
-      const gz = zlib.gzipSync(Uint8Array.from(bytes), { level: 9 });
+      const bytes = [], cover = [], feats = [];
+      for (let c = 0; c < 4; c++) {
+        const cx = x * 2 + (c & 1), cy = y * 2 + (c >> 1);
+        encodeTile(z + 1, cx, cy, bytes);
+        const classes = [];
+        for (let j = 0; j <= CELLS; j++) for (let i = 0; i <= CELLS; i++) classes.push(landAt(z + 1, cx * CELLS + i, cy * CELLS + j));
+        encodeCover(classes, cover);
+      }
+      if (z >= MAX_Z - 2) {
+        const side = 2 ** (MAX_Z - z), fx = x * side, fy = y * side;
+        encodeFeatures(linesNear(fx, fy), polysNear(fx, fy), fx, fy, side, TILE, feats);
+        if (z === MAX_Z - 1) for (let c = 0; c < 4; c++) encodeBuildings(buildingsIn.get((fx + (c & 1)) * 16384 + fy + (c >> 1)) ?? [], TILE, feats);
+      }
+      const head = Buffer.alloc(8);
+      head.writeUInt32LE(bytes.length, 0);
+      head.writeUInt32LE(cover.length, 4);
+      const gz = zlib.gzipSync(Buffer.concat([head, Uint8Array.from(bytes), Uint8Array.from(cover), Uint8Array.from(feats)]), { level: 9 });
       fs.writeFileSync(path.join(OUT, String(z), String(x), `${y}.bin`), gz);
       size += gz.length;
       nFiles++;
@@ -225,12 +305,12 @@ for (let z = ROOT_Z; z < MAX_Z; z++) {
   log(`z${z}: ${n} files, ${(size / 1e6).toFixed(1)} MB, ${(size / n / 1024).toFixed(1)} KB each`);
 }
 const manifest = {
-  version: VERSION, cells: CELLS, rootZ: ROOT_Z, maxZ: MAX_Z, files,
+  version: VERSION, format: 2, cells: CELLS, rootZ: ROOT_Z, maxZ: MAX_Z, files,
   quantum: Object.fromEntries(Array.from({ length: MAX_Z - ROOT_Z }, (_, k) => [ROOT_Z + 1 + k, QUANTUM(ROOT_Z + 1 + k)])),
   /** Where full detail exists (lon/lat), i.e. the area to fly in. */
   detail: { w: lonOf(d11[0], 11), n: latOf(d11[1], 11), e: lonOf(d11[2] + 1, 11), s: latOf(d11[3] + 1, 11) },
   peaks,
-  source: "Copernicus DEM GLO-30",
+  source: "Copernicus DEM GLO-30; ESA WorldCover 2021; OpenStreetMap contributors (ODbL)",
 };
 fs.writeFileSync(path.join(OUT, "manifest.json"), JSON.stringify(manifest));
 log(`wrote ${OUT}: ${nFiles} files, ${(total / 1e6).toFixed(1)} MB`);

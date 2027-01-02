@@ -3,6 +3,7 @@ import type { Landscape } from "../terrain/surface";
 import type { Environment } from "./environment";
 import { TREE_STRIDE } from "../terrain/protocol";
 import type { RunwayWorld } from "../world/world";
+import { runwayLevel } from "../world/runway";
 import { rng } from "../core/math";
 
 function colorize(geo: THREE.BufferGeometry, color: THREE.Color): THREE.BufferGeometry {
@@ -226,9 +227,25 @@ function glowTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** Threshold stripes across a runway, with a gap on the centreline, lying flat. */
+function pianoKeys(width: number): THREE.BufferGeometry {
+  const pos: number[] = [], pitch = 3.6, n = Math.floor((width / 2 - 3) / pitch);
+  for (const side of [-1, 1]) for (let k = 0; k < n; k++) {
+    const x = side * (pitch * k + 2.7), a = x - 0.9, b = x + 0.9;
+    pos.push(a, 0, -15, a, 0, 15, b, 0, -15, b, 0, -15, a, 0, 15, b, 0, 15);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Runway strips with markings and edge lights. */
 export class Runways {
   readonly group = new THREE.Group();
+  /** Metres the ground falls away per square metre of distance (0: a flat world). */
+  curve = 0;
+  private strips: Array<{ mesh: THREE.Mesh; y: number }> = [];
   private disposables: Array<{ dispose(): void }> = [];
   private lightMat: THREE.PointsMaterial;
   constructor(runways: RunwayWorld[]) {
@@ -241,30 +258,46 @@ export class Runways {
       t.repeat.set(1, r.length / 260);
       t.needsUpdate = true;
       const mat = new THREE.MeshLambertMaterial({ map: t, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
-      const geo = new THREE.PlaneGeometry(r.width, r.length);
+      // in the strip's own frame the runway heads toward -z; a sloping one follows its height profile
+      const rise = (z: number) => runwayLevel(r, r.length / 2 - z) - r.level;
+      const bend = (g: THREE.BufferGeometry, z0 = 0) => {
+        if (!r.profile) return;
+        const p = g.getAttribute("position");
+        for (let i = 0; i < p.count; i++) p.setY(i, rise(z0 + p.getZ(i)));
+        g.computeVertexNormals();
+      };
+      const geo = new THREE.PlaneGeometry(r.width, r.length, 1, r.profile ? Math.ceil(r.length / 34) : 1);
       geo.rotateX(-Math.PI / 2);
+      bend(geo);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(r.x, r.level + 0.15, r.z);
       mesh.rotation.y = -r.heading;
       this.group.add(mesh);
+      this.strips.push({ mesh, y: mesh.position.y });
       // threshold piano keys
-      const keysGeo = new THREE.PlaneGeometry(r.width * 0.8, 30);
-      keysGeo.rotateX(-Math.PI / 2);
       const keysMat = new THREE.MeshLambertMaterial({ color: 0xeeeeee, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 });
       for (const end of [-1, 1]) {
+        const z = end * (r.length / 2 - 25) - (end > 0 ? r.displaced ?? 0 : 0);
+        const keysGeo = r.profile ? pianoKeys(r.width) : new THREE.PlaneGeometry(r.width * 0.8, 30).rotateX(-Math.PI / 2);
+        bend(keysGeo, z);
         const k = new THREE.Mesh(keysGeo, keysMat);
-        k.position.set(0, 0.02, end * (r.length / 2 - 25));
+        k.position.set(0, 0.02, z);
         mesh.add(k);
+        this.disposables.push(keysGeo);
       }
       // edge lights every 60 m
       const pts: number[] = [];
-      for (let d = -r.length / 2; d <= r.length / 2; d += 60) for (const side of [-1, 1]) pts.push(side * (r.width / 2 + 2), 1, d);
+      for (let d = -r.length / 2; d <= r.length / 2; d += 60) for (const side of [-1, 1]) pts.push(side * (r.width / 2 + 2), 1 + (r.profile ? rise(d) : 0), d);
       const lg = new THREE.BufferGeometry();
       lg.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
       const lights = new THREE.Points(lg, this.lightMat);
       mesh.add(lights);
-      this.disposables.push(t, mat, geo, keysGeo, keysMat, lg);
+      this.disposables.push(t, mat, geo, keysMat, lg);
     }
+  }
+  /** Keeps the strips on the ground as it curves away with distance. */
+  update(cam: THREE.Vector3): void {
+    if (this.curve) for (const s of this.strips) s.mesh.position.y = s.y - ((cam.x - s.mesh.position.x) ** 2 + (cam.z - s.mesh.position.z) ** 2) * this.curve;
   }
   setNight(night: number): void {
     this.lightMat.opacity = 0.25 + night * 0.75;
@@ -273,6 +306,53 @@ export class Runways {
   dispose(): void {
     for (const d of this.disposables) d.dispose();
     this.group.clear();
+  }
+}
+
+/** The brake parachute behind a jet slowing down on a real runway. */
+export class BrakeChute {
+  readonly group = new THREE.Group();
+  private open = 0;
+  private canopy: THREE.BufferGeometry;
+  private lines = new THREE.BufferGeometry();
+  private cloth = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  private cord = new THREE.LineBasicMaterial({ color: 0xd8d8d0 });
+  constructor() {
+    const R = 2.4, DIST = 19;
+    // a dome open toward the jet, in alternating panels
+    const dome = new THREE.SphereGeometry(R, 16, 5, 0, Math.PI * 2, 0, Math.PI * 0.42);
+    dome.rotateX(Math.PI / 2);
+    this.canopy = dome.toNonIndexed();
+    dome.dispose();
+    this.canopy.translate(0, 0, DIST - R * 0.25);
+    const p = this.canopy.getAttribute("position"), c = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i += 3) {
+      const x = (p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3, y = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3;
+      const red = Math.floor(((Math.atan2(y, x) + Math.PI) / (Math.PI * 2)) * 16) % 2 === 0;
+      for (let k = 0; k < 3; k++) { c[(i + k) * 3] = red ? 0.75 : 0.9; c[(i + k) * 3 + 1] = red ? 0.06 : 0.9; c[(i + k) * 3 + 2] = red ? 0.1 : 0.86; }
+    }
+    this.canopy.setAttribute("color", new THREE.BufferAttribute(c, 3));
+    const pts: number[] = [], r = R * Math.sin(Math.PI * 0.42);
+    for (let k = 0; k < 8; k++) pts.push(0, 0, 0, Math.cos((k * Math.PI) / 4) * r, Math.sin((k * Math.PI) / 4) * r, DIST);
+    this.lines.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    this.group.add(new THREE.Mesh(this.canopy, this.cloth), new THREE.LineSegments(this.lines, this.cord));
+    this.group.visible = false;
+  }
+  /** tail: metres from the jet's centre to where the parachute is fixed. */
+  update(out: boolean, pos: THREE.Vector3, quat: THREE.Quaternion, tail: number, dt: number): void {
+    this.open = out ? Math.min(1, this.open + dt * 2.5) : 0;
+    this.group.visible = this.open > 0;
+    if (!this.group.visible) return;
+    this.group.quaternion.copy(quat);
+    this.group.position.set(0, 0.6, tail).applyQuaternion(quat).add(pos);
+    const wide = 0.25 + 0.75 * this.open;
+    this.group.scale.set(wide, wide, 0.4 + 0.6 * this.open);
+  }
+  dispose(): void {
+    this.canopy.dispose();
+    this.lines.dispose();
+    this.cloth.dispose();
+    this.cord.dispose();
   }
 }
 

@@ -158,6 +158,12 @@ export class Room {
     return this.players.size;
   }
 
+  /** The aircraft a player flies here: the mountain plane belongs to the real world only. */
+  private planeOf(p: Player | undefined): AircraftId {
+    const a = p?.conn.plane?.aircraft ?? "fighter";
+    return a === "stol" && this.world !== "real" ? "fighter" : a;
+  }
+
   info(): RoomInfo {
     return {
       code: this.code, world: this.world, mode: this.mode, course: this.course, laps: this.laps, start: this.start, isPublic: this.isPublic,
@@ -167,7 +173,7 @@ export class Room {
         ready: p.ready, host: p.slot === this.hostSlot, spectating: p.spectating, ping: Math.round(p.conn.ping),
         crewOf: p.crewOf, seat2: p.seat2, flyer: p.flyer, gunner: p.gunner, formWith: p.formWith, formPos: p.formPos, voice: p.voice,
         team: this.teamPlay ? this.teamOf(p.crewOf ?? p.slot) : -1,
-        aircraft: p.conn.plane?.aircraft ?? "fighter", skin: p.conn.plane?.skin ?? "himal",
+        aircraft: this.planeOf(p), skin: p.conn.plane?.skin ?? "himal",
         ...(p.conn.plane?.mod ? { mod: p.conn.plane.mod } : {}),
         ...(p.conn.user.level ? { level: p.conn.user.level } : {}),
         ...(p.conn.user.title && titleUnlocked(p.conn.user.title, p.conn.user.level ?? 0) ? { title: p.conn.user.title } : {}),
@@ -355,7 +361,7 @@ export class Room {
       this.battle = new Battle({
         now: this.deps.now, ground, start: classicStart(this.start), mode: this.mode as "combat" | "dogfight", difficulty: this.difficulty,
         teamOf: this.teamPlay ? (owner) => this.teamOf(owner) : undefined,
-        missiles: this.missiles, planeOf: (owner) => this.players.get(owner)?.conn.plane?.aircraft ?? "fighter",
+        missiles: this.missiles, planeOf: (owner) => this.planeOf(this.players.get(owner)),
         send: (m) => this.broadcast(m), log: this.deps.log && ((s) => this.deps.log!(`room ${this.code}: ${s}`)),
       }, this.startAt);
       this.endsAt = this.battle.endsAt;

@@ -130,7 +130,7 @@ export function BigMap({ engine, settings, onClose }: { engine: Engine; settings
       <canvas ref={canvas} className="min-h-0 w-full flex-1 rounded-xl" />
       <p className="mt-1 text-center text-xs text-white/70">
         ▲ himal · ● landmark · ✓ visited · dashed line: approximate Nepal border
-        {engine.mapContacts().some((c) => c.kind === "traffic") && <> · <b style={{ color: "#b9d3e4" }}>➤ simulated traffic</b></>}
+        {engine.mapContacts().some((c) => c.kind === "traffic") && <> · <b style={{ color: "#b9d3e4" }}>➤ {engine.liveAircraft === "live" ? "live aircraft" : "simulated traffic"}</b></>}
         {engine.mapContacts().some((c) => c.kind !== "traffic") && <> · <b style={{ color: "#5fb8ff" }}>➤ friend</b> · <b style={{ color: "#ff4a3d" }}>➤ enemy</b> · <b style={{ color: "#ff2bd6" }}>➤ leader</b> · <b style={{ color: "#ffa31a" }}>● missile</b></>}
       </p>
     </div>

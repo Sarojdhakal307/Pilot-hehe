@@ -29,7 +29,7 @@ import { Aircraft } from "./physics/flight";
 import { airDensity, msToKmh, speedOfSound } from "./physics/aero";
 import { JetModel } from "./aircraft/jetModel";
 import { EnvProbe } from "./effects/envmap";
-import { AIRCRAFT, isAircraft, isSkin, paintKey, type AircraftId, type PaintMod, type SkinId } from "./aircraft/catalog";
+import { AIRCRAFT, chosenAircraft, isAircraft, isSkin, paintKey, type AircraftId, type PaintMod, type SkinId } from "./aircraft/catalog";
 import { CameraRig } from "./camera/cameraRig";
 import { Input } from "./input/input";
 import { buffetAmount, rollAmount, touchdownIntensity } from "./audio/mix";
@@ -43,6 +43,9 @@ import { Gates } from "./race/gates";
 import { COURSES, RaceTracker, buildCourse, gateIndexFor, gridSlot, respawnPoint, type BuiltCourse, type CourseId } from "./race/courses";
 import { RemotePlayers } from "./net/remotes";
 import { Fleet } from "./traffic/fleet";
+import { LiveFeed, type LiveState } from "./live/feed";
+import { LiveTraffic } from "./live/liveTraffic";
+import { liveSky } from "./live/sky";
 import { GhostRecorder, ghostPose, type GhostData, type GhostPose } from "./race/ghost";
 import { TAPE_HZ, TapeRecorder, tapePose, tapeDuration, emptyPose, TF_AB, TF_GEAR, TF_GROUND, type Tape, type TapeEvent } from "./replay/tape";
 import type { ReplayCam } from "./camera/cameraRig";
@@ -251,6 +254,10 @@ export class Engine {
   private curve = 0;
   /** Simulated air traffic (real world only), and its clock when flying alone (ms). */
   private fleet: Fleet | null = null;
+  /** Live aircraft and weather (real world only, when the player asks for them). */
+  private liveFeed: LiveFeed | null = null;
+  private liveTraffic: LiveTraffic | null = null;
+  private liveSkyOn = false;
   private soloClock = Date.now();
   private disposables: Array<{ dispose(): void }> = [];
   private sky!: Sky;
@@ -401,7 +408,7 @@ export class Engine {
     this.settings = opts.settings;
     this.quality = new QualityManager(opts.settings.quality, opts.isMobile);
     this.ac.assist = opts.settings.assist;
-    this.setLook(opts.settings.aircraft, opts.settings.skin, Engine.OWN_ACCENT, opts.settings.paintMods[opts.settings.skin]);
+    this.setLook(this.ownCraft, opts.settings.skin, Engine.OWN_ACCENT, opts.settings.paintMods[opts.settings.skin]);
     this.rig = new CameraRig(1);
     this.remotes = new RemotePlayers((at) => {
       this.remoteExplosion?.trigger(at);
@@ -709,6 +716,9 @@ export class Engine {
       this.fleet.curve = this.curve;
       this.scene.add(this.fleet.group);
       this.disposables.push(this.fleet);
+      const live = this.liveTraffic = new LiveTraffic(hf.projection);
+      this.liveFeed = new LiveFeed((d) => live.receive(d.planes!, d.now));
+      this.syncLiveSky(true);
     }
     const himalPlaces = this.places.filter((p) => p.kind === "himal");
     this.plumes = new SnowPlumes(this.env, puff, himalPlaces.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
@@ -746,8 +756,9 @@ export class Engine {
     }
     const theme = this.previewTheme ?? s.worldTheme;
     if (theme !== this.env.theme) this.env.setTheme(theme);
-    if (s.aircraft !== prev.aircraft || paintKey(s.skin, s.paintMods[s.skin]) !== paintKey(prev.skin, prev.paintMods[prev.skin])) {
-      this.net?.setPlane(s.aircraft, s.skin, this.ownMod());
+    this.syncLiveSky();
+    if (s.aircraft !== prev.aircraft || s.mountainPlane !== prev.mountainPlane || paintKey(s.skin, s.paintMods[s.skin]) !== paintKey(prev.skin, prev.paintMods[prev.skin])) {
+      this.net?.setPlane(this.ownCraft, s.skin, this.ownMod());
       this.syncSeat();
     }
     if (s.view !== this.rig.mode && (this.state === "playing" || this.state === "paused")) this.rig.setMode(s.view, this.ac.pos);
@@ -893,7 +904,7 @@ export class Engine {
         }
       }
       y = clear;
-      speed = 190;
+      speed = AIRCRAFT[this.ownCraft].spec.propSpeed ? 75 : 190;
       onGround = false;
     }
     this.ac.reset(x, y, z, heading, speed, onGround);
@@ -1313,10 +1324,30 @@ export class Engine {
     this.previewTheme = theme;
     const want = theme ?? this.settings.worldTheme;
     if (want !== this.env.theme) this.env.setTheme(want);
+    this.syncLiveSky();
+  }
+
+  /** Nepal's real time of day and weather, when chosen. The hangar's preview lighting goes first. */
+  private syncLiveSky(instant = false): void {
+    const on = !!this.liveFeed && this.settings.liveSky && !this.previewTheme;
+    if (on === this.liveSkyOn) return;
+    this.liveSkyOn = on;
+    const feed = this.liveFeed;
+    this.env.setLive(on ? (out: ThemeParams) => liveSky(feed!.now(), feed!.weather, out) : null, instant);
+  }
+
+  /** Whether the aircraft around us are live, and why not when they were asked for. */
+  get liveAircraft(): LiveState {
+    return this.liveFeed?.planes ?? "off";
   }
 
   setShowcase(on: boolean): void {
     this.rig.setShowcase(on, this.renderPos);
+  }
+
+  /** The aircraft we chose for this world. */
+  private get ownCraft(): AircraftId {
+    return chosenAircraft(this.settings, this.opts.world.id);
   }
 
   /** Our tweaks on the paint we picked, if any. */
@@ -1349,7 +1380,7 @@ export class Engine {
     if (!net || !me || !jet) {
       seat.aboard = false; seat.flying = true; seat.weapons = true; seat.owner = -1;
       this.crewRequest = null;
-      this.setLook(this.settings.aircraft, this.settings.skin, Engine.OWN_ACCENT, this.ownMod());
+      this.setLook(this.ownCraft, this.settings.skin, Engine.OWN_ACCENT, this.ownMod());
     } else {
       seat.aboard = jet.seat2 !== null;
       seat.owner = jet.slot;
@@ -1357,7 +1388,7 @@ export class Engine {
       seat.weapons = jet.gunner === net.slot;
       if (!seat.aboard) this.crewRequest = null;
       // the shared jet wears its owner's colours; a jet of our own keeps the national livery
-      if (jet.slot === net.slot) this.setLook(this.settings.aircraft, this.settings.skin, Engine.OWN_ACCENT, this.ownMod());
+      if (jet.slot === net.slot) this.setLook(this.ownCraft, this.settings.skin, Engine.OWN_ACCENT, this.ownMod());
       else this.setLook(jet.aircraft, jet.skin, jet.color, jet.mod);
       const name = (s: number) => net.room?.players.find((q) => q.slot === s)?.name ?? "";
       this.crewTm.pilot = name(jet.flyer);
@@ -1497,6 +1528,10 @@ export class Engine {
       return;
     }
     const ac = this.ac;
+    if (ac.spec.fixedGear) {
+      this.events.emit("popup", { text: "TOO SLOW FOR FORMATION", points: 0, kind: "warn" });
+      return;
+    }
     _fwd.set(0, 0, -1).applyQuaternion(ac.quat);
     let best: number | null = null, bestScore = Infinity;
     for (const p of net.room?.players ?? []) {
@@ -1573,7 +1608,7 @@ export class Engine {
     if (this.net === net) return;
     this.detachNet();
     this.net = net;
-    net.setPlane(this.settings.aircraft, this.settings.skin, this.ownMod());
+    net.setPlane(this.ownCraft, this.settings.skin, this.ownMod());
     const sync = () => {
       if (net.room) this.remotes.setPlayers(net.room.players, net.jetSlot);
       else this.remotes.clear();
@@ -1723,7 +1758,7 @@ export class Engine {
   }
 
   toggleGear(): void {
-    if (this.ac.onGround) return;
+    if (this.ac.onGround || this.ac.spec.fixedGear) return;
     this.ac.gearDown = !this.ac.gearDown;
     this.ac.autoGear = false;
   }
@@ -1791,7 +1826,7 @@ export class Engine {
     this.acSnap = snapAircraft(this.ac);
     if (look && isAircraft(look.aircraft)) {
       const skin = isSkin(look.paint) ? look.paint : this.settings.skin;
-      this.setLook(look.aircraft, skin, Engine.OWN_ACCENT, skin === this.settings.skin && look.aircraft === this.settings.aircraft ? this.ownMod() : undefined);
+      this.setLook(look.aircraft, skin, Engine.OWN_ACCENT, skin === this.settings.skin && look.aircraft === this.ownCraft ? this.ownMod() : undefined);
       this.replayLook = true;
     }
     const crash = t.events.findIndex((e) => e.k === "crash");
@@ -1813,7 +1848,7 @@ export class Engine {
     this.replay = null;
     if (this.replayLook) {
       this.replayLook = false;
-      this.setLook(this.settings.aircraft, this.settings.skin, Engine.OWN_ACCENT, this.ownMod());
+      this.setLook(this.ownCraft, this.settings.skin, Engine.OWN_ACCENT, this.ownMod());
     }
     if (this.acSnap) restoreAircraft(this.ac, this.acSnap);
     this.acSnap = null;
@@ -2091,7 +2126,7 @@ export class Engine {
         return;
       }
       // real runways are short: the landing flaps come with the gear, as in the Landing Challenge
-      this.ac.spec = this.ac.gearT > 0.98 ? this.flapSpec() : AIRCRAFT[this.settings.aircraft].spec;
+      this.ac.spec = this.ac.gearT > 0.98 ? this.flapSpec() : AIRCRAFT[this.jet.aircraft].spec;
     }
     const sinkBefore = -this.ac.vel.y;
     const grounded = this.ac.onGround;
@@ -2115,7 +2150,8 @@ export class Engine {
 
   private flaps: { base: JetSpec; spec: JetSpec } | null = null;
   private flapSpec(): JetSpec {
-    const base = AIRCRAFT[this.settings.aircraft].spec;
+    const base = AIRCRAFT[this.jet.aircraft].spec; // a shared jet is its owner's type
+    if (base.fixedGear) return base; // its wing already has the lift
     if (this.flaps?.base !== base) this.flaps = { base, spec: withFlaps(base) };
     return this.flaps!.spec;
   }
@@ -2226,7 +2262,7 @@ export class Engine {
     if (this.pullUpTimer <= 0) {
       this.pullUpTimer = 1 / 15;
       let warn = false;
-      const approach = ac.gearDown && ac.speed < 110;
+      const approach = ac.gearDown && ac.speed < (ac.spec.fixedGear ? 55 : 110);
       if (airborne && !approach && ac.vel.y < 5) {
         for (let s = 0.75; s <= 4; s += 0.75) {
           const px = ac.pos.x + ac.vel.x * s, py = ac.pos.y + ac.vel.y * s, pz = ac.pos.z + ac.vel.z * s;
@@ -2379,7 +2415,7 @@ export class Engine {
       agl: ac.agl, gForce: ac.gForce,
       buffet: buffetAmount(ac.alpha, ac.spec.alphaStall, ac.speed, ac.onGround),
       roll: playing ? rollAmount(ac.onGround, ac.speed) : 0,
-      snowfall: this.env.params.snowfall, inCloud: this.cloudK,
+      snowfall: this.env.params.snowfall, inCloud: this.cloudK, prop: !!ac.spec.propSpeed,
     });
     this.render();
   };
@@ -2459,7 +2495,12 @@ export class Engine {
     if (this.landing) this.hoops.update(this.landing.nextHoop, this.time);
     this.updateGhost(p.night);
     if (this.net) this.remotes.update(this.net, dt, this.time, p.night, cam, this.viewport.w, this.viewport.h);
-    if (this.fleet) {
+    if (this.fleet && this.liveFeed && this.liveTraffic) {
+      const feed = this.liveFeed, was = this.fleet.isLive;
+      feed.update(this.settings.liveTraffic, this.liveSkyOn, document.hidden);
+      if (feed.planes === "live") { this.liveTraffic.update(feed.now()); this.fleet.setLive(this.liveTraffic.planes); }
+      else if (was) { this.fleet.setLive(null); this.liveTraffic.clear(); }
+      if (was !== this.fleet.isLive && this.state === "playing") this.events.emit("hint", { text: was ? "Live aircraft are not available now. The aircraft you see are simulated." : "The aircraft you see now are live." });
       // a room shares the server's clock, so everyone sees the same traffic; alone it stops with the pause
       this.soloClock = this.online ? this.net!.serverNow() : this.soloClock + simDt * 1000;
       this.fleet.update(this.soloClock, this.time, p.night, hf, cam, this.viewport.w, this.viewport.h);

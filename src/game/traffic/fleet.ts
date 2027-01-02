@@ -28,7 +28,7 @@ interface Model {
   lights: [THREE.Vector3, THREE.Vector3, THREE.Vector3];
 }
 
-interface Parts { body: THREE.Mesh; discs: THREE.Mesh | null; contrail: THREE.Mesh | null }
+interface Parts { body: THREE.Mesh; discs: THREE.Mesh; contrail: THREE.Mesh }
 
 /** Lights in the sky at once (three per aircraft). */
 const MAX_LIGHTS = 72;
@@ -51,7 +51,7 @@ void main() {
 `;
 
 /**
- * The simulated air traffic you see. Each aircraft is a plain mesh sharing its type's geometry and one
+ * The air traffic you see: simulated, or live aircraft in its place. Never both. Each aircraft is a plain mesh sharing its type's geometry and one
  * material, and the lights take their places from uniforms. Nothing is uploaded to GPU buffers while
  * flying: doing that every frame (as instancing needs) stalled the driver and halved the frame rate.
  */
@@ -62,7 +62,9 @@ export class Fleet {
   /** Metres the ground falls away per square metre of distance. */
   curve = 0;
   private readonly models: Record<TrafficKind, Model>;
-  private readonly parts: Parts[];
+  private readonly parts: Parts[] = [];
+  /** Live aircraft, shown instead of the simulated ones. */
+  private live: TrafficPlane[] | null = null;
   private readonly paint = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.2, roughness: 0.5 });
   private readonly disc = new THREE.MeshBasicMaterial({ color: 0x30343a, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false });
   private readonly vapour = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false });
@@ -77,10 +79,7 @@ export class Fleet {
       turboprop: { body: turboprop(), discs: discs([[-2.9, 2.75, -2.75, 1.3], [2.9, 2.75, -2.75, 1.3]], false), lights: [new THREE.Vector3(-9.8, 3.15, -0.6), new THREE.Vector3(9.8, 3.15, -0.6), new THREE.Vector3(0, 5.4, 7.2)] },
       helicopter: { body: helicopter(), discs: discs([[0, 3.35, 0, 5.4]], true), lights: [new THREE.Vector3(-1.3, 1.4, 0), new THREE.Vector3(1.3, 1.4, 0), new THREE.Vector3(0, 3.2, 6.6)] },
     };
-    this.parts = this.schedule.planes.map((t) => {
-      const m = this.models[t.kind];
-      return { body: this.mesh(m.body, this.paint), discs: m.discs && this.mesh(m.discs, this.disc), contrail: t.kind === "airliner" ? this.mesh(this.trail, this.vapour) : null };
-    });
+    this.grow();
     const geo = new THREE.BufferGeometry(), col = [1, 0.05, 0.05, 0.05, 1, 0.2, 2.2, 2.2, 2.2];
     geo.setAttribute("position", new THREE.Float32BufferAttribute(Array.from({ length: MAX_LIGHTS * 3 }, (_, i) => (i % 3 ? 0 : i / 3)), 3));
     geo.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: MAX_LIGHTS * 3 }, (_, i) => col[i % 9]), 3));
@@ -94,6 +93,27 @@ export class Fleet {
     for (let i = 0; i < TAGS; i++) this.tags.push({ slot: -1 - i, name: "", color: TAG_COLOR, x: 0, y: 0, visible: false, dist: 0, rank: 0 });
   }
 
+  private get planes(): TrafficPlane[] {
+    return this.live ?? this.schedule.planes;
+  }
+  get isLive(): boolean {
+    return this.live !== null;
+  }
+  /** Shows live aircraft, or null for the simulated ones. */
+  setLive(planes: TrafficPlane[] | null): void {
+    if (planes === this.live) return;
+    this.live = planes;
+    for (const m of this.parts) m.body.visible = m.discs.visible = m.contrail.visible = false;
+    this.grow();
+  }
+  /** A set of meshes for every aircraft in the list. */
+  private grow(): void {
+    while (this.parts.length < this.planes.length) {
+      const any = this.models.turboprop;
+      this.parts.push({ body: this.mesh(any.body, this.paint), discs: this.mesh(any.discs!, this.disc), contrail: this.mesh(this.trail, this.vapour) });
+    }
+  }
+
   private mesh(geo: THREE.BufferGeometry, mat: THREE.Material): THREE.Mesh {
     const m = new THREE.Mesh(geo, mat);
     m.matrixAutoUpdate = false;
@@ -104,32 +124,32 @@ export class Fleet {
 
   /** clock: ms, the same for everyone in a room. time: seconds, for the flashing lights. */
   update(clock: number, time: number, night: number, ground: GroundAt, cam: THREE.PerspectiveCamera, vw: number, vh: number): void {
-    this.schedule.update(clock);
+    if (!this.live) this.schedule.update(clock);
     const eye = cam.position, glow = 0.35 + night * 0.9;
     let lit = 0;
-    const show = (m: THREE.Mesh | null, on: boolean) => { if (m) { m.visible = on; if (on) m.matrix.copy(_m); } };
-    for (const t of this.schedule.planes) {
-      const d = t.gone ? Infinity : Math.hypot(t.x - eye.x, t.y - eye.y, t.z - eye.z), near = d < DRAW[t.kind], m = this.parts[t.id];
+    const show = (m: THREE.Mesh, on: boolean) => { m.visible = on; if (on) m.matrix.copy(_m); };
+    for (const t of this.planes) {
+      const d = t.gone ? Infinity : Math.hypot(t.x - eye.x, t.y - eye.y, t.z - eye.z), near = d < DRAW[t.kind], m = this.parts[t.id], model = this.models[t.kind];
       let pitch = t.pitch;
       if (t.ground && near) {
         // stand on the ground that is drawn, along its slope
         const fx = Math.sin(t.heading) * 5, fz = -Math.cos(t.heading) * 5;
         t.y = ground.heightAt(t.x, t.z);
         pitch = Math.atan2(ground.heightAt(t.x + fx, t.z + fz) - ground.heightAt(t.x - fx, t.z - fz), 10);
-      }
+      } else if (this.live && near) t.y = Math.max(t.y, ground.heightAt(t.x, t.z) + 2); // reported heights are rough
       _q.setFromEuler(_e.set(pitch, -t.heading, -t.bank));
       _m.compose(_p.set(t.x, t.y - d * d * this.curve, t.z), _q, ONE);
+      m.body.geometry = model.body;
+      if (model.discs) m.discs.geometry = model.discs;
       show(m.body, near);
-      show(m.discs, near && (t.speed > 0 || !t.ground)); // engines stopped when parked
+      show(m.discs, near && !!model.discs && (t.speed > 0 || !t.ground)); // engines stopped when parked
       if (d < LIGHT_RANGE && !(t.ground && t.speed === 0) && lit + 3 <= MAX_LIGHTS) {
         const flash = (time * 1.1 + t.id * 0.37) % 1 < 0.08 ? glow : 0;
-        this.models[t.kind].lights.forEach((l, i) => { _p.copy(l).applyMatrix4(_m); this.lamps[lit++].set(_p.x, _p.y, _p.z, i === 2 ? flash : glow); });
+        model.lights.forEach((l, i) => { _p.copy(l).applyMatrix4(_m); this.lamps[lit++].set(_p.x, _p.y, _p.z, i === 2 ? flash : glow); });
       }
-      if (m.contrail) {
-        const on = d < CONTRAIL_RANGE && t.y > CONTRAIL_FROM;
-        if (on) _m.compose(_p.set(t.x, t.y - d * d * this.curve, t.z), _q.setFromEuler(_e.set(0, -t.heading, 0)), ONE);
-        show(m.contrail, on);
-      }
+      const trail = t.kind === "airliner" && d < CONTRAIL_RANGE && t.y > CONTRAIL_FROM;
+      if (trail) _m.compose(_p.set(t.x, t.y - d * d * this.curve, t.z), _q.setFromEuler(_e.set(0, -t.heading, 0)), ONE);
+      show(m.contrail, trail);
     }
     this.lights.visible = lit > 0;
     this.lights.geometry.setDrawRange(0, lit);
@@ -137,10 +157,10 @@ export class Fleet {
     this.placeTags(cam, vw, vh);
   }
 
-  /** Labels the nearest moving aircraft. Every label says that it is simulated. */
+  /** Labels the nearest moving aircraft. Every label says whether it is live or simulated. */
   private placeTags(cam: THREE.PerspectiveCamera, vw: number, vh: number): void {
     const near: Array<{ t: TrafficPlane; d: number }> = [];
-    for (const t of this.schedule.planes) {
+    for (const t of this.planes) {
       if (t.gone || t.speed === 0) continue;
       const d = Math.hypot(t.x - cam.position.x, t.y - cam.position.y, t.z - cam.position.z);
       if (d < TAG_RANGE) near.push({ t, d });
@@ -151,7 +171,7 @@ export class Fleet {
       tag.visible = false;
       if (!n) return;
       _p.set(n.t.x, n.t.y + 12 - n.d * n.d * this.curve, n.t.z).project(cam);
-      tag.name = `SIM ${KIND_NAME[n.t.kind]} ${n.t.label}`;
+      tag.name = `${this.live ? "LIVE" : "SIM"} ${KIND_NAME[n.t.kind]} ${n.t.label}`;
       tag.dist = n.d;
       tag.visible = _p.z < 1 && Math.abs(_p.x) < 1.05 && Math.abs(_p.y) < 1.05;
       tag.x = (_p.x * 0.5 + 0.5) * vw;
@@ -167,7 +187,7 @@ export class Fleet {
 
   /** Adds the traffic to the minimap and the big map. */
   contacts(out: MapContact[]): void {
-    for (const t of this.schedule.planes) {
+    for (const t of this.planes) {
       if (!t.gone) out.push({ id: MAP_ID + t.id, x: t.x, z: t.z, heading: t.heading, kind: "traffic", name: KIND_NAME[t.kind], color: TAG_COLOR });
     }
   }

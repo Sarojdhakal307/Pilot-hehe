@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { AIRCRAFT, SKINS, applyMod } from "@/game/aircraft/catalog";
+import { AIRCRAFT, SKINS, applyMod, chosenAircraft } from "@/game/aircraft/catalog";
 import type { RunSummary, Settings, Stats, WorldThemeId, ViewMode } from "@/game/types";
 import { HIMALS } from "@/game/himals/himals";
 import { t } from "../i18n";
@@ -60,6 +60,7 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
     ...(preview ? online.slice(0, 1) : online), ["guide", t("guide", L), onGuide],
     ["history", t("history", L), onHistory], ["settings", t("settings", L), onSettings],
   ];
+  const plane = AIRCRAFT[chosenAircraft(settings, preview ? "real" : "classic")].name;
   return (
     <div className="main-menu absolute inset-0 z-30 safe-t safe-b safe-l safe-r">
       <div className="mm-top">
@@ -106,7 +107,7 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
             <span className="min-w-0">
               <span className="block text-lg font-extrabold leading-tight">{first ? "First flight" : "Fly now"}</span>
               <span className="block truncate text-[0.8rem]">
-                {first ? "A short guided take-off from Kathmandu" : `Explore · ${START_NAME[preview ? settings.realStart : settings.startLocation]} · ${AIRCRAFT[settings.aircraft].name}`}
+                {first ? "A short guided take-off from Kathmandu" : `Explore · ${START_NAME[preview ? settings.realStart : settings.startLocation]} · ${plane}`}
               </span>
             </span>
             <span className="ui-kbd hidden sm:inline-grid" aria-hidden>Enter</span>
@@ -134,8 +135,8 @@ export function MainMenu({ settings, stats, onFly, onMode, onGuide, onHistory, o
           <button type="button" className="mm-jet" onClick={onHangar}>
             <span className="mm-swatch" style={{ background: skinBackground(skin) }} aria-hidden />
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-bold leading-tight">{AIRCRAFT[settings.aircraft].name} <span className="font-normal text-[var(--muted)]">· {SKINS[settings.skin].name}</span></span>
-              <span className="block text-[0.75rem] text-[var(--muted)]">Hangar: change jet and paint</span>
+              <span className="block text-sm font-bold leading-tight">{plane} <span className="font-normal text-[var(--muted)]">· {SKINS[settings.skin].name}</span></span>
+              <span className="block text-[0.75rem] text-[var(--muted)]">Hangar: change {preview ? "aircraft" : "jet"} and paint</span>
             </span>
             <Icon name="hangar" size={18} style={{ color: "var(--gold)" }} />
           </button>
@@ -171,9 +172,11 @@ const VIEW_NAMES: Record<ViewMode, string> = {
   "chase-near": "Chase (near)", "chase-far": "Chase (far)", cockpit: "Cockpit", wingtip: "Wingtip", topdown: "Top-down", cinematic: "Cinematic", freelook: "Free-look",
 };
 
-export function PauseMenu({ settings, onResume, onRestart, onEnd, onSettings, onGuide, onTheme, onView, onPhoto, online = false }: {
+export function PauseMenu({ settings, onResume, onRestart, onEnd, onSettings, onGuide, onTheme, onLiveSky, onView, onPhoto, online = false }: {
   settings: Settings; onResume: () => void; onRestart: () => void; onEnd: () => void; onSettings: () => void; onGuide: () => void;
-  onTheme: (id: WorldThemeId) => void; onView: (v: ViewMode) => void; online?: boolean;
+  onTheme: (id: WorldThemeId) => void;
+  /** Real world only: follow Nepal's present time and weather. */
+  onLiveSky?: () => void; onView: (v: ViewMode) => void; online?: boolean;
   /** Solo only: the world stops, so the moment can be photographed. */
   onPhoto?: () => void;
 }) {
@@ -194,10 +197,11 @@ export function PauseMenu({ settings, onResume, onRestart, onEnd, onSettings, on
           <div className="ui-cap mb-1.5">{t("theme", L)}</div>
           <div className="flex flex-wrap gap-1.5">
             {(Object.keys(THEME_NAMES) as WorldThemeId[]).map((id) => (
-              <button key={id} type="button" className="btn min-h-[40px] px-3 py-1.5 text-sm" aria-pressed={settings.worldTheme === id} onClick={() => onTheme(id)}>
+              <button key={id} type="button" className="btn min-h-[40px] px-3 py-1.5 text-sm" aria-pressed={settings.worldTheme === id && !(onLiveSky && settings.liveSky)} onClick={() => onTheme(id)}>
                 {THEME_NAMES[id]}
               </button>
             ))}
+            {onLiveSky && <button type="button" className="btn min-h-[40px] px-3 py-1.5 text-sm" aria-pressed={settings.liveSky} onClick={onLiveSky}>Nepal now</button>}
           </div>
         </div>
         <div className="mt-1">

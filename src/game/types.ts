@@ -101,6 +101,11 @@ export interface Settings {
   startLocation: StartLocation;
   /** The same choice for the real world, which has more airports. */
   realStart: Start;
+  /** Real world only: fly the mountain plane instead of the chosen jet. */
+  mountainPlane: boolean;
+  /** Real world only: show live aircraft instead of simulated ones; use Nepal's present time and weather. */
+  liveTraffic: boolean;
+  liveSky: boolean;
   tutorialDone: boolean;
   /** Hangar: the aircraft type and paint scheme to fly. */
   aircraft: AircraftId;

@@ -17,6 +17,8 @@ export interface AudioFrame {
   snowfall: number;
   /** 0..1 while the camera is inside a cloud. */
   inCloud: number;
+  /** Propellers instead of jet engines. */
+  prop?: boolean;
 }
 
 /** D major pentatonic (Bhupali: Sa Re Ga Pa Dha), Hz. */
@@ -278,6 +280,14 @@ export class AudioSystem {
     this.whine.frequency.setTargetAtTime(380 + rpm * 1500, t, 0.05);
     this.whineFilter.frequency.setTargetAtTime(1800 + rpm * 2600, t, 0.05);
     this.whineGain.gain.setTargetAtTime(on * (0.012 + rpm * 0.028), t, tc);
+    if (f.prop) {
+      // the same layers, retuned: a low blade drone with little jet roar
+      this.roarGain.gain.setTargetAtTime(on * (0.1 + rpm * 0.14), t, tc);
+      this.coreGain.gain.setTargetAtTime(on * rpm * 0.03, t, tc);
+      this.whine.frequency.setTargetAtTime(62 + rpm * 34, t, 0.1);
+      this.whineFilter.frequency.setTargetAtTime(190 + rpm * 150, t, 0.1);
+      this.whineGain.gain.setTargetAtTime(on * (0.12 + rpm * 0.14), t, tc);
+    }
     this.abGain.gain.setTargetAtTime(f.active && f.afterburner ? 0.38 : 0, t, 0.15);
     this.windFilter.frequency.setTargetAtTime(300 + speed * 1300 + Math.max(0, f.gForce - 2) * 120, t, tc);
     this.windGain.gain.setTargetAtTime(f.active ? speed * speed * 0.22 : 0, t, tc);

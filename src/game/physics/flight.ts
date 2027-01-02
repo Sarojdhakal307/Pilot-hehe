@@ -74,8 +74,8 @@ export class Aircraft {
     this.onGround = onGround;
     this.everAirborne = !onGround;
     this.chute = false;
-    this.gearDown = onGround;
-    this.gearT = onGround ? 1 : 0;
+    this.gearDown = onGround || !!this.spec.fixedGear;
+    this.gearT = this.gearDown ? 1 : 0;
     this.throttle = onGround ? 0 : 0.75;
     this.afterburner = false;
     this.gForce = 1;
@@ -92,7 +92,7 @@ export class Aircraft {
     this.prevQuat.copy(this.quat);
     this.time += dt;
     this.throttle = clamp(c.throttle, 0, 1);
-    this.afterburner = c.afterburner && this.throttle > 0.9;
+    this.afterburner = c.afterburner && this.throttle > 0.9 && this.spec.thrustAB > this.spec.thrustDry;
 
     _fwd.set(0, 0, -1).applyQuaternion(this.quat);
     _up.set(0, 1, 0).applyQuaternion(this.quat);
@@ -103,7 +103,7 @@ export class Aircraft {
     this.beta = speed > 2 ? Math.atan2(vx, Math.max(vz, 1)) : 0;
     const rho = airDensity(this.pos.y);
     const q = dynamicPressure(rho, speed);
-    const auth = controlAuthority(q);
+    const auth = controlAuthority(q, this.spec.authoritySpeed);
     this.mach = speed / speedOfSound(this.pos.y);
 
     // stall: high alpha or too slow while airborne
@@ -137,7 +137,7 @@ export class Aircraft {
     if (this.onGround) {
       cmdRoll = 0;
       cmdYaw = c.yaw * 0.45 * Math.min(1, speed / 15); // nose-wheel steering
-      if (speed < 65) cmdPitch = 0; // can't rotate before ~235 km/h
+      if (speed < (this.spec.rotateSpeed ?? 65)) cmdPitch = 0; // jets can't rotate before ~235 km/h
     }
     // stall protection (arcade): push the nose down before the wing quits instead of after
     if (arcade && !this.onGround && stallness > 0.05) {
@@ -183,7 +183,7 @@ export class Aircraft {
     const gearDrag = this.gearT;
     const cl = liftCoefficient(this.alpha, this.spec);
     const cd = dragCoefficient(cl, this.mach, gearDrag, this.spec);
-    const T = engineThrust(this.throttle, this.afterburner, rho, this.spec);
+    const T = engineThrust(this.throttle, this.afterburner, rho, this.spec, speed);
     _force.copy(_fwd).multiplyScalar(T);
     if (speed > 1) {
       _vhat.copy(this.vel).divideScalar(speed);
@@ -201,7 +201,8 @@ export class Aircraft {
     this.pos.addScaledVector(this.vel, dt);
 
     // gear animation & auto gear
-    if (this.autoGear && !this.onGround && this.everAirborne) {
+    if (this.spec.fixedGear) this.gearDown = true;
+    else if (this.autoGear && !this.onGround && this.everAirborne) {
       if (this.gearDown && this.agl > 60 && this.vel.y > 0 && speed > 95) this.gearDown = false;
     }
     this.gearT = clamp(this.gearT + (this.gearDown ? dt : -dt) * 0.55, 0, 1);
@@ -221,7 +222,8 @@ export class Aircraft {
     _tmp.set(0, 0.5, 7.5).applyQuaternion(this.quat).add(this.pos);
     const tailHit = !this.onGround && _tmp.y < hf.heightAt(_tmp.x, _tmp.z) + 0.2;
 
-    if (this.agl > 0.05 && !noseHit && !tailHit) {
+    // a slow plane rises gently: a jet's margin would hold it on the runway
+    if (this.agl > (this.spec.fixedGear ? 0.002 : 0.05) && !noseHit && !tailHit) {
       if (this.onGround && this.agl > 0.6) {
         this.onGround = false;
         this.chute = false;
@@ -264,7 +266,7 @@ export class Aircraft {
       // rolling resistance; automatic braking at idle
       const mu = c.throttle < 0.05 ? 0.45 : 0.022;
       // throttle closed after a landing on a real runway: the brake parachute comes out by itself
-      if (hf.sloped) this.chute = c.throttle < 0.05 && this.everAirborne && speed > (this.chute ? CHUTE_DROP : 35);
+      if (hf.sloped && !this.spec.fixedGear) this.chute = c.throttle < 0.05 && this.everAirborne && speed > (this.chute ? CHUTE_DROP : 35);
       const pull = this.chute ? dynamicPressure(airDensity(this.pos.y), speed) * CHUTE_AREA / this.spec.mass : 0;
       const decel = (mu * G + pull) * dt;
       if (speed > decel) this.vel.multiplyScalar(1 - decel / speed);
@@ -272,7 +274,7 @@ export class Aircraft {
       // attitude: wings level, nose not below the ground
       const heading = _euler.y;
       let p = clamp(_euler.x, tilt, tilt + 0.3);
-      if (hf.sloped && speed < 65) p += (tilt - p) * damp(3, dt); // the nose wheel settles onto the slope
+      if (hf.sloped && speed < (this.spec.rotateSpeed ?? 65)) p += (tilt - p) * damp(3, dt); // the nose wheel settles onto the slope
       _euler.set(p, heading, _euler.z * (1 - damp(8, dt)), "YXZ");
       this.quat.setFromEuler(_euler);
       if (this.rates.x < 0 && p <= tilt) this.rates.x = 0;

@@ -1,7 +1,9 @@
 "use client";
 
 // Mode screens for Explore, Strike (story campaign) and Dogfight. Race keeps its own screen (race.tsx).
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { AIRCRAFT } from "@/game/aircraft/catalog";
+import { liveOffered } from "@/game/live/feed";
 import type { Settings, Start, StartLocation, Stats } from "@/game/types";
 import { CLASSIC_STARTS, startsIn } from "@/game/world/starts";
 import { REAL_RUNWAYS } from "@/game/world/runway";
@@ -42,9 +44,9 @@ export function saveStrikeWin(start: StartLocation, d: Difficulty): StrikeProgre
   return p;
 }
 
-function Choice({ on, onClick, children, accent }: { on: boolean; onClick: () => void; children: React.ReactNode; accent?: string }) {
+function Choice({ on, onClick, children, accent, disabled }: { disabled?: boolean; on: boolean; onClick: () => void; children: React.ReactNode; accent?: string }) {
   return (
-    <button type="button" onClick={onClick} aria-pressed={on} className="choice" style={accent ? { ["--choice" as string]: accent } : undefined}>
+    <button type="button" onClick={onClick} disabled={disabled} aria-pressed={on} className="choice" style={accent ? { ["--choice" as string]: accent } : disabled ? { opacity: 0.55 } : undefined}>
       {children}
     </button>
   );
@@ -65,19 +67,38 @@ function StartChoice({ s, on, onClick, real, label }: { s: Start; on: boolean; o
   );
 }
 
+function Option({ on, onClick, label, note, disabled }: { on: boolean; onClick: () => void; label: string; note: string; disabled?: boolean }) {
+  return (
+    <Choice on={on} onClick={onClick} disabled={disabled}>
+      <span className="block text-sm font-semibold leading-tight">{label}</span>
+      <span className="block text-xs" style={{ color: "var(--muted)" }}>{note}</span>
+    </Choice>
+  );
+}
+
 const Cap = ({ children }: { children: React.ReactNode }) => <h3 className="ui-cap mb-2">{children}</h3>;
 
 // ------------------------------------------------------------------ Explore
 
-export function ExploreSelect({ settings, stats, preview, onBack, onStartChange, onSolo, onTogether }: {
+export function ExploreSelect({ settings, stats, preview, onBack, onStartChange, onUpdate, onSolo, onTogether }: {
   settings: Settings; stats: Stats;
   /** The Real Nepal preview: its own places, and no tutorial. */
   preview?: boolean; onBack: () => void; onStartChange: (s: Start) => void;
+  onUpdate: (patch: Partial<Settings>) => void;
   onSolo: (start: Start, tutorial: boolean) => void; onTogether: (start: Start) => void;
 }) {
   const L = settings.language;
   const [tutorial, setTutorial] = useState(!settings.tutorialDone && !preview);
   const start = preview ? settings.realStart : settings.startLocation;
+  // null: not known yet. Live aircraft need a server that fetches them.
+  const [offered, setOffered] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!preview) return;
+    let on = true;
+    void liveOffered().then((ok) => { if (on) setOffered(ok); });
+    return () => { on = false; };
+  }, [preview]);
+  const live = settings.liveTraffic && offered !== false;
   return (
     <ScreenFrame title="Explore" icon="explore" accent={MODE_META.explore.color} kicker="Mode" onBack={onBack} backLabel={t("back", L)}
       footer={
@@ -89,7 +110,7 @@ export function ExploreSelect({ settings, stats, preview, onBack, onStartChange,
       <p className="mb-4 text-sm" style={{ color: "var(--muted)" }}>
         Fly anywhere over Nepal. Points flow while you fly: the lower you are above the ground, the bigger the multiplier. Golden beams mark the great himals.
         Find all {HIMALS.length} for a big bonus. {!preview ? "With friends, you can share a jet, fly in formation and talk on the radio."
-          : "This preview has the whole country at its real size, with 16 airports. The other aircraft you meet are simulated, not live flights. Flights here aren't saved."}
+          : "This preview has the whole country at its real size, with 16 airports. Flights here aren't saved."}
       </p>
       <div className="callout mb-5">
         <Icon name="peak" size={18} style={{ color: "var(--gold)" }} />
@@ -100,6 +121,25 @@ export function ExploreSelect({ settings, stats, preview, onBack, onStartChange,
       <div className="mb-5 grid grid-cols-2 gap-2">
         {startsIn(preview ? "real" : "classic").map((s) => <StartChoice key={s} s={s} on={start === s} onClick={() => onStartChange(s)} real={preview} />)}
       </div>
+      {preview && <>
+        <Cap>Aircraft to fly</Cap>
+        <div className="mb-5 grid grid-cols-2 gap-2">
+          <Option on={!settings.mountainPlane} onClick={() => onUpdate({ mountainPlane: false })} label={AIRCRAFT[settings.aircraft].name} note="Your jet from the hangar" />
+          <Option on={settings.mountainPlane} onClick={() => onUpdate({ mountainPlane: true })} label={AIRCRAFT.stol.name} note="Slow propeller plane for short runways like Lukla" />
+        </div>
+        <Cap>Other aircraft</Cap>
+        <div className="mb-5 grid grid-cols-2 gap-2">
+          <Option on={!live} onClick={() => onUpdate({ liveTraffic: false })} label="Simulated" note="Invented flights, labelled SIM" />
+          <Option on={live} disabled={!offered} onClick={() => onUpdate({ liveTraffic: true })} label="Live"
+            note={offered === false ? "Not available on this server" : "Aircraft in the air now, labelled LIVE. Some are missing and positions are rough."} />
+        </div>
+        <Cap>Sky</Cap>
+        <div className="mb-5 grid grid-cols-2 gap-2">
+          <Option on={!settings.liveSky} onClick={() => onUpdate({ liveSky: false })} label="Chosen theme" note="Change it in flight with T" />
+          <Option on={settings.liveSky} onClick={() => onUpdate({ liveSky: true })} label="Nepal now"
+            note={offered ? "The real time of day, with the clouds and haze Kathmandu airport reports" : "The real time of day"} />
+        </div>
+      </>}
       {!preview && <label className="flex min-h-[44px] cursor-pointer items-center gap-3 rounded-[var(--radius)] border p-3" style={{ borderColor: "var(--border)" }}>
         <input type="checkbox" className="h-5 w-5 accent-[var(--accent)]" checked={tutorial} onChange={(e) => setTutorial(e.target.checked)} />
         <span className="text-sm font-semibold">{t("tutorialOffer", L)}</span>

@@ -16,7 +16,7 @@ import { defaultSettings } from "../src/game/settings";
 import { emptyProgress } from "../src/game/progression/progress";
 import { flightXp } from "../src/game/progression/xp";
 import type { FlightRecord, LandingRecord } from "../src/game/types";
-import { AIRCRAFT } from "../src/game/aircraft/catalog";
+import { AIRCRAFT, AIRCRAFT_IDS } from "../src/game/aircraft/catalog";
 import { RUNWAYS } from "../src/game/himals/himals";
 
 // a made-up runway pointing east (heading 90°), 2,000 m long
@@ -99,7 +99,7 @@ describe("approach paths and speeds", () => {
     expect(smoothPath(p, 900)).toEqual(p);
   });
   it("asks for an approach speed above the stall, lower with flaps, higher at Lukla", () => {
-    for (const ac of Object.values(AIRCRAFT)) {
+    for (const ac of AIRCRAFT_IDS.map((id) => AIRCRAFT[id])) { // the mountain plane is not in this mode
       const clean = approachSpeed(ac.spec, RUNWAYS.kathmandu.level), flaps = approachSpeed(withFlaps(ac.spec), RUNWAYS.kathmandu.level);
       expect(flaps).toBeCloseTo(clean / Math.sqrt(FLAP_LIFT), 5);
       expect(approachSpeed(withFlaps(ac.spec), RUNWAYS.lukla.level)).toBeGreaterThan(flaps);

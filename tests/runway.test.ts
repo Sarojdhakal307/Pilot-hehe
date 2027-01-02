@@ -9,6 +9,7 @@ import type { RunwayWorld } from "../src/game/world/world";
 import { Aircraft } from "../src/game/physics/flight";
 import { airDensity } from "../src/game/physics/aero";
 import { AIRCRAFT, AIRCRAFT_IDS } from "../src/game/aircraft/catalog";
+import { engineThrust, levelTopSpeed, stallSpeed } from "../src/game/physics/aero";
 import { approachSpeed, withFlaps } from "../src/game/landing/landing";
 
 const all = realRunways(REAL_PROJECTION), [ktm, lukla, ...others] = all;
@@ -152,6 +153,71 @@ describe("sloping ground", () => {
       expect(along).toBeLessThan(527);
     });
   }
+
+  describe("the mountain plane", () => {
+    const J = AIRCRAFT.stol.spec;
+    const plane = () => { const ac = new Aircraft(); ac.spec = J; ac.assist = "arcade"; return ac; };
+
+    it("is slow, and lifts off any runway in a fraction of its length", () => {
+      expect(stallSpeed(0, J)).toBeGreaterThan(28);
+      expect(stallSpeed(0, J)).toBeLessThan(36);
+      expect(levelTopSpeed(3000, 1, false, J)).toBeGreaterThan(75);
+      expect(levelTopSpeed(3000, 1, true, J)).toBeLessThan(115);
+      expect(engineThrust(1, true, 1.225, J)).toBe(engineThrust(1, false, 1.225, J));
+      for (const r of all) {
+        const g = ground(r), ac = plane(), p = at(r, 20);
+        ac.reset(p.x, g.heightAt(p.x, p.z) + J.gearHeight, p.z, r.heading, 0, true);
+        let rolled = 0;
+        for (let i = 0; i < 90 / DT && ac.agl < 120; i++) {
+          expect(ac.step(DT, { pitch: ac.speed > 40 ? 0.3 : 0, roll: 0, yaw: 0, throttle: 1, afterburner: true }, g, false), r.id).not.toBe("crash");
+          if (ac.onGround) rolled = Math.hypot(ac.pos.x - p.x, ac.pos.z - p.z);
+        }
+        if (process.env.TRACE) console.log("roll", r.id, r.length.toFixed(0), rolled.toFixed(0), ac.speed.toFixed(0));
+        expect(ac.agl, r.id).toBeGreaterThan(120);
+        expect(rolled, r.id).toBeLessThan(r.length * 0.85);
+        expect(ac.gearDown && ac.gearT === 1 && !ac.afterburner).toBe(true);
+      }
+    });
+
+    it("still climbs over the high passes", () => {
+      const flat: Surface = { ...ktmGround, heightAt: () => 0 }, ac = plane();
+      ac.reset(0, 6000, 0, 0, 75, false);
+      for (let i = 0; i < 60 / DT; i++) {
+        const want = 0.03, pitch = Math.max(-1, Math.min(1, (want - ac.vel.y / ac.speed) * 3 - ac.rates.x));
+        ac.step(DT, { pitch, roll: 0, yaw: 0, throttle: 1, afterburner: false }, flat, false);
+      }
+      if (process.env.TRACE) console.log("climb", ac.pos.y.toFixed(0), ac.speed.toFixed(0));
+      expect(ac.pos.y).toBeGreaterThan(6080);
+      expect(ac.stalling).toBe(false);
+    });
+
+    it("lands uphill at Lukla and stops in under 300 m, without a parachute", () => {
+      const up = { ...lukla, heading: lukla.heading + Math.PI }, ac = plane(), v = approachSpeed(J, 2790);
+      const slope = 61 / 527, touch = 60, s = Math.sin(up.heading), c = Math.cos(up.heading), g0 = -0.07, g1 = slope - 0.02, R = (v * v) / 2, arc = (g1 - g0) * R;
+      const end = 2784 + slope * touch + J.gearHeight, low = end - g1 * arc + ((g1 - g0) * arc) / 2;
+      const path = (d: number) => { const u = d - (touch - arc); return d > touch ? end + g1 * (d - touch) : low + g0 * u + (u > 0 ? (u * u) / (2 * R) : 0); };
+      const want = (d: number) => (path(d + 1) - path(d - 1)) / 2;
+      const p = at(up, -1500);
+      ac.reset(p.x, path(-1500), p.z, up.heading, v, false);
+      let touched = -1, along = -1500, res = "none", chute = false;
+      for (let i = 0; i < 90 / DT; i++) {
+        along = (ac.pos.x - up.x) * s - (ac.pos.z - up.z) * c + up.length / 2;
+        const q = 0.5 * airDensity(ac.pos.y) * ac.speed ** 2, climb = want(along) * v + (path(along) - ac.pos.y) * 0.6;
+        const lift = J.mass * (9.81 + (want(along + 5) - want(along - 5)) * 0.1 * v * v + (climb - ac.vel.y) * 1.6);
+        const turn = (lift / J.mass - 9.81) / ac.speed, alpha = lift / (q * J.wingArea * J.clAlpha), onG = ac.onGround;
+        const pitch = Math.max(-1, Math.min(1, ((alpha - ac.alpha) * 4 + turn) / J.pitchRate));
+        res = ac.step(DT, { pitch: onG ? 0 : pitch, roll: 0, yaw: 0, throttle: onG || along > 0 ? 0 : Math.max(0, Math.min(1, 0.45 + (v - ac.speed) * 0.2)), afterburner: false }, luklaGround, false);
+        chute ||= ac.chute;
+        if (res === "touchdown" && touched < 0) touched = along;
+        if (res === "crash" || (ac.onGround && ac.speed < 0.5)) break;
+      }
+      if (process.env.TRACE) console.log("land", res, touched.toFixed(0), along.toFixed(0), v.toFixed(0));
+      expect(res).not.toBe("crash");
+      expect(touched).toBeGreaterThan(0);
+      expect(along).toBeLessThan(300);
+      expect(chute).toBe(false);
+    });
+  });
 
   it("stops a jet that runs off the end into the hill", () => {
     const wall: Surface = { ...ktmGround, sloped: true, heightAt: (_x, z) => Math.max(0, -z - 200) * 0.6 };

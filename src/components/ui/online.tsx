@@ -6,7 +6,7 @@ import type { Settings, Start, StartLocation } from "@/game/types";
 import { CLASSIC_STARTS, classicStart, startsIn } from "@/game/world/starts";
 import { COURSES, type CourseId } from "@/game/race/courses";
 import type { NetStatus } from "@/game/net/client";
-import { AIRCRAFT, SKINS } from "@/game/aircraft/catalog";
+import { AIRCRAFT, SKINS, chosenAircraft } from "@/game/aircraft/catalog";
 import { DEFAULT_MISSILES, MAX_PLAYERS, MISSILE_CHOICES, cleanName, crewAllowed, isBattleMode, normalizeRoomCode, type BattleRow, type PlayerInfo, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomOptions } from "@/game/net/protocol";
 import { DOGFIGHT_KILLS, HOSTILE_FORCE } from "@/game/combat/weapons";
 import { CHAPTERS, DIFFICULTIES, DIFFICULTY, TEAMS, TEAM_KILLS, chapterFor, type Difficulty } from "@/game/combat/campaign";
@@ -462,7 +462,7 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
           </div>
           {me?.crewOf === null && (
             <button type="button" className="btn min-h-0 justify-between py-2 text-sm" onClick={onHangar}>
-              <span className="inline-flex items-center gap-2"><Icon name="hangar" size={16} /> {AIRCRAFT[settings.aircraft].name} · {SKINS[settings.skin].name}</span><span className="font-bold" style={{ color: "var(--accent-2)" }}>Hangar →</span>
+              <span className="inline-flex items-center gap-2"><Icon name="hangar" size={16} /> {AIRCRAFT[chosenAircraft(settings, room.world)].name} · {SKINS[settings.skin].name}</span><span className="font-bold" style={{ color: "var(--accent-2)" }}>Hangar →</span>
             </button>
           )}
           <div>

@@ -1129,6 +1129,7 @@ Planned for about 5 players at once, so the map data is served from the existing
 | R7 | Live aircraft, real weather, a short-runway plane for Lukla | ✅ |
 | V1 | Realistic light, sky, clouds, ground and buildings | ✅ |
 | V2 | Kathmandu airport: taxiways, aprons, terminals, hangars, tower | ✅ |
+| V3 | Satellite ground colour for the Kathmandu Valley | ✅ |
 
 ### R1: foundations ✅
 
@@ -1323,7 +1324,31 @@ Cut out of the OpenStreetMap extract by `scripts/build-airport.mjs` into `src/ga
 
 Limits: building heights, colours and hangar shapes are estimates; there are no jet bridges, vehicles or signs; you can fly through buildings, as in the rest of the city.
 
-Next: V3 satellite ground colour, V4 trees and houses in the gaps, V5 the rest of Nepal.
+### V3: satellite ground colour, Kathmandu Valley ✅
+
+`scripts/build-satellite.mjs` makes three WebP pictures in `public/terrain/` from seven clear Sentinel-2 dates (October to December, 2024–2026). They ship with the game: no map rebuild or upload.
+
+- 41 × 31 km at 10 m per pixel. Each pixel uses the middle dates by brightness, which removes clouds and their shadows.
+- Stored as fine brightness (one channel, 10 m) and coarse colour (40 m). Low and medium load a half-size brightness picture.
+- The ground shader shows it fully from about 1.8 km away. Closer, the drawn ground and its grain mix in. Water, the main roads, the airport and roofs are still drawn on top. The edge fades over about 4 km.
+- Field, grass and town colours in the rest of Nepal were moved towards the valley's measured averages.
+- It loads in the background. Without it, the ground looks as it does elsewhere. It is loaded again after a lost graphics context.
+- Licence: free to copy, change and distribute with the notice "contains modified Copernicus Sentinel data [year]", shown in the site footer and the guide.
+
+| Check (same laptop, 1280×720, out of Kathmandu) | Without the picture | With it |
+|---|---|---|
+| Extra download, High / Low | – | 2.4 MB / 0.9 MB, once |
+| Video memory, High / Low (calculated) | – | 21 MB / 8 MB |
+| High and Low, capped at 60 | – | 60 fps, 99% of frames within 17 ms |
+| High, uncapped (two runs each) | 84 and 104 fps | 105 and 101 fps |
+| Low, uncapped | 176 fps | 198 fps |
+| Real phone | – | **not tested** |
+
+The uncapped runs vary more than the picture costs, so read them as "no measurable cost".
+
+Limits: 10 m pixels look soft from low height, and trees and houses don't always stand where the picture shows them. It shows autumn in every season. Hills keep a little of the real sun's shading.
+
+Next: V4 trees and houses in the gaps, V5 the rest of Nepal.
 
 ---
 

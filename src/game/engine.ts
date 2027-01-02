@@ -12,6 +12,7 @@ import type { TerrainView } from "./terrain/view";
 import { StreamedWorld } from "./stream/streamed";
 import { tileSize } from "./stream/tiles";
 import { AirportScene, pavementTexture } from "./effects/airport";
+import { loadSatellite, satelliteRect } from "./world/satellite";
 import { drawPavement, kathmanduAirport, type Airport, type Pavement } from "./world/airport";
 import { stopsOnGround } from "./traffic/schedule";
 import { BuildingLook } from "./stream/buildings";
@@ -264,6 +265,9 @@ export class Engine {
   private liveSkyOn = false;
   private soloClock = Date.now();
   private disposables: Array<{ dispose(): void }> = [];
+  private satellite: Awaited<ReturnType<typeof loadSatellite>> | null = null;
+  /** Real world only. Called again after a lost graphics context, because the decoded pictures aren't kept. */
+  private loadSatellite: (() => void) | null = null;
   private sky!: Sky;
   private clouds!: Clouds;
   private plumes: SnowPlumes | null = null;
@@ -524,6 +528,24 @@ export class Engine {
     look.stream.uAirport.value = paved.texture;
     look.stream.uAirportRect.value = paved.rect;
     this.disposables.push(noise, look.material, look.waterTex, look.blank, paved.texture);
+    // not waited for: the ground is drawn without it until it is there
+    this.loadSatellite = () => {
+      const s = look.stream, old = this.satellite;
+      s.uSat.value = 0;
+      s.uSatLight.value = s.uSatColour.value = look.blank;
+      this.satellite = null;
+      old?.light.dispose();
+      old?.colour.dispose();
+      loadSatellite(this.quality.tier >= 2, this.abort.signal).then((got) => {
+        if (this.disposed || this.satellite) { got.light.dispose(); got.colour.dispose(); return; }
+        this.satellite = got;
+        s.uSatLight.value = got.light;
+        s.uSatColour.value = got.colour;
+        s.uSatRect.value = satelliteRect(REAL_PROJECTION);
+        s.uSat.value = 1;
+      }).catch((e) => { if (!this.disposed) console.warn("No satellite ground colour:", e); });
+    };
+    this.loadSatellite();
     const { cities, discs } = this.placeCities(world, look.uniforms, 1);
     this.terrain = world;
     this.runways = realRunways(REAL_PROJECTION);
@@ -654,6 +676,8 @@ export class Engine {
     }
     this.terrain?.dispose();
     for (const d of this.disposables) d.dispose();
+    this.satellite?.light.dispose();
+    this.satellite?.colour.dispose();
     this.jet.dispose();
     this.ghostJet?.dispose();
     this.ghostMat?.dispose();
@@ -2809,6 +2833,7 @@ export class Engine {
       this.envProbe = new EnvProbe(this.renderer, this.env);
       this.scene.environment = null;
     }
+    this.loadSatellite?.();
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.frame);
     this.events.emit("contextLost", false);

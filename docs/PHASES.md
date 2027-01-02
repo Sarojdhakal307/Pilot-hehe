@@ -1125,8 +1125,8 @@ Planned for about 5 players at once, so the map data is served from the existing
 | R3 | Kathmandu and Lukla airports with real lengths and slopes; landing on slopes | ✅ |
 | R4 | Land cover, rivers, roads and buildings | ✅ |
 | R5 | Simulated air traffic; multiplayer in the real world | ✅ |
-| R6 | All of Nepal and the other main airports | Built; **frame rate still to be measured** |
-| R7 | Optional: live aircraft, real weather, a short-runway plane for Lukla | ⏳ |
+| R6 | All of Nepal and the other main airports | ✅ |
+| R7 | Live aircraft, real weather, a short-runway plane for Lukla | ✅ |
 
 ### R1: foundations ✅
 
@@ -1230,7 +1230,7 @@ Limits:
 - Traffic has no sound.
 - Back seats, formation, voice and reconnecting use the same code as the classic world and were not tried by hand in the real one.
 
-### R6: all of Nepal (built; frame rate still to be measured)
+### R6: all of Nepal ✅
 
 - **Map:** full detail for every zoom-11 tile within 8 km of Nepal: 694 tiles of 17 × 17 km instead of 78. The manifest lists the first and last tile of each row, so the area follows the border instead of a rectangle, and so does the "turn back" warning.
 - **Airports:** 14 more, 16 in all: Dhangadhi, Surkhet, Nepalgunj, Simikot, Jumla, Lumbini, Jomsom, Pokhara (the new airport), Bharatpur, Simara, Janakpur, Tumlingtar, Biratnagar and Bhadrapur. Ends and lengths come from OpenStreetMap (Lumbini's from OurAirports), heights from the map's elevation data. Widths are the published ones where known.
@@ -1245,7 +1245,10 @@ Limits:
 | Runways against the elevation data | within 5 m | within 2.7 m |
 | Take-off, all four jets, all 14 new runways (simulated) | no crash, within the runway | passed |
 | Classic world | unchanged | heights and flight identical |
-| Frame rate, download for the first view | as R4 | **not measured**: the laptop was on a nearly empty battery, which slowed the classic world to 15 fps as well |
+| Frame rate, High, climbing out of Kathmandu and out of Pokhara | 60 fps | 60 fps, 99% of frames within 17.1 ms (production build, laptop plugged in) |
+| Frame rate, Low, phone-sized window on the laptop, parked at Pokhara | 60 fps | 60 fps, 99% within 17.1 ms |
+| Starting in the air over Pokhara, High | 60 fps | 59.3 fps, 99% within 33.3 ms |
+| Download for the first view, High | ≤ 6 MB | 4.1 to 5.4 MB (Kathmandu is the largest) |
 | Real phone; landing by hand at the new airports | works | **not tested** |
 
 Limits:
@@ -1253,6 +1256,32 @@ Limits:
 - Simulated traffic still flies only between Kathmandu, Lukla and Everest Base Camp, and overhead.
 - Lengths are up to 3% too long in the far north, because of the map projection.
 - The border line on the map is approximate.
+
+### R7: live aircraft, real weather, mountain plane ✅
+
+- **Mountain plane:** the Danphe T-2, an invented twin-propeller plane, chosen in the Explore screen or the hangar. It flies in the real world only: classic rooms turn it into the fighter, and the classic hangar doesn't show it. The chosen jet is kept. Fixed wheels, no afterburner, weapons, brake parachute or formation autopilot.
+- **Live aircraft:** `src/server/live.ts` asks [adsb.lol](https://www.adsb.lol/) at most every 15 seconds and everyone shares the answer at `/live.json`. Nothing is asked while nobody uses it, and nothing about players is sent. Military aircraft and those whose owners asked not to be shown are left out.
+- **Live or simulated, never both:** labels start with LIVE or SIM and the map legend says which. If the feed fails for a minute the simulated aircraft come back, with a message.
+- **Nepal now:** the real position of the sun, with the clouds and haze from Kathmandu airport's report (every 10 minutes). Any other theme switches it off.
+- **Off by default:** the server needs `LIVE_DATA=1`. Without it "Live" is greyed out, and "Nepal now" still follows the sun.
+
+| Check | Target | Measured |
+|---|---|---|
+| Mountain plane take-off (simulated), all 16 runways | within 85% of the runway | passed: 362 of 527 m at Lukla, 454 of 637 m at Simikot |
+| Landing uphill at Lukla (simulated) | stops within 300 m | stops 252 m from the start of the runway |
+| Classic world | unchanged | heights and flight identical |
+| High, out of Kathmandu, live aircraft and sky / simulated | 60 fps | 60 fps both, 99% of frames within 17.1 ms |
+| Low, mountain plane, out of Simikot | 60 fps | 59.8 fps, 99% within 17.1 ms, one frame of 33 ms |
+| Server with live data off | as before | `/live.json` answers 404, simulated aircraft stay |
+| Two players, one in the mountain plane | each sees the other's type | passed |
+| Landing by hand, real phone, engine sound by ear | works | **not tested** |
+
+Limits:
+
+- Before switching live aircraft on for the public site, contact adsb.lol: they ask production users to.
+- Volunteers' receivers don't cover every valley, so low aircraft in the mountains are often missing. Heights are pressure heights and can be off by 100 m or more.
+- Only Kathmandu reports weather, so the same clouds are used everywhere. Wind is not simulated.
+- In a room, each player chooses live or simulated aircraft for themselves.
 
 ---
 

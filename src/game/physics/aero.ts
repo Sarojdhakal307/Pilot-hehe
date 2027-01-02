@@ -8,6 +8,12 @@ export interface JetSpec {
   mass: number; wingArea: number; thrustDry: number; thrustAB: number; cd0: number; inducedK: number; clAlpha: number;
   alphaStall: number; clMax: number; gearDrag: number; maxG: number; minG: number; pitchRate: number; rollRate: number; yawRate: number;
   gearHeight: number; bellyHeight: number;
+  /** Propellers: thrust falls with speed, to half at this many m/s. Jets: unset. */
+  propSpeed?: number;
+  /** Speed (m/s) from which the nose can be raised on the runway, and from which the controls are fully effective. */
+  rotateSpeed?: number; authoritySpeed?: number;
+  /** Wheels that stay down. Their drag is part of cd0. */
+  fixedGear?: boolean;
 }
 
 /** The baseline fighter; other aircraft types are variations of it (see aircraft/catalog.ts). */
@@ -62,15 +68,16 @@ export function dragCoefficient(cl: number, mach: number, gearDown: number, J: J
 }
 
 /** Engine thrust in N. Afterburner adds on top of full dry thrust; both lapse with density. */
-export function engineThrust(throttle: number, afterburner: boolean, rho: number, J: JetSpec = JET): number {
+export function engineThrust(throttle: number, afterburner: boolean, rho: number, J: JetSpec = JET, speed = 0): number {
   const dry = J.thrustDry * clamp(throttle, 0, 1);
   const ab = afterburner ? J.thrustAB - J.thrustDry : 0;
-  return (dry + ab) * Math.pow(rho / RHO0, 0.7);
+  const T = (dry + ab) * Math.pow(rho / RHO0, 0.7);
+  return J.propSpeed ? T / (1 + speed / J.propSpeed) : T;
 }
 
 /** Control surface effectiveness from dynamic pressure: mushy when slow, full above ~360 km/h. */
-export function controlAuthority(q: number): number {
-  return clamp(q / (0.5 * RHO0 * 100 * 100), 0.12, 1);
+export function controlAuthority(q: number, full = 100): number {
+  return clamp(q / (0.5 * RHO0 * full * full), 0.12, 1);
 }
 
 export function dynamicPressure(rho: number, speed: number): number {
@@ -85,14 +92,13 @@ export function stallSpeed(altitude: number, J: JetSpec = JET): number {
 /** Steady level-flight top speed for a thrust setting (bisection on thrust = drag). */
 export function levelTopSpeed(altitude: number, throttle: number, afterburner: boolean, J: JetSpec = JET): number {
   const rho = airDensity(altitude), a = speedOfSound(altitude);
-  const T = engineThrust(throttle, afterburner, rho, J);
   let lo = stallSpeed(altitude, J), hi = 900;
   for (let i = 0; i < 60; i++) {
     const v = (lo + hi) / 2;
     const q = dynamicPressure(rho, v);
     const cl = (J.mass * G) / (q * J.wingArea);
     const D = q * J.wingArea * dragCoefficient(cl, v / a, 0, J);
-    if (D < T) lo = v; else hi = v;
+    if (D < engineThrust(throttle, afterburner, rho, J, v)) lo = v; else hi = v;
   }
   return lo;
 }

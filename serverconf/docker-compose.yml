@@ -26,6 +26,8 @@ services:
       PG_POOL_MAX: ${PG_POOL_MAX:-10}
       # admin dashboard (/admin): comma-separated emails of registered accounts; unset = nobody
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      # Real Nepal: live aircraft (adsb.lol) and Kathmandu weather, fetched by the server; 1 = on
+      LIVE_DATA: ${LIVE_DATA:-0}
       # Google sign-in: set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in .env; unset = no Google button
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
@@ -37,7 +39,7 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-3100}:3000"
     volumes:
-      # Real Nepal map tiles (41 MB, made by scripts/build-world.mjs); without them only that preview is off
+      # Real Nepal map tiles (280 MB, made by scripts/build-world.mjs); without them only that preview is off
       - ./world-data:/app/world-data:ro
     stop_grace_period: 10s
     logging: *logging

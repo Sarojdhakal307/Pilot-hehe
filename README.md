@@ -93,6 +93,7 @@ Environment variables of the app container:
 | `ADMIN_EMAILS` | unset | Comma-separated emails of registered accounts that may open `/admin` (everyone else gets 403) |
 | `PORT` | `3000` | Listening port |
 | `WORLD_DIR` | `./world-data` | Folder with the Real Nepal map tiles (the preview is unavailable without them) |
+| `LIVE_DATA` | unset | `1` lets Real Nepal players choose live aircraft and weather. The server asks [adsb.lol](https://www.adsb.lol/docs/open-data/api/) every 15 seconds and the Aviation Weather Center every 10 minutes, and only while someone is using them. No key needed; adsb.lol asks production users to contact them first |
 
 The game server keeps rooms in memory, so run one `app` instance (rooms don't survive a restart). Each room sends 20
 small JSON snapshots a second to its players.
@@ -264,6 +265,8 @@ The Real Nepal preview is produced using Copernicus WorldDEM-30 © DLR e.V. 2010
 Its land cover is © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), simplified to a 34 m grid.
 
 Its rivers, lakes, roads, buildings and the positions of most runways are © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), from the [Geofabrik](https://download.geofabrik.de/asia/nepal.html) extract of Nepal. That part of the generated map files is a derived database, available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/); `pnpm world` is the method that makes it.
+
+Live aircraft (off unless `LIVE_DATA=1`) come from [adsb.lol](https://www.adsb.lol/), under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Live weather is Kathmandu airport's own report, from the US [Aviation Weather Center](https://aviationweather.gov/). Neither is for real navigation.
 
 Elevation data comes from [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) by Mapzen/Tilezen,
 derived from SRTM and other public sources. See the

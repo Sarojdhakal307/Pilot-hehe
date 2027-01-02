@@ -2,7 +2,8 @@
 // (damage taken, lock time against stealth). All aircraft are fictional.
 import { JET, type JetSpec } from "../physics/aero";
 
-export type AircraftId = "light" | "fighter" | "interceptor" | "stealth";
+export type AircraftId = "light" | "fighter" | "interceptor" | "stealth" | "stol";
+/** The jets, flown in every mode. The "stol" mountain plane is for the Real Nepal world only. */
 export const AIRCRAFT_IDS: AircraftId[] = ["light", "fighter", "interceptor", "stealth"];
 
 /** Shape of the code-built model (see jetModel.ts). Lengths in metres, nose toward -Z. */
@@ -38,6 +39,8 @@ export interface AircraftShape {
   canopyLen: number;
   /** Wingtip missile rails. */
   rails: boolean;
+  /** A propeller plane: an engine and propeller on each wing (right one's hub, blade length) instead of jets, intakes and weapons. */
+  props?: { x: number; y: number; z: number; r: number };
 }
 
 export interface AircraftDef {
@@ -128,10 +131,37 @@ export const AIRCRAFT: Record<AircraftId, AircraftDef> = {
       canopyZ: -4.2, canopyLen: 1.9, rails: false,
     },
   },
+  stol: {
+    id: "stol", name: "Danphe T-2", role: "Mountain plane",
+    blurb: "A twin-propeller plane for short mountain runways like Lukla. Slow, but it takes off and stops in a few hundred metres. No afterburner or weapons, and the wheels stay down.",
+    stats: { speed: 1, agility: 2, armor: 1, stealth: 1 },
+    spec: {
+      mass: 5600, wingArea: 39, thrustDry: 28000, thrustAB: 28000, cd0: 0.036, inducedK: 0.045, clAlpha: 6, alphaStall: 0.37, clMax: 2.2,
+      gearDrag: 0, maxG: 3.5, minG: -1.2, pitchRate: 0.7, rollRate: 1.3, yawRate: 0.35, gearHeight: 1.9, bellyHeight: 1.9,
+      propSpeed: 55, rotateSpeed: 36, authoritySpeed: 48, fixedGear: true,
+    },
+    damageTaken: 1.5, lockTime: 1,
+    shape: {
+      body: [[0, 7.9], [0.14, 7.7], [0.42, 6], [0.72, 3.6], [0.9, 1.6], [0.92, -3.4], [0.84, -4.6], [0.62, -5.8], [0.3, -6.9], [0.1, -7.2]],
+      facets: 20, squash: 1,
+      wing: [[0, -2], [9.9, -1.5], [9.9, 0], [0, 0.15]], wingY: 1,
+      stab: [[0, -0.8], [3.2, -0.45], [3.2, 0.6], [0, 0.75]], stabAt: [0.1, 1.5, 7],
+      canard: null, canardAt: [0, 0, 0],
+      fin: [[5, 0.3], [6.6, 3.3], [8, 3.3], [7.9, 0.2]], fins: 1, finX: 0, finCant: 0,
+      intake: { x: 0, y: 0, z: 0, len: 0, w: 0, h: 0 },
+      nozzles: 1, nozzleX: 0, nozzleZ: 8, nozzleR: 0.3,
+      canopyZ: -4.3, canopyLen: 1.1, rails: false, props: { x: 2.9, y: 0.85, z: -3.1, r: 1.3 },
+    },
+  },
 };
 
+/** The aircraft a player has chosen for this world. */
+export function chosenAircraft(s: { aircraft: AircraftId; mountainPlane: boolean }, world: string): AircraftId {
+  return world === "real" && s.mountainPlane ? "stol" : s.aircraft;
+}
+
 export function isAircraft(v: unknown): v is AircraftId {
-  return typeof v === "string" && (AIRCRAFT_IDS as string[]).includes(v);
+  return typeof v === "string" && Object.hasOwn(AIRCRAFT, v);
 }
 
 // Paints live in their own registry; re-exported here for existing imports.

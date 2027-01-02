@@ -845,7 +845,7 @@ export default function GameApp() {
         if (sc === "game" || sc === "pause") updateSettings((s) => ({ ...s, view: eng.cycleView() }));
         break;
       case "theme":
-        updateSettings((s) => ({ ...s, worldTheme: eng.nextTheme() }));
+        updateSettings((s) => ({ ...s, worldTheme: eng.nextTheme(), ...(PREVIEW ? { liveSky: false } : {}) }));
         break;
       case "fullscreen":
         void toggleFullscreen();
@@ -1060,6 +1060,7 @@ export default function GameApp() {
       {screen === "modes" && (
         <ExploreSelect settings={settings} preview={PREVIEW} stats={save.stats} onBack={() => setScreen("menu")}
           onStartChange={(s) => updateSettings((x) => (PREVIEW ? { ...x, realStart: s } : { ...x, startLocation: classicStart(s) }))}
+          onUpdate={(patch) => updateSettings((x) => ({ ...x, ...patch }))}
           // Explore = the mission rules (score, himal beams, bonus for all ten); the tutorial flies the forgiving free mode
           onSolo={(start, tut) => startRun(tut ? "free" : "mission", start, tut)}
           onTogether={(start) => runNet({ kind: "create", mode: "free", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams: false, missiles: DEFAULT_MISSILES } })} />
@@ -1100,7 +1101,8 @@ export default function GameApp() {
           onRestart={runAgain}
           onEnd={() => (inRoom ? leaveRoom() : engine.endRun())}
           onSettings={() => openOverlay("settings", "pause")} onGuide={() => openOverlay("guide", "pause")}
-          onTheme={(id) => updateSettings((s) => ({ ...s, worldTheme: id }))}
+          onTheme={(id) => updateSettings((s) => ({ ...s, worldTheme: id, ...(PREVIEW ? { liveSky: false } : {}) }))}
+          onLiveSky={PREVIEW ? () => updateSettings((s) => ({ ...s, liveSky: true })) : undefined}
           onView={(v) => updateSettings((s) => ({ ...s, view: v }))} onPhoto={inRoom ? undefined : pausePhoto} />
       )}
       {screen === "gameover" && summary && engine && (
@@ -1165,7 +1167,7 @@ export default function GameApp() {
           onFly={flyFreeRoom} onHangar={() => { setHangarFrom("lobby"); setScreen("hangar"); }} />
       )}
       {screen === "hangar" && (
-        <HangarScreen settings={settings} engine={engine} onShowcase={showcase} level={PROGRESSION ? levelFor(save.progress.xp).level : null}
+        <HangarScreen settings={settings} preview={PREVIEW} engine={engine} onShowcase={showcase} level={PROGRESSION ? levelFor(save.progress.xp).level : null}
           onUpdate={(patch) => updateSettings((x) => ({ ...x, ...patch }))}
           onBack={() => setScreen(hangarFrom === "lobby" && room ? "lobby" : hangarFrom === "gameover" && summary ? "gameover" : "menu")} />
       )}

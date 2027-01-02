@@ -532,6 +532,8 @@ export class JetModel {
   private irid = 0;
   private skin!: SkinDef;
   private sheen = 0;
+  private blades: THREE.Object3D[] = [];
+  private propDisc: THREE.MeshBasicMaterial | null = null;
   private vaporCone: THREE.Mesh | null = null;
   private vaporWing: THREE.Mesh | null = null;
   private coneUniforms = { uTime: { value: 0 }, uAmount: { value: 0 }, uKind: { value: 0 }, uLight: { value: new THREE.Color(1, 1, 1) } };
@@ -604,13 +606,16 @@ export class JetModel {
 
     // dorsal spine with an accent stripe, intakes
     const maxR = Math.max(...S.body.map(([r]) => r));
-    const spine = new THREE.BoxGeometry(maxR * 0.7, 0.32, Math.abs(noseZ) * 0.95);
-    spine.translate(0, maxR * S.squash * 0.72, 1.0);
-    add(spine, paint);
+    if (!S.props) {
+      const spine = new THREE.BoxGeometry(maxR * 0.7, 0.32, Math.abs(noseZ) * 0.95);
+      spine.translate(0, maxR * S.squash * 0.72, 1.0);
+      add(spine, paint);
+    }
     const stripe = new THREE.BoxGeometry(0.16, 0.02, Math.abs(noseZ) * 0.8);
     stripe.translate(0, maxR * S.squash * 0.72 + 0.17, 0.6);
-    add(stripe, this.accentMat);
-    {
+    if (S.props) { stripe.dispose(); this.buildProps(S, add, both, paint, dark, glass); }
+    else {
+      add(stripe, this.accentMat);
       const I = S.intake;
       const intake = new THREE.BoxGeometry(I.w, I.h, I.len);
       if (this.aircraft === "stealth") { intake.rotateZ(0.35); }
@@ -626,11 +631,13 @@ export class JetModel {
     const can = new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
     can.scale(0.5, 0.55, S.canopyLen);
     can.translate(0, maxR * S.squash * 0.6, S.canopyZ);
+    if (S.props) can.scale(1.25, 0.72, 1);
     add(can, glass);
     const frame = new THREE.TorusGeometry(0.5, 0.035, 6, 16, Math.PI);
     frame.scale(1, 1.1, 1);
     frame.translate(0, maxR * S.squash * 0.6, S.canopyZ + S.canopyLen * 0.25);
-    add(frame, dark);
+    if (S.props) frame.dispose();
+    else add(frame, dark);
 
     // wings, with ailerons hinged along the trailing edge
     const W = S.wing;
@@ -662,7 +669,7 @@ export class JetModel {
     };
     if (S.rails) missile(tipX + 0.12, S.wingY, tip[1] + 0.1);
     const mx = W[0][0] + (tipX - W[0][0]) * 0.55;
-    if (this.aircraft !== "stealth") missile(mx, S.wingY - 0.35, (W[0][1] + rootTE) / 2 + 0.6);
+    if (this.aircraft !== "stealth" && !S.props) missile(mx, S.wingY - 0.35, (W[0][1] + rootTE) / 2 + 0.6);
 
     // horizontal stabilisers (all-moving) and canards
     if (S.stab) {
@@ -742,7 +749,7 @@ export class JetModel {
     const nozMat = new THREE.MeshStandardMaterial({ color: 0xffffff, map: nozTex, metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide });
     this.disposables.push(nozMat);
     this.textures.push(nozTex);
-    const nx = S.nozzles === 1 ? [0] : [-S.nozzleX, S.nozzleX];
+    const nx = S.props ? [] : S.nozzles === 1 ? [0] : [-S.nozzleX, S.nozzleX];
     const mkFlame = (x: number, len: number, r: number, uniforms: Record<string, THREE.IUniform>) => {
       const geo = new THREE.ConeGeometry(r, len, 16, 1, true);
       geo.rotateX(Math.PI / 2); // tip toward +Z (behind the jet)
@@ -809,7 +816,7 @@ export class JetModel {
     nav(0x20ff40, tipX + 0.08, S.wingY + 0.05, tip[1] + 0.3);
     nav(0xffffff, 0, finTop + 0.05, finTE - 0.1);
 
-    this.buildVapor(S, maxR, tipX, rootTE);
+    if (!S.props) this.buildVapor(S, maxR, tipX, rootTE);
     g.traverse((m) => { m.castShadow = false; m.receiveShadow = false; });
   }
 
@@ -821,6 +828,12 @@ export class JetModel {
     this.elevL.rotation.x = e + a * 0.4;
     this.elevR.rotation.x = e - a * 0.4;
     for (const r of this.rudders) r.rotation.y = -s.rudder * 0.35;
+
+    if (this.propDisc) {
+      // turning propellers blur into a disc; with the engines at idle the blades can still be seen
+      this.blades.forEach((b, i) => { b.rotation.z = time * (i ? -1 : 1) * (9 + throttle * 30); });
+      this.propDisc.opacity = 0.1 + throttle * 0.16;
+    }
 
     // gear: nose folds forward, mains fold inward
     const up = 1 - gearT;
@@ -867,6 +880,26 @@ export class JetModel {
     const rich = level >= 2;
     this.paintMat.iridescence = rich ? this.irid : 0;
     this.paintMat.sheen = rich ? this.sheen : 0;
+  }
+
+  /** Engines with propellers under the wings, and cabin windows. */
+  private buildProps(S: AircraftShape, add: (g: THREE.BufferGeometry, m: THREE.Material, p?: THREE.Object3D) => THREE.Mesh, both: (g: THREE.BufferGeometry, m: THREE.Material) => void,
+    paint: THREE.Material, dark: THREE.Material, glass: THREE.Material): void {
+    const P = S.props!;
+    const cowl = new THREE.LatheGeometry([[0, -3.1], [0.2, -3], [0.36, -1.8], [0.4, -0.4], [0.3, -0.12], [0, -0.1]].map(([r, y]) => new THREE.Vector2(r, y)), 14);
+    both(cowl.rotateX(-Math.PI / 2).translate(P.x, P.y, P.z), paint);
+    both(new THREE.ConeGeometry(0.17, 0.5, 12).rotateX(-Math.PI / 2).translate(P.x, P.y, P.z - 0.2), this.accentMat);
+    for (let i = 0; i < 6; i++) both(new THREE.BoxGeometry(0.05, 0.36, 0.42).translate(0.9, 0.28, -2.9 + i * 0.85), glass);
+    this.propDisc = new THREE.MeshBasicMaterial({ color: 0x30343a, transparent: true, opacity: 0.1, side: THREE.DoubleSide, depthWrite: false });
+    this.disposables.push(this.propDisc);
+    for (const s of [1, -1]) {
+      const hub = new THREE.Group();
+      hub.position.set(s * P.x, P.y, P.z - 0.12);
+      for (let i = 0; i < 3; i++) add(new THREE.BoxGeometry(0.13, P.r, 0.03).translate(0, P.r / 2, 0).rotateZ((i * Math.PI * 2) / 3), dark, hub);
+      add(new THREE.CircleGeometry(P.r, 28), this.propDisc, hub);
+      this.blades.push(hub);
+      this.group.add(hub);
+    }
   }
 
   /** Vapour cone and wing condensation meshes (hidden until setVapor gives them an amount). */

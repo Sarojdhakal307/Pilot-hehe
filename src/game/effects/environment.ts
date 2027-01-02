@@ -46,6 +46,8 @@ export class Environment {
   private blend = 1;
   private themeId: WorldThemeId = "noon";
   private autoTime = 0;
+  /** Writes the sky of this moment (the real world's live sky), in place of the theme's. */
+  private live: ((out: ThemeParams) => void) | null = null;
   /** Light direction the baked terrain shadows were made for. */
   readonly bakedSun = new THREE.Vector3(0, 1, 0);
 
@@ -57,9 +59,20 @@ export class Environment {
   setTheme(id: WorldThemeId, instant = false): void {
     this.themeId = id;
     this.from = cloneTheme(this.params);
+    if (this.live) return; // the live sky stays until it is switched off
     themeParams(id, this.autoTime, this.target);
     this.blend = instant ? 1 : 0;
     if (instant) this.params = cloneTheme(this.target);
+  }
+
+  /** Follow a live sky, or null for the chosen theme again. */
+  setLive(live: ((out: ThemeParams) => void) | null, instant = false): void {
+    if (!live && !this.live) return;
+    this.live = live;
+    if (live) live(this.target);
+    else themeParams(this.themeId, this.autoTime, this.target);
+    this.from = cloneTheme(this.params);
+    this.blend = instant ? 1 : 0;
   }
 
   get theme(): WorldThemeId {
@@ -69,7 +82,8 @@ export class Environment {
   /** Advances transitions and the auto day cycle, then writes uniforms and lights. */
   update(dt: number, time: number): void {
     this.uniforms.uTime.value = time;
-    if (this.themeId === "auto") {
+    if (this.live) this.live(this.target);
+    else if (this.themeId === "auto") {
       this.autoTime += dt;
       themeParams("auto", this.autoTime, this.target);
     }

@@ -298,6 +298,17 @@ describe("rooms on the two maps", () => {
     expect(roomOf(b).code).toBe(code);
   });
 
+  it("lets the mountain plane fly in the real world only", () => {
+    for (const [world, seen] of [["real", "stol"], ["classic", "fighter"]] as const) {
+      const a = fakeConn(`Plane-${world}`);
+      mgr.connect(a);
+      mgr.handle(a, parseClientMsg(JSON.stringify({ t: "plane", aircraft: "stol", skin: "himal" }))!);
+      mgr.handle(a, { t: "create", mode: "free", world, ...opts });
+      expect(roomOf(a).players[0].aircraft).toBe(seen);
+    }
+    expect(parseClientMsg(JSON.stringify({ t: "plane", aircraft: "constructor", skin: "himal" }))).toBeNull();
+  });
+
   it("only offers free flight in the real world", () => {
     const a = fakeConn("Ama");
     mgr.connect(a);

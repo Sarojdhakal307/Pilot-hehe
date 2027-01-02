@@ -4,8 +4,8 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { HangarLight, Settings, WorldThemeId } from "@/game/types";
 import type { Engine } from "@/game/engine";
 import {
-  AIRCRAFT, AIRCRAFT_IDS, COLLECTIONS, MOD_LIMITS, Pattern, SKINS, SKIN_IDS, applyMod, randomMod, sanitizeMod,
-  type PaintCollection, type PaintMod, type SkinDef, type SkinId,
+  AIRCRAFT, AIRCRAFT_IDS, chosenAircraft, COLLECTIONS, MOD_LIMITS, Pattern, SKINS, SKIN_IDS, applyMod, randomMod, sanitizeMod,
+  type AircraftId, type PaintCollection, type PaintMod, type SkinDef, type SkinId,
 } from "@/game/aircraft/catalog";
 import { Slider } from "./common";
 import { PAINT_LEVEL, paintUnlocked } from "@/game/progression/cosmetics";
@@ -68,8 +68,10 @@ const chip = (on: boolean): CSSProperties => ({
  * The game keeps rendering behind the panel with the camera orbiting the real jet, so the preview
  * is exactly what other pilots will see in flight. Drag the background to orbit, scroll to zoom.
  */
-export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase, level = null }: {
+export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase, level = null, preview = false }: {
   settings: Settings;
+  /** The Real Nepal world: also offers the mountain plane. */
+  preview?: boolean;
   engine: Engine | null;
   onUpdate: (patch: Partial<Settings>) => void;
   onBack: () => void;
@@ -82,7 +84,7 @@ export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase, l
   const [filter, setFilter] = useState<Filter>("all");
   const [customOpen, setCustomOpen] = useState(false);
   const [auto, setAuto] = useState(true);
-  const aircraft = settings.aircraft, skin = settings.skin;
+  const aircraft = chosenAircraft(settings, preview ? "real" : "classic"), skin = settings.skin;
   const a = AIRCRAFT[aircraft];
   const base = SKINS[skin];
   // overrides are edited locally and saved shortly after the last change (each save rebuilds the jet)
@@ -142,9 +144,12 @@ export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase, l
     engine?.showcaseZoom(e.deltaY > 0 ? 1.1 : 0.9);
   };
 
+  // the mountain plane flies in the real world only, so choosing it there leaves the chosen jet alone
+  const planes: AircraftId[] = preview ? [...AIRCRAFT_IDS, "stol"] : AIRCRAFT_IDS;
+  const pick = (id: AircraftId) => onUpdate(id === "stol" ? { mountainPlane: true } : preview ? { aircraft: id, mountainPlane: false } : { aircraft: id });
   const step = (dir: number) => {
-    const i = AIRCRAFT_IDS.indexOf(aircraft);
-    onUpdate({ aircraft: AIRCRAFT_IDS[(i + dir + AIRCRAFT_IDS.length) % AIRCRAFT_IDS.length] });
+    const i = planes.indexOf(aircraft);
+    pick(planes[(i + dir + planes.length) % planes.length]);
   };
   const fav = settings.favPaints.includes(skin);
   const toggleFav = (id: SkinId) => {
@@ -189,9 +194,9 @@ export function HangarScreen({ settings, engine, onUpdate, onBack, onShowcase, l
         <div className="scroll-y flex-1 px-4 py-3">
           {/* aircraft */}
           <h3 className="field-label mb-2 uppercase tracking-wider">Aircraft</h3>
-          <div className="grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Aircraft">
-            {AIRCRAFT_IDS.map((id) => (
-              <button key={id} type="button" role="radio" aria-checked={id === aircraft} onClick={() => onUpdate({ aircraft: id })}
+          <div className={`grid gap-1.5 ${preview ? "grid-cols-5" : "grid-cols-4"}`} role="radiogroup" aria-label="Aircraft">
+            {planes.map((id) => (
+              <button key={id} type="button" role="radio" aria-checked={id === aircraft} onClick={() => pick(id)}
                 className="btn h-auto min-h-0 flex-col gap-0 px-1 py-1.5 text-[11px]" style={chip(id === aircraft)}>
                 <span className="font-black">{AIRCRAFT[id].name.split(" ")[0]}</span>
                 <span className="opacity-70">{AIRCRAFT[id].name.split(" ").slice(1).join(" ")}</span>

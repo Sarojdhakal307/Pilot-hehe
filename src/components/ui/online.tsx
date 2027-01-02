@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { VoiceStatus, VoiceSystem } from "@/game/net/voice";
-import type { Settings, StartLocation } from "@/game/types";
+import type { Settings, Start, StartLocation } from "@/game/types";
+import { CLASSIC_STARTS, classicStart, startsIn } from "@/game/world/starts";
 import { COURSES, type CourseId } from "@/game/race/courses";
 import type { NetStatus } from "@/game/net/client";
 import { AIRCRAFT, SKINS } from "@/game/aircraft/catalog";
@@ -11,7 +12,7 @@ import { DOGFIGHT_KILLS, HOSTILE_FORCE } from "@/game/combat/weapons";
 import { CHAPTERS, DIFFICULTIES, DIFFICULTY, TEAMS, TEAM_KILLS, chapterFor, type Difficulty } from "@/game/combat/campaign";
 import { ARENAS } from "@/game/combat/arena";
 import type { WorldId } from "@/game/geo/worlds";
-import { startName } from "./meta";
+import { START_NAME } from "./meta";
 import { t } from "../i18n";
 import { ScreenFrame } from "./common";
 import { CoursePicker, Medal } from "./race";
@@ -23,12 +24,6 @@ import type { ProgressResult } from "@/game/progression/progress";
 import { titleById } from "@/game/progression/cosmetics";
 
 export interface ChatLine { id: number; slot: number; name: string; text: string; color: number; system?: boolean }
-
-const START_NAMES: Record<StartLocation, string> = {
-  kathmandu: "Kathmandu runway", lukla: "Lukla runway", "pokhara-air": "Over Pokhara", "everest-air": "Near Everest",
-};
-
-const startLabel = (s: StartLocation, world?: WorldId) => (world === "real" ? startName(s, true) : START_NAMES[s]);
 
 /** Address of a room, on the map it flies on. */
 export const roomPath = (code: string, world: WorldId) => `/play?flags=${world === "real" ? "" : "-"}realWorld&room=${code}`;
@@ -42,11 +37,11 @@ export const MODE_META: Record<RoomMode, { icon: IconName; label: string; blurb:
 const MODE_ORDER: RoomMode[] = ["free", "race", "combat", "dogfight"];
 
 /** One-line description of a room for listings and headers. */
-export function roomLine(r: { world?: WorldId; mode: RoomMode; course: CourseId; start: StartLocation; difficulty: Difficulty; teams: boolean }): string {
+export function roomLine(r: { world?: WorldId; mode: RoomMode; course: CourseId; start: Start; difficulty: Difficulty; teams: boolean }): string {
   if (r.mode === "race") return COURSES[r.course].name;
-  if (r.mode === "combat") { const c = chapterFor(r.start); return `Ch. ${c.n} ${c.title} · ${DIFFICULTY[r.difficulty].label}`; }
-  if (r.mode === "dogfight") return `${r.teams ? "Teams" : "Free-for-all"} · ${ARENAS[r.start].name}`;
-  return `Explore · ${startLabel(r.start, r.world)}`;
+  if (r.mode === "combat") { const c = chapterFor(classicStart(r.start)); return `Ch. ${c.n} ${c.title} · ${DIFFICULTY[r.difficulty].label}`; }
+  if (r.mode === "dogfight") return `${r.teams ? "Teams" : "Free-for-all"} · ${ARENAS[classicStart(r.start)].name}`;
+  return `Explore · ${START_NAME[r.start]}`;
 }
 
 function DifficultyPicker({ value, onChange }: { value: Difficulty; onChange: (d: Difficulty) => void }) {
@@ -80,7 +75,7 @@ function ChapterPicker({ value, onChange }: { value: StartLocation; onChange: (s
 function ArenaPicker({ value, onChange }: { value: StartLocation; onChange: (s: StartLocation) => void }) {
   return (
     <div className="grid grid-cols-2 gap-2">
-      {(Object.keys(START_NAMES) as StartLocation[]).map((s) => (
+      {CLASSIC_STARTS.map((s) => (
         <button key={s} type="button" className="btn text-sm" aria-pressed={value === s} onClick={() => onChange(s)}
           style={{ borderColor: value === s ? "var(--accent-2)" : undefined }}>{ARENAS[s].name}</button>
       ))}
@@ -145,7 +140,7 @@ export function OnlineHub({ settings, preview, me, status, rooms, error, busy, o
   const [mode, setMode] = useState<RoomMode>(preview ? "free" : "race");
   const [course, setCourse] = useState<CourseId>("phewa");
   const [laps, setLaps] = useState(COURSES.phewa.defaultLaps);
-  const [start, setStart] = useState<StartLocation>(preview ? "kathmandu" : "pokhara-air");
+  const [start, setStart] = useState<Start>(preview ? "kathmandu" : "pokhara-air");
   const modes = preview ? MODE_ORDER.slice(0, 1) : MODE_ORDER;
   const [isPublic, setPublic] = useState(true);
   const [difficulty, setDifficulty] = useState<Difficulty>("pilot");
@@ -206,7 +201,7 @@ export function OnlineHub({ settings, preview, me, status, rooms, error, busy, o
             <CoursePicker settings={settings} course={course} laps={laps} onChange={(c, l) => { setCourse(c); setLaps(l); }} />
           ) : mode === "combat" ? (
             <div className="mb-3 grid gap-3">
-              <ChapterPicker value={start} onChange={setStart} />
+              <ChapterPicker value={classicStart(start)} onChange={setStart} />
               <DifficultyPicker value={difficulty} onChange={setDifficulty} />
               <div className="field-label uppercase tracking-wider">Missiles per jet</div>
               <MissilePicker value={missiles} onChange={setMissiles} />
@@ -214,15 +209,15 @@ export function OnlineHub({ settings, preview, me, status, rooms, error, busy, o
           ) : mode === "dogfight" ? (
             <div className="mb-3 grid gap-3">
               <TeamsToggle value={teams} onChange={setTeams} />
-              <ArenaPicker value={start} onChange={setStart} />
+              <ArenaPicker value={classicStart(start)} onChange={setStart} />
               <div className="field-label uppercase tracking-wider">Missiles per jet</div>
               <MissilePicker value={missiles} onChange={setMissiles} />
             </div>
           ) : (
             <div className="mb-3 grid grid-cols-2 gap-2">
-              {(Object.keys(START_NAMES) as StartLocation[]).map((s) => (
+              {startsIn(preview ? "real" : "classic").map((s) => (
                 <button key={s} type="button" className="btn text-sm" aria-pressed={start === s} onClick={() => setStart(s)}
-                  style={{ borderColor: start === s ? "var(--accent-2)" : undefined }}>{startLabel(s, preview ? "real" : "classic")}</button>
+                  style={{ borderColor: start === s ? "var(--accent-2)" : undefined }}>{START_NAME[s]}</button>
               ))}
             </div>
           )}
@@ -388,7 +383,7 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
   const cfg = (patch: Partial<RoomOptions>) => onConfig({
     course: room.course, laps: room.laps, start: room.start, isPublic: room.isPublic, difficulty: room.difficulty, teams: room.teams, missiles: room.missiles, ...patch,
   });
-  const chapter = chapterFor(room.start);
+  const place = classicStart(room.start), chapter = chapterFor(place);
   const teamPlay = room.mode === "dogfight" && room.teams;
   const myTeam = me ? (bySlot.get(myJet)?.team ?? -1) : -1;
 
@@ -522,7 +517,7 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
             {room.mode === "combat" && isHost && (
               <div className="grid gap-3">
                 <h3 className="field-label uppercase tracking-wider">Chapter</h3>
-                <ChapterPicker value={room.start} onChange={(st) => cfg({ start: st })} />
+                <ChapterPicker value={place} onChange={(st) => cfg({ start: st })} />
                 <h3 className="field-label uppercase tracking-wider">Difficulty</h3>
                 <DifficultyPicker value={room.difficulty} onChange={(d) => cfg({ difficulty: d })} />
                 <h3 className="field-label uppercase tracking-wider">Missiles per jet</h3>
@@ -534,7 +529,7 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
                 <h3 className="field-label uppercase tracking-wider">Format</h3>
                 <TeamsToggle value={room.teams} onChange={(v) => cfg({ teams: v })} />
                 <h3 className="field-label uppercase tracking-wider">Arena</h3>
-                <ArenaPicker value={room.start} onChange={(st) => cfg({ start: st })} />
+                <ArenaPicker value={place} onChange={(st) => cfg({ start: st })} />
                 <h3 className="field-label uppercase tracking-wider">Missiles per jet</h3>
                 <MissilePicker value={room.missiles} onChange={(n) => cfg({ missiles: n })} />
               </div>
@@ -543,13 +538,13 @@ export function Lobby({ settings, room, slot, status, chat, crewReq, voice, voic
               {room.mode === "race" ? (
                 "The host picks the course and starts the race when everyone is ready. Fly through every gate in order; crash and you respawn at the last gate."
               ) : room.mode === "free" ? (
-                <>Everyone spawns {startLabel(room.start, room.world).toLowerCase()}. Take a friend&apos;s back seat to fly as a crew, or press <b>L</b> in flight to formate on the nearest jet: the autopilot flies you onto their wing and holds it (move the stick hard to break away). Voice: the crew hears each other on the intercom, formations share an open channel, and <b>V</b> keys the radio to everyone.</>
+                <>Everyone spawns {START_NAME[room.start].toLowerCase()}. Take a friend&apos;s back seat to fly as a crew, or press <b>L</b> in flight to formate on the nearest jet: the autopilot flies you onto their wing and holds it (move the stick hard to break away). Voice: the crew hears each other on the intercom, formations share an open channel, and <b>V</b> keys the radio to everyone.</>
               ) : room.mode === "combat" ? (
-                <>{chapter.waves} waves of <b>{HOSTILE_FORCE.name}</b> fighters over the {ARENAS[room.start].name}, and the <b>{chapter.leader}</b> in the last. Enemies show <b style={{ color: "#ff4a3d" }}>red</b> on the minimap and the HUD; friends <b style={{ color: "#5fb8ff" }}>blue</b>. The nearest target locks by itself: keep it near the nose until LOCK, then fire (<b>K</b>). The gun (<b>J</b>) hits where the small circle sits. Flares <b>X</b>. Two to a jet: the back seat runs the weapons, and <b>Y</b> swaps seats.</>
+                <>{chapter.waves} waves of <b>{HOSTILE_FORCE.name}</b> fighters over the {ARENAS[place].name}, and the <b>{chapter.leader}</b> in the last. Enemies show <b style={{ color: "#ff4a3d" }}>red</b> on the minimap and the HUD; friends <b style={{ color: "#5fb8ff" }}>blue</b>. The nearest target locks by itself: keep it near the nose until LOCK, then fire (<b>K</b>). The gun (<b>J</b>) hits where the small circle sits. Flares <b>X</b>. Two to a jet: the back seat runs the weapons, and <b>Y</b> swaps seats.</>
               ) : teamPlay ? (
-                <><b className="team-name" style={{ ["--team" as string]: TEAMS[0].css }}>{TEAMS[0].name}</b> against <b className="team-name" style={{ ["--team" as string]: TEAMS[1].css }}>{TEAMS[1].name}</b> over the {ARENAS[room.start].name}: first team to {TEAM_KILLS} kills wins. Teammates are blue and can&apos;t be hit. Lock <b>R</b>, missiles <b>K</b>, gun <b>J</b>, flares <b>X</b>.</>
+                <><b className="team-name" style={{ ["--team" as string]: TEAMS[0].css }}>{TEAMS[0].name}</b> against <b className="team-name" style={{ ["--team" as string]: TEAMS[1].css }}>{TEAMS[1].name}</b> over the {ARENAS[place].name}: first team to {TEAM_KILLS} kills wins. Teammates are blue and can&apos;t be hit. Lock <b>R</b>, missiles <b>K</b>, gun <b>J</b>, flares <b>X</b>.</>
               ) : (
-                <>Free-for-all over the {ARENAS[room.start].name}: first jet to {DOGFIGHT_KILLS} kills wins. Lock with <b>R</b>, missiles <b>K</b>, gun <b>J</b>, flares <b>X</b>. Crews share the kills.</>
+                <>Free-for-all over the {ARENAS[place].name}: first jet to {DOGFIGHT_KILLS} kills wins. Lock with <b>R</b>, missiles <b>K</b>, gun <b>J</b>, flares <b>X</b>. Crews share the kills.</>
               )}
             </div>
           </div>

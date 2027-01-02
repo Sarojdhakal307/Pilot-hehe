@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { REAL_AIRPORTS } from "../src/game/world/starts";
 import { REAL_PROJECTION } from "../src/game/geo/worlds";
 import { REAL_RUNWAYS, gradeTile, realRunways, runwayLevel, stripWeight } from "../src/game/world/runway";
 import { CELLS, SIDE, sampleTile, tileFrame, tileSize } from "../src/game/stream/tiles";
@@ -10,7 +11,7 @@ import { airDensity } from "../src/game/physics/aero";
 import { AIRCRAFT, AIRCRAFT_IDS } from "../src/game/aircraft/catalog";
 import { approachSpeed, withFlaps } from "../src/game/landing/landing";
 
-const [ktm, lukla] = realRunways(REAL_PROJECTION);
+const all = realRunways(REAL_PROJECTION), [ktm, lukla, ...others] = all;
 const at = (r: RunwayWorld, along: number, side = 0) => {
   const s = Math.sin(r.heading), c = Math.cos(r.heading), d = along - r.length / 2;
   return { x: r.x + s * d + c * side, z: r.z - c * d + s * side };
@@ -23,7 +24,7 @@ function ground(r: RunwayWorld): Surface {
   for (let y = Y - 3; y <= Y + 3; y++) for (let x = X - 3; x <= X + 3; x++) {
     const t = { heights: new Float32Array(SIDE * SIDE), x: f.x0 + x * s, z: f.z0 + y * s, size: s };
     for (let j = 0; j < SIDE; j++) for (let i = 0; i < SIDE; i++) t.heights[j * SIDE + i] = r.level - 60 + 25 * Math.sin((t.x + i * 34) / 300) + 25 * Math.cos((t.z + j * 34) / 210);
-    gradeTile(t, [ktm, lukla]);
+    gradeTile(t, all);
     tiles.push(t);
   }
   const heightAt = (x: number, z: number) => {
@@ -50,9 +51,10 @@ function jet(id: (typeof AIRCRAFT_IDS)[number]): Aircraft {
 
 describe("real runways", () => {
   it("have the published length, direction and slope", () => {
-    for (const r of [ktm, lukla]) {
+    for (const r of all) {
       const def = REAL_RUNWAYS.find((d) => d.id === r.id)!, a = REAL_PROJECTION.toWorld(...def.from), b = REAL_PROJECTION.toWorld(...def.to);
-      expect(Math.abs(Math.hypot(a.x - b.x, a.z - b.z) - r.length)).toBeLessThan(35);
+      expect(Math.abs(Math.hypot(a.x - b.x, a.z - b.z) - r.length) / r.length, r.id).toBeLessThan(0.032); // the map's own scale error
+      expect(r.profile!.at(-1)![0]).toBe(r.length);
     }
     expect((ktm.heading * 180) / Math.PI).toBeCloseTo(21.5, 0);
     expect(((lukla.heading * 180) / Math.PI + 360) % 360).toBeCloseTo(239.5, 0);
@@ -66,6 +68,30 @@ describe("real runways", () => {
       }
       const far = at(r, r.length / 2, 900);
       expect(stripWeight(r, far.x, far.z, 100)).toBe(0);
+    }
+  });
+});
+
+describe("the other airports", () => {
+  it("are all offered as a start, once", () => {
+    expect(others.map((r) => r.id).sort()).toEqual([...REAL_AIRPORTS].sort());
+  });
+  for (const r of others) it(`carry and launch every jet: ${r.id}`, () => {
+    const g = ground(r);
+    for (let d = 0; d <= r.length; d += 11) for (const side of [-r.width / 2, 0, r.width / 2]) {
+      const p = at(r, d, side);
+      expect(Math.abs(g.heightAt(p.x, p.z) - runwayLevel(r, d))).toBeLessThan(0.25);
+    }
+    for (const id of AIRCRAFT_IDS) {
+      const ac = jet(id), p = at(r, r.length < 1000 ? 20 : 120);
+      ac.reset(p.x, g.heightAt(p.x, p.z) + ac.spec.gearHeight, p.z, r.heading, 0, true);
+      let rolled = 0;
+      for (let i = 0; i < 40 / DT && ac.agl < 120; i++) {
+        expect(ac.step(DT, { pitch: ac.speed > 72 ? 0.35 : 0, roll: 0, yaw: 0, throttle: 1, afterburner: true }, g, false)).not.toBe("crash");
+        if (ac.onGround) rolled = Math.hypot(ac.pos.x - p.x, ac.pos.z - p.z);
+      }
+      expect(ac.agl).toBeGreaterThan(120);
+      expect(rolled).toBeLessThan(r.length);
     }
   });
 });

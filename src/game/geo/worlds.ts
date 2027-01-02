@@ -13,10 +13,10 @@ export interface WorldProfile {
 export const WORLDS: Record<WorldId, WorldProfile> = {
   classic: { id: "classic", terrainUrl: "/terrain/nepal-v1.bin" },
   // tiles made by scripts/build-world.mjs; the folder name is the data version
-  real: { id: "real", terrainUrl: "/world/r4-1/manifest.json" },
+  real: { id: "real", terrainUrl: "/world/r6-1/manifest.json" },
 };
 
-/** True-scale Nepal. The origin is mid-country; lengths are right to about 0.5% near Kathmandu and Everest. */
+/** True-scale Nepal. The origin is mid-country; lengths are right to about 0.5% near Kathmandu and Everest, and 3% in the far north. */
 export const REAL_PROJECTION: Projection = mercatorProjection(84.2, 28.4, 27.8);
 
 export function chooseWorld(realWanted: boolean): WorldProfile {

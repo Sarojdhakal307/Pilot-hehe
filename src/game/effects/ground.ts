@@ -241,6 +241,8 @@ function pianoKeys(width: number): THREE.BufferGeometry {
 }
 
 /** Runway strips with markings and edge lights. */
+/** Beyond this, a runway is a speck (m). */
+const SEEN = 60000;
 export class Runways {
   readonly group = new THREE.Group();
   /** Metres the ground falls away per square metre of distance (0: a flat world). */
@@ -297,7 +299,11 @@ export class Runways {
   }
   /** Keeps the strips on the ground as it curves away with distance. */
   update(cam: THREE.Vector3): void {
-    if (this.curve) for (const s of this.strips) s.mesh.position.y = s.y - ((cam.x - s.mesh.position.x) ** 2 + (cam.z - s.mesh.position.z) ** 2) * this.curve;
+    if (this.curve) for (const s of this.strips) {
+      const d2 = (cam.x - s.mesh.position.x) ** 2 + (cam.z - s.mesh.position.z) ** 2;
+      s.mesh.visible = d2 < SEEN * SEEN;
+      s.mesh.position.y = s.y - d2 * this.curve;
+    }
   }
   setNight(night: number): void {
     this.lightMat.opacity = 0.25 + night * 0.75;

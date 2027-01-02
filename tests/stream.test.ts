@@ -3,12 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { REAL_PROJECTION, WORLDS } from "../src/game/geo/worlds";
-import { CELLS, SIDE, decodeTiles, hasFile, sampleTile, tileDistance, tileFrame, tileKey, tileSize, type WorldManifest } from "../src/game/stream/tiles";
+import { StreamedWorld } from "../src/game/stream/streamed";
+import { CELLS, MAP_FORMAT, SIDE, decodeTiles, hasFile, sampleTile, tileDistance, tileFrame, tileKey, tileSize, type WorldManifest } from "../src/game/stream/tiles";
 import { decodeCover, decodeFeatures, drawMask, placeBuildings, splitFile } from "../src/game/stream/features";
 import { TILE_VERTICES, buildTile } from "../src/game/stream/build";
 import type { PlacedTile } from "../src/game/stream/protocol";
 // @ts-expect-error plain JavaScript, shared with the map build script
 import { encodeBuildings, encodeCover, encodeFeatures } from "../scripts/world/encode.mjs";
+import { REAL_RUNWAYS } from "../src/game/world/runway";
 import { worldFile } from "../src/server/world";
 
 /** The format's encoder, written from its description, to check the decoder against. */
@@ -133,6 +135,23 @@ describe("what lies on the ground", () => {
   });
 });
 
+describe("the flying area", () => {
+  // three rows of zoom-11 tiles, each further east than the one above
+  const rows: Array<[number, number]> = [[1500, 1502], [1501, 1504], [1503, 1505]];
+  const m: WorldManifest = { version: "t", format: MAP_FORMAT, cells: CELLS, rootZ: 7, maxZ: 14, files: { 7: [93, 53, 94, 53], 10: [750, 428, 752, 429] }, quantum: {}, detail: { z: 11, y: 856, rows }, peaks: {} };
+  const w = new StreamedWorld(m, "", REAL_PROJECTION), s = tileSize(w.frame, 11);
+  const inside = (x: number, y: number, margin = 0) => w.inBounds(w.frame.x0 + x * s, w.frame.z0 + y * s, margin);
+  it("follows the rows of tiles, not the rectangle around them", () => {
+    expect([inside(1500.5, 856.5), inside(1504.5, 856.5), inside(1500.5, 858.5), inside(1505.5, 858.5), inside(1501.5, 859.5)]).toEqual([true, false, false, true, false]);
+    expect((w.maxX - w.minX) / s).toBeCloseTo(6);
+    expect((w.maxZ - w.minZ) / s).toBeCloseTo(3);
+    expect([inside(1502.5, 857.5, 0.4 * s), inside(1502.5, 857.5, 0.6 * s), inside(1501.1, 857.5, 0.3 * s)]).toEqual([true, false, false]);
+  });
+  it("knows which files exist", () => {
+    expect([hasFile(m, 13, 6003, 3427), hasFile(m, 13, 6012, 3427), hasFile(m, 13, 6012, 3428), hasFile(m, 14, 12006, 6854), hasFile(m, 10, 752, 428), hasFile(m, 10, 753, 428)]).toEqual([true, false, true, false, true, false]);
+  });
+});
+
 describe("map files on the server", () => {
   it("serve the manifest and tiles, and nothing outside the folder", () => {
     expect(worldFile("/world/r2-1/manifest.json?x=1")).toBe("r2-1/manifest.json");
@@ -153,11 +172,27 @@ describe.skipIf(!fs.existsSync(path.join(dir, "manifest.json")))("the built map"
     const file = zlib.gunzipSync(fs.readFileSync(path.join(dir, `${z - 1}/${x >> 1}/${y >> 1}.bin`)));
     return sampleTile(decodeTiles(splitFile(file).heights, m.quantum[z])[(x & 1) + 2 * (y & 1)], (u - x) * CELLS, (v - y) * CELLS);
   };
-  it("has every file its manifest lists", () => {
-    for (const [z, [x0, y0, x1, y1]] of Object.entries(m.files)) for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
-      expect(hasFile(m, +z, x, y)).toBe(true);
-      if (!fs.existsSync(path.join(dir, `${z}/${x}/${y}.bin`))) throw new Error(`missing ${z}/${x}/${y}`);
+  it("has exactly the files its manifest lists", () => {
+    const count: Record<number, number> = {};
+    for (const z of fs.readdirSync(dir).filter((n) => /^\d+$/.test(n)).map(Number)) for (const x of fs.readdirSync(path.join(dir, String(z)))) for (const y of fs.readdirSync(path.join(dir, String(z), x))) {
+      if (!hasFile(m, z, Number(x), parseInt(y))) throw new Error(`unexpected ${z}/${x}/${y}`);
+      count[z] = (count[z] ?? 0) + 1;
     }
+    const tiles = m.detail.rows.reduce((n, [a, b]) => n + b - a + 1, 0);
+    for (let z = m.rootZ; z < m.maxZ; z++) {
+      const r = m.files[z];
+      expect(count[z]).toBe(z < m.detail.z ? (r[2] - r[0] + 1) * (r[3] - r[1] + 1) : tiles * 4 ** (z - m.detail.z));
+    }
+  });
+  it("joins without steps across the whole country", () => {
+    const s = tileSize(f, 11), row = 14, [x0, x1] = m.detail.rows[row];
+    for (let x = x0 + 1; x <= x1; x++) for (const k of [0.25, 0.5, 0.75]) {
+      const edge = f.x0 + x * s, z = f.z0 + (m.detail.y + row + k) * s, [a, b] = [-0.01, 0.01].map((d) => { const g = REAL_PROJECTION.toGeo(edge + d, z); return at(g.lon, g.lat, 14); });
+      expect(Math.abs(a - b)).toBeLessThan(0.1);
+    }
+  });
+  it("reaches every airport with full detail, at the runway's height", () => {
+    for (const r of REAL_RUNWAYS) for (const [lon, lat, h] of [[...r.from, r.profile[0][1]], [...r.to, r.profile.at(-1)![1]]] as const) expect(Math.abs(at(lon, lat, 14) - h), r.id).toBeLessThan(r.id === "lukla" ? 40 : 15);
   });
   it("puts the great summits within 15 m of their height", () => {
     for (const p of Object.values(m.peaks)) expect(Math.abs(at(p.lon, p.lat, m.maxZ) - p.height)).toBeLessThan(15);

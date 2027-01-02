@@ -3,6 +3,10 @@ import type { AircraftId, PaintMod, SkinId } from "./aircraft/catalog";
 
 export type GameMode = "mission" | "score" | "free" | "race" | "combat" | "dogfight" | "landing" | "challenge";
 export type StartLocation = "kathmandu" | "lukla" | "pokhara-air" | "everest-air";
+/** Airports that only the real world has. */
+export type RealAirport =
+  | "dhangadhi" | "surkhet" | "nepalgunj" | "simikot" | "jumla" | "lumbini" | "jomsom" | "pokhara" | "bharatpur" | "simara" | "janakpur" | "tumlingtar" | "biratnagar" | "bhadrapur";
+export type Start = StartLocation | RealAirport;
 export type ViewMode = "chase-near" | "chase-far" | "cockpit" | "wingtip" | "topdown" | "cinematic" | "freelook";
 export const VIEW_MODES: ViewMode[] = ["chase-near", "chase-far", "cockpit", "wingtip", "topdown", "cinematic", "freelook"];
 export type WorldThemeId = "morning" | "noon" | "sunset" | "night" | "snowy" | "auto";
@@ -95,6 +99,8 @@ export interface Settings {
   /** Solo races: fly against a see-through ghost of your best run (kept in this browser). */
   raceGhost: boolean;
   startLocation: StartLocation;
+  /** The same choice for the real world, which has more airports. */
+  realStart: Start;
   tutorialDone: boolean;
   /** Hangar: the aircraft type and paint scheme to fly. */
   aircraft: AircraftId;

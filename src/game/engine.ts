@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { Emitter } from "./core/events";
 import { clamp, damp, DEG, angleDiff, wrap360 } from "./core/math";
 import type {
-  EngineEvents, GameMode, GradeId, LandingTelemetry, Settings, StartLocation, Telemetry, ViewMode, WorldThemeId, FlightRecord, Action,
+  EngineEvents, GameMode, GradeId, LandingTelemetry, Settings, Start, StartLocation, Telemetry, ViewMode, WorldThemeId, FlightRecord, Action,
 } from "./types";
 import { VIEW_MODES, WORLD_THEMES } from "./types";
 import { loadTerrain } from "./terrain/format";
@@ -865,7 +865,7 @@ export class Engine {
     };
   }
 
-  startRun(mode: GameMode, start: StartLocation): void {
+  startRun(mode: GameMode, start: Start): void {
     const hf = this.hf;
     if (!hf) return;
     this.enterMode(mode);
@@ -2028,7 +2028,7 @@ export class Engine {
     if (!this.attractCurve) {
       const pts: Array<[number, number]> = [
         [86.6, 27.62], [86.8, 27.86], [86.98, 27.9], [87.2, 27.75], [86.95, 27.6], [86.35, 27.8], [85.8, 27.95], [85.4, 28.15],
-        ...(this.opts.world.id === "real" ? [[85.1, 28.0]] as Array<[number, number]> : [[84.8, 28.3], [84.2, 28.35], [83.9, 28.15], [84.4, 27.9]] as Array<[number, number]>),
+        [84.8, 28.3], [84.2, 28.35], [83.9, 28.15], [84.4, 27.9],
         [85.3, 27.75], [86.0, 27.6],
       ];
       this.attractCurve = new THREE.CatmullRomCurve3(pts.map(([lon, lat]) => { const p = hf.projection.toWorld(lon, lat); return new THREE.Vector3(p.x, 0, p.z); }), true, "centripetal");
@@ -2086,6 +2086,7 @@ export class Engine {
       // parked on ground that is still loading: wait, or the jet would drop or jump when it arrives
       if (this.ac.onGround && !hf.finestAt(this.ac.pos.x, this.ac.pos.z)) {
         this.ac.pos.y = hf.heightAt(this.ac.pos.x, this.ac.pos.z) + this.ac.spec.gearHeight;
+        this.ac.agl = 0;
         this.ac.prevPos.copy(this.ac.pos);
         return;
       }
@@ -2425,7 +2426,7 @@ export class Engine {
     env.placeSun(this.renderPos);
 
     if (this.terrain instanceof StreamedWorld) {
-      if (this.state === "attract") { const r = this.runways.find((rw) => rw.id === this.settings.startLocation), at = r ? this.lineUp(r) : this.airStart(this.settings.startLocation); this.terrain.prepare(at.x, at.z); }
+      if (this.state === "attract") { const start = this.curve ? this.settings.realStart : this.settings.startLocation, r = this.runways.find((rw) => rw.id === start), at = r ? this.lineUp(r) : this.airStart(start); this.terrain.prepare(at.x, at.z); }
       else this.terrain.prepare(null);
     }
     this.terrain.update(cam.position.x, cam.position.z, cam.position.y, ac.vel.x, ac.vel.z);
@@ -2854,11 +2855,9 @@ export class Engine {
   }
 
   /** Where a flight that starts in the air begins. */
-  private airStart(start: StartLocation): { x: number; z: number; heading: number } {
-    // the real world covers Kathmandu to Everest so far: its valley start is over Kathmandu
-    const real = this.opts.world.id === "real", valley = start === "pokhara-air";
-    const p = this.places.find((pl) => pl.id === (valley ? (real ? "kathmandu" : "pokhara") : "lukla"))!;
-    return { x: p.x, z: p.z, heading: valley ? (real ? 80 * DEG : 0) : 35 * DEG };
+  private airStart(start: Start): { x: number; z: number; heading: number } {
+    const valley = start === "pokhara-air", p = this.places.find((pl) => pl.id === (valley ? "pokhara" : "lukla"))!;
+    return { x: p.x, z: p.z, heading: valley ? 0 : 35 * DEG };
   }
 
   /** Seconds flown low over ground that wasn't at full detail yet (streamed world only). */

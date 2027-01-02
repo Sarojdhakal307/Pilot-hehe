@@ -7,7 +7,7 @@ export const CELLS = 64;
 export const SIDE = CELLS + 3;
 
 /** The file layout this game reads. */
-export const MAP_FORMAT = 2;
+export const MAP_FORMAT = 3;
 
 /** An inclusive range of tiles: x0, y0, x1, y1. */
 export type TileRect = [number, number, number, number];
@@ -20,12 +20,12 @@ export interface WorldManifest {
   /** Tiles of this zoom are never drawn: their children are the coarsest terrain. */
   rootZ: number;
   maxZ: number;
-  /** Per zoom: the tiles whose four children exist as a file. */
+  /** Per zoom coarser than detail.z: the tiles whose four children exist as a file. */
   files: Record<string, TileRect>;
   /** Per zoom: metres per stored height unit. */
   quantum: Record<string, number>;
-  /** The area with full detail (degrees). */
-  detail: { w: number; n: number; e: number; s: number };
+  /** The area with full detail: for each row of tiles of zoom z from y down, the first and last. */
+  detail: { z: number; y: number; rows: Array<[number, number]> };
   peaks: Record<string, { lon: number; lat: number; height: number }>;
 }
 
@@ -49,6 +49,11 @@ export const tileSize = (f: TileFrame, z: number) => f.size / 2 ** z;
 export const tileKey = (z: number, x: number, y: number) => (z * 16384 + x) * 16384 + y;
 
 export function hasFile(m: WorldManifest, z: number, x: number, y: number): boolean {
+  const d = m.detail;
+  if (z >= d.z) {
+    const up = 2 ** (z - d.z), row = d.rows[Math.floor(y / up) - d.y], c = Math.floor(x / up);
+    return z < m.maxZ && !!row && c >= row[0] && c <= row[1];
+  }
   const r = m.files[z];
   return !!r && x >= r[0] && y >= r[1] && x <= r[2] && y <= r[3];
 }

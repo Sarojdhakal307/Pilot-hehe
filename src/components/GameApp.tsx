@@ -20,7 +20,7 @@ import { HistoryScreen } from "./ui/HistoryScreen";
 import { Tutorial, BigMap, Toasts, RotateOverlay, type ToastItem } from "./ui/overlays";
 import { RaceSelect } from "./ui/race";
 import { HangarScreen } from "./ui/hangar";
-import { OnlineHub, Lobby, NetResults, BattleResults, VoicePanel, type ChatLine, type CrewActions } from "./ui/online";
+import { OnlineHub, Lobby, roomPath, NetResults, BattleResults, VoicePanel, type ChatLine, type CrewActions } from "./ui/online";
 import { AccountScreen, LeaderboardScreen } from "./ui/account";
 import { api, ApiError, type Me } from "./net/api";
 import { NetClient, type NetStatus } from "@/game/net/client";
@@ -51,7 +51,7 @@ type Screen = "loading" | "menu" | "modes" | "settings" | "guide" | "history" | 
   | "race" | "online" | "lobby" | "netresults" | "account" | "boards" | "strike" | "dogfight" | "hangar" | "pilot" | "landing" | "challenges" | "challenge";
 
 const WORLD = chooseWorld(flag("realWorld"));
-/** The true-scale world is a preview: Explore only, and its flights don't count towards anything saved. */
+/** The true-scale world is a preview: Explore only (alone or in rooms), and its flights don't count towards anything saved. */
 const PREVIEW = WORLD.id === "real";
 const PROGRESSION = flag("progression") && !PREVIEW;
 const achievementCtx = (): AchievementContext => ({ strike: loadStrikeProgress() });
@@ -226,8 +226,7 @@ export default function GameApp() {
         }
         // invite links: /?room=ABCD opens the multiplayer hub and joins once connected
         const code = normalizeRoomCode(qs.get("room"));
-        if (code && PREVIEW) toast("Rooms aren't part of the Real Nepal preview. Go back to the classic world to join.", "hint");
-        else if (code) {
+        if (code) {
           pendingJoin.current = code;
           window.history.replaceState(null, "", window.location.pathname);
           window.setTimeout(() => goOnlineRef.current(), 0);
@@ -495,7 +494,7 @@ export default function GameApp() {
 
   const getNet = useCallback((): NetClient => {
     if (netRef.current) return netRef.current;
-    const net = new NetClient();
+    const net = new NetClient(WORLD.id);
     netRef.current = net;
     let chatId = 0;
     const sys = (text: string) => setChat((c) => [...c.slice(-80), { id: ++chatId, slot: -1, name: "", text, color: 0, system: true }]);
@@ -531,6 +530,8 @@ export default function GameApp() {
       }
       if (latest.current.screen === "game") toast(msg, "info");
     });
+    // the invite is for a room on the other map: each map needs its own page load
+    net.events.on("world", ({ code, world }) => window.location.assign(roomPath(code, world)));
     net.events.on("left", (reason) => { toast(reason, "info"); sys(reason); });
     net.events.on("refused", () => {
       setNetBusy(false);
@@ -659,7 +660,7 @@ export default function GameApp() {
   const execNet = useCallback((net: NetClient, a: NetAction) => {
     setNetBusy(true);
     setNetError(null);
-    if (a.kind === "create") net.send({ t: "create", mode: a.mode, ...a.opts });
+    if (a.kind === "create") net.create(a.mode, a.opts);
     else net.quick(a.mode);
     analytics.feature(a.kind === "create" ? "mp_create" : "mp_join");
   }, []);
@@ -1056,11 +1057,11 @@ export default function GameApp() {
           onEquip={equipCosmetic} onBack={() => setScreen("menu")} />
       )}
       {screen === "modes" && (
-        <ExploreSelect settings={settings} stats={save.stats} onBack={() => setScreen("menu")}
+        <ExploreSelect settings={settings} preview={PREVIEW} stats={save.stats} onBack={() => setScreen("menu")}
           onStartChange={(s) => updateSettings((x) => ({ ...x, startLocation: s }))}
           // Explore = the mission rules (score, himal beams, bonus for all ten); the tutorial flies the forgiving free mode
           onSolo={(start, tut) => startRun(tut ? "free" : "mission", start, tut)}
-          onTogether={PREVIEW ? undefined : (start) => runNet({ kind: "create", mode: "free", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams: false, missiles: DEFAULT_MISSILES } })} />
+          onTogether={(start) => runNet({ kind: "create", mode: "free", solo: false, opts: { course: "phewa", laps: 1, start, isPublic: true, difficulty: "pilot", teams: false, missiles: DEFAULT_MISSILES } })} />
       )}
       {screen === "strike" && (
         <StrikeSelect settings={settings} progress={strikeProgress} busy={netBusy} onBack={() => setScreen("menu")}
@@ -1142,11 +1143,11 @@ export default function GameApp() {
         <RaceSelect settings={settings} engine={engine} bests={save.raceBests} onBack={() => setScreen("menu")} onStart={startSoloRace} />
       )}
       {screen === "online" && (
-        <OnlineHub settings={settings} me={me} status={netStatus} rooms={rooms} error={netError} busy={netBusy}
+        <OnlineHub settings={settings} preview={PREVIEW} me={me} status={netStatus} rooms={rooms} error={netError} busy={netBusy}
           onIdentify={(n) => void identify(n)}
           onAccount={() => { setAccountFrom("online"); setScreen("account"); }}
           onQuick={(m) => { setNetBusy(true); setNetError(null); netRef.current?.quick(m); }}
-          onCreate={(mode, o) => { setNetBusy(true); setNetError(null); netRef.current?.send({ t: "create", mode, ...o }); }}
+          onCreate={(mode, o) => { setNetBusy(true); setNetError(null); netRef.current?.create(mode, o); }}
           onJoin={(c) => { setNetBusy(true); setNetError(null); analytics.feature("mp_join"); netRef.current?.join(c); }}
           onRefresh={refreshRooms}
           onBack={() => { setScreen("menu"); }} />

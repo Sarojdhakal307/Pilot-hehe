@@ -386,9 +386,9 @@ export function Hud({ engine, settings, dimmed, showButtons, onButton }: Props) 
       </svg>
       <canvas data-k="horizon" width={360} height={360} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ display: "none", width: 300, height: 300 }} />
 
-      {/* other players' name tags */}
+      {/* name tags: up to seven other players, and simulated traffic */}
       <div>
-        {Array.from({ length: 8 }, (_, i) => (
+        {Array.from({ length: 11 }, (_, i) => (
           <div key={i} data-tag={i} className="absolute left-0 top-0 whitespace-nowrap text-center text-xs font-bold" style={{ display: "none", textShadow: "0 1px 3px #000" }}>
             <span className="rounded border-b-2 px-1.5 py-0.5 text-white" style={{ background: "rgba(0,0,0,0.45)" }} />
             <div className="mx-auto mt-0.5" style={{ width: 0, height: 0, borderLeft: "5px solid transparent", borderRight: "5px solid transparent", borderTop: "7px solid #fff" }} />

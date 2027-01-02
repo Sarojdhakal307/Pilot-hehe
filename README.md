@@ -213,7 +213,8 @@ Key decisions:
 ### Real Nepal preview
 
 `/play?flags=realWorld` loads Kathmandu to Everest at true distances instead of the compressed map
-(`?flags=-realWorld` goes back). It is unfinished: Explore only, and nothing is saved.
+(`?flags=-realWorld` goes back). It is unfinished: Explore only, alone or in a room with friends, and nothing is saved.
+The other aircraft there are simulated (their labels start with "SIM"); they are not live flights.
 
 ```bash
 pnpm world

@@ -268,3 +268,55 @@ describe("verified progress", () => {
     expect(byName("Low").title).toBeUndefined();
   });
 });
+
+describe("rooms on the two maps", () => {
+  let mgr: RoomManager;
+  beforeEach(() => { now = 1_000_000; mgr = makeManager(); });
+  const opts = { course: "phewa", laps: 1, start: "kathmandu", isPublic: true, difficulty: "pilot", teams: false, missiles: 4 } as const;
+  const far: StateTuple = [410_000, 5000, 0, 0, 0, 0, 1, 250, 0.9, 0];
+
+  it("keeps lists, quick match and joining apart", () => {
+    const a = fakeConn("Ama"), b = fakeConn("Bikash"), c = fakeConn("Chandra"), old = fakeConn("Old");
+    for (const x of [a, b, c, old]) mgr.connect(x);
+    mgr.handle(a, { t: "create", mode: "free", world: "real", ...opts });
+    const code = roomOf(a).code;
+    expect(roomOf(a).world).toBe("real");
+    mgr.handle(b, { t: "list", world: "real" });
+    expect(last(b, "list")!.rooms.map((r) => r.code)).toEqual([code]);
+    mgr.handle(old, { t: "list" });
+    expect(last(old, "list")!.rooms).toEqual([]);
+    // the classic page is sent to the other map; a page from before the two maps gets a message
+    mgr.handle(c, { t: "join", code, world: "classic" });
+    expect(last(c, "world")).toEqual({ t: "world", code, world: "real" });
+    mgr.handle(old, { t: "join", code });
+    expect(last(old, "error")!.message).toMatch(/other map/);
+    expect(c.room ?? old.room).toBeNull();
+    mgr.handle(c, { t: "quick", mode: "free", world: "classic" });
+    expect(roomOf(c).world).toBe("classic");
+    mgr.handle(b, { t: "quick", mode: "free", world: "real" });
+    expect(roomOf(b).code).toBe(code);
+  });
+
+  it("only offers free flight in the real world", () => {
+    const a = fakeConn("Ama");
+    mgr.connect(a);
+    for (const mode of ["race", "combat", "dogfight"] as const) {
+      mgr.handle(a, { t: "create", mode, world: "real", ...opts });
+      mgr.handle(a, { t: "quick", mode, world: "real" });
+    }
+    expect(a.room).toBeNull();
+    expect(last(a, "error")!.message).toMatch(/classic world/);
+  });
+
+  it("accepts the real world's far corners, and not on the classic map", () => {
+    for (const [world, seen] of [["real", 1], ["classic", 0]] as const) {
+      const a = fakeConn(`Pilot-${world}`);
+      mgr.connect(a);
+      mgr.handle(a, { t: "create", mode: "free", world, ...opts });
+      now += 50;
+      mgr.handle(a, { t: "st", ts: now, d: far });
+      mgr.tick();
+      expect(last(a, "snap")?.p.length ?? 0).toBe(seen);
+    }
+  });
+});

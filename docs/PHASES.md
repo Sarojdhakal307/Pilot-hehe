@@ -1123,8 +1123,8 @@ Planned for about 5 players at once, so the map data is served from the existing
 | R1 | Projection, world profiles, shared ground interface | ✅ |
 | R2 | Streamed terrain for Kathmandu, Lukla and Everest. Checkpoint: must run well on a real phone | Built; **phone check still open** |
 | R3 | Kathmandu and Lukla airports with real lengths and slopes; landing on slopes | ✅ |
-| R4 | Land cover, rivers, roads and buildings | Built; waiting for review |
-| R5 | Simulated air traffic; multiplayer in the real world | ⏳ |
+| R4 | Land cover, rivers, roads and buildings | ✅ |
+| R5 | Simulated air traffic; multiplayer in the real world | Built; waiting for review |
 | R6 | All of Nepal and the other main airports | ⏳ |
 | R7 | Optional: live aircraft, real weather, a short-runway plane for Lukla | ⏳ |
 
@@ -1134,7 +1134,6 @@ Planned for about 5 players at once, so the map data is served from the existing
 - `src/game/geo/worlds.ts`: the two world profiles. The real one got its terrain in R2.
 - `src/game/terrain/surface.ts`: the `Ground` and `Surface` interfaces. Physics, cameras, courses, challenges and combat use these instead of the classic height grid, so a streamed world can stand in for it.
 - **Scale:** lengths are right to within 0.7% in the Kathmandu–Everest area and 3.2% at the north and south edges. Map tiles use a spherical formula, so north–south runs about 0.5% longer than east–west. Airports will be laid out in true metres in R3.
-- **Left for later:** the multiplayer position limit is ±400 km and the real world reaches about ±414 km (R5).
 
 ### R2: streamed terrain (built, waiting for the phone check)
 
@@ -1175,7 +1174,7 @@ Not there yet: rivers, lakes and real forests (R4), other players (R5).
 
 Not there yet: a guided approach in the real world.
 
-### R4: land cover, rivers, roads and buildings (built, waiting for review)
+### R4: land cover, rivers, roads and buildings ✅
 
 - **Data:** ESA WorldCover 2021 for forest, fields, towns, bare ground, glaciers and lakes; OpenStreetMap (Geofabrik extract of 31 December 2026) for rivers, lakes, roads, taxiways, aprons and buildings. Both are credited in the guide, the site footer and the README.
 - **Files:** everything is packed into the same 2,008 map files, now 41.3 MB (28.3 MB before) under `world-data/r4-1/`. No new service, request or library. `pnpm world` takes about 2.5 minutes once the sources are downloaded.
@@ -1202,6 +1201,34 @@ Limits:
 - Small streams are left out, and minor roads are drawn wider than they are so they can be seen.
 - The map has little detail on the Tibetan side.
 - The minimap and the full map still show only terrain.
+
+### R5: air traffic and multiplayer ✅
+
+- **Traffic:** `src/game/traffic/`. Invented flights on fixed tracks: twin props between Kathmandu and Lukla, airliners in and out of Kathmandu, a helicopter between Lukla and Everest Base Camp, and airliners passing over with contrails. 21 aircraft over a 90-minute schedule. They use the mapped taxiways, aprons and runways.
+- **Simulated, and says so:** every label starts with SIM, the map legend says "simulated traffic", and the Explore screen explains it. Airline names are not used.
+- **No server cost:** each aircraft's place is worked out in the browser from the clock. In a room that is the server's clock, so everyone sees the same traffic.
+- **Rooms:** Explore rooms work in the real world, with shared jets, formation, chat and voice as before. Each room belongs to one map; lists and quick join only show rooms on yours, and an invite to the other map reloads the page there. Races and battles stay on the classic map, and the server refuses them in the real world.
+- **Limits:** the position limit is 450 km for the real world. Classic rooms keep their 400 km.
+- **Start:** friends who start together on a real runway line up one behind the other.
+
+| Check | Target | Measured |
+|---|---|---|
+| Tracks against the map's terrain | clear of the ground | at least 200 m in cruise for planes and 60 m for the helicopter; lower only for take-off and landing |
+| Same traffic for two players | identical | identical; clocks within 1 ms on one machine |
+| Two players in one room, per player | no more than classic | 3.3 KB/s down |
+| Cost of traffic, High, frame rate uncapped (development build) | small | 100 fps with, 103 without |
+| High, 1280×720, climbing away from Kathmandu (production build) | ≥ 58 fps, p99 ≤ 20 ms | 60 fps, p99 17.1 ms, longest frame 17.6 ms |
+| Low, phone-sized screen on the laptop, parked at Kathmandu | none (not a phone) | 60.1 fps, p99 17 ms |
+| Classic world, High, take-off run | unchanged | 60 fps, p99 17 ms; heights and flight identical |
+| Real phone; players on different networks | works | **not tested** |
+
+The first version drew the aircraft as instances and halved the frame rate: updating small GPU buffers every frame stalls the driver. Plain meshes and uniforms avoid that.
+
+Limits:
+
+- Nothing collides with the traffic, and it doesn't react to you: it can land on a runway you are standing on.
+- Traffic has no sound.
+- Back seats, formation, voice and reconnecting use the same code as the classic world and were not tried by hand in the real one.
 
 ---
 

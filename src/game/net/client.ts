@@ -3,9 +3,10 @@
 import { Emitter } from "../core/events";
 import { ClockSync, SnapshotBuffer } from "./interp";
 import {
-  PROTOCOL_VERSION, packState, type BattleRow, type ClientMsg, type Handoff, type RaceResult, type RoomInfo, type RoomListing,
+  PROTOCOL_VERSION, packState, type BattleRow, type ClientMsg, type Handoff, type RaceResult, type RoomInfo, type RoomListing, type RoomOptions,
   type RoomMode, type RtcData, type ServerMsg, type StateTuple, type WeaponKind, type MissileEnd,
 } from "./protocol";
+import type { WorldId } from "../geo/worlds";
 import { paintKey, type AircraftId, type PaintMod, type SkinId } from "../aircraft/catalog";
 
 export type NetStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
@@ -22,6 +23,8 @@ export interface NetEvents {
   error: string;
   /** The server closed our session (kicked by another tab, room gone). */
   left: string;
+  /** The room we asked for is on the other map. */
+  world: { code: string; world: WorldId };
   /** The socket could not be opened at all (not signed in, server down). */
   refused: void;
   // crews
@@ -88,7 +91,8 @@ export class NetClient {
   /** Our aircraft and paint, re-sent on every (re)connect. */
   private plane: { aircraft: AircraftId; skin: SkinId; mod?: PaintMod } | null = null;
 
-  constructor(url?: string) {
+  /** world: the map this page has loaded; rooms on the other one are out of reach. */
+  constructor(private readonly world: WorldId = "classic", url?: string) {
     const loc = typeof location !== "undefined" ? location : null;
     this.url = url ?? (loc ? `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}/ws` : "");
   }
@@ -142,9 +146,10 @@ export class NetClient {
   }
 
   // rooms
-  quick(mode: RoomMode): void { this.send({ t: "quick", mode }); }
-  list(): void { this.send({ t: "list" }); }
-  join(code: string): void { this.send({ t: "join", code }); }
+  quick(mode: RoomMode): void { this.send({ t: "quick", mode, world: this.world }); }
+  create(mode: RoomMode, o: RoomOptions): void { this.send({ t: "create", mode, world: this.world, ...o }); }
+  list(): void { this.send({ t: "list", world: this.world }); }
+  join(code: string): void { this.send({ t: "join", code, world: this.world }); }
   leave(): void {
     this.rejoin = null;
     this.send({ t: "leave" });
@@ -231,7 +236,7 @@ export class NetClient {
       this.setStatus("open");
       this.startPings();
       if (this.plane) this.send({ t: "plane", ...this.plane });
-      if (this.rejoin) this.send({ t: "join", code: this.rejoin });
+      if (this.rejoin) this.join(this.rejoin);
     };
     ws.onmessage = (e) => {
       if (typeof e.data !== "string") return;
@@ -351,6 +356,9 @@ export class NetClient {
         break;
       case "results":
         this.events.emit("results", m);
+        break;
+      case "world":
+        this.events.emit("world", { code: m.code, world: m.world });
         break;
       case "chat":
         this.events.emit("chat", m);

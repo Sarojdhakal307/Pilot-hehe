@@ -291,7 +291,8 @@ export interface MapContact {
   z: number;
   /** Radians, 0 = north (-Z), clockwise. */
   heading: number;
-  kind: "friend" | "enemy" | "leader" | "missile" | "threat";
+  /** traffic: simulated civil aircraft in the real world. */
+  kind: "friend" | "enemy" | "leader" | "missile" | "threat" | "traffic";
   name: string;
   color: number;
 }

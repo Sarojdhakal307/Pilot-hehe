@@ -42,6 +42,7 @@ import { runwaysWorld, runwayZones, crestLine, headingVector, type RunwayWorld }
 import { Gates } from "./race/gates";
 import { COURSES, RaceTracker, buildCourse, gateIndexFor, gridSlot, respawnPoint, type BuiltCourse, type CourseId } from "./race/courses";
 import { RemotePlayers } from "./net/remotes";
+import { Fleet } from "./traffic/fleet";
 import { GhostRecorder, ghostPose, type GhostData, type GhostPose } from "./race/ghost";
 import { TAPE_HZ, TapeRecorder, tapePose, tapeDuration, emptyPose, TF_AB, TF_GEAR, TF_GROUND, type Tape, type TapeEvent } from "./replay/tape";
 import type { ReplayCam } from "./camera/cameraRig";
@@ -248,6 +249,9 @@ export class Engine {
   private terrainUniforms: TerrainUniforms | null = null;
   /** How fast distant ground drops away (the real world is round; the classic one is flat). */
   private curve = 0;
+  /** Simulated air traffic (real world only), and its clock when flying alone (ms). */
+  private fleet: Fleet | null = null;
+  private soloClock = Date.now();
   private disposables: Array<{ dispose(): void }> = [];
   private sky!: Sky;
   private clouds!: Clouds;
@@ -701,6 +705,10 @@ export class Engine {
       this.chuteFx = new BrakeChute();
       this.scene.add(this.chuteFx.group);
       this.disposables.push(this.chuteFx);
+      this.fleet = new Fleet(hf.projection, this.runways);
+      this.fleet.curve = this.curve;
+      this.scene.add(this.fleet.group);
+      this.disposables.push(this.fleet);
     }
     const himalPlaces = this.places.filter((p) => p.kind === "himal");
     this.plumes = new SnowPlumes(this.env, puff, himalPlaces.map((p) => new THREE.Vector3(p.x, p.y, p.z)));
@@ -865,8 +873,10 @@ export class Engine {
     const r = this.runways.find((rw) => rw.id === start);
     if (r) {
       const at = this.lineUp(r);
-      x = at.x;
-      z = at.z;
+      // friends starting together line up one behind the other (the classic world keeps its one spot)
+      const queue = this.curve && this.online ? Math.max(0, this.net!.jetSlot) * (r.length < 1000 ? 18 : 40) : 0;
+      x = at.x + Math.sin(r.heading) * queue;
+      z = at.z - Math.cos(r.heading) * queue;
       heading = r.heading;
       y = hf.heightAt(x, z) + 2.3;
     } else {
@@ -1605,8 +1615,14 @@ export class Engine {
     this.syncSeat();
   }
 
+  private tagList: RemoteTag[] = [];
+  /** Other players first, then the nearest simulated traffic. Reused between calls. */
   get remoteTags(): RemoteTag[] {
-    return this.remotes.tags;
+    if (!this.fleet) return this.remotes.tags;
+    const out = this.tagList;
+    out.length = 0;
+    out.push(...this.remotes.tags, ...this.fleet.tags);
+    return out;
   }
 
   private courseCache = new Map<string, BuiltCourse>();
@@ -2442,6 +2458,12 @@ export class Engine {
     if (this.landing) this.hoops.update(this.landing.nextHoop, this.time);
     this.updateGhost(p.night);
     if (this.net) this.remotes.update(this.net, dt, this.time, p.night, cam, this.viewport.w, this.viewport.h);
+    if (this.fleet) {
+      // a room shares the server's clock, so everyone sees the same traffic; alone it stops with the pause
+      this.soloClock = this.online ? this.net!.serverNow() : this.soloClock + simDt * 1000;
+      this.fleet.update(this.soloClock, this.time, p.night, hf, cam, this.viewport.w, this.viewport.h);
+      if (this.photo) this.fleet.hideTags();
+    }
     if (this.combat?.active && this.net) {
       const trigger = this.state === "playing" && !this.battleHold && this.input.isHeld("fire");
       this.combat.update(dt, trigger, this.seat.weapons, cam, this.viewport.w, this.viewport.h, p.night);
@@ -2789,11 +2811,12 @@ export class Engine {
   private contactList: MapContact[] = [];
   /**
    * Other aircraft for the minimap and big map: friendly jets (blue), enemy jets and bandits (red),
-   * missiles. Only while flying online; the list is reused between calls.
+   * missiles (only while flying online), and the real world's simulated traffic. Reused between calls.
    */
   mapContacts(): MapContact[] {
     const out = this.contactList;
     out.length = 0;
+    this.fleet?.contacts(out);
     const net = this.net, room = net?.room;
     if (!net || !room || !net.connected) return out;
     const mine = net.jetSlot;

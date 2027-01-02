@@ -5,12 +5,13 @@
 import {
   MAX_PLAYERS, PLAYER_COLORS, ROOM_CODE_ALPHABET, SNAPSHOT_HZ, FLAG_RESPAWN, FLAG_CRASHED, PROTOCOL_VERSION, packState, crewAllowed, isBattleMode,
   type ClientMsg, type Handoff, type PlayerInfo, type RaceResult, type RoomInfo, type RoomListing, type RoomMode, type RoomPhase,
-  type RtcData, type ServerMsg, type SnapEntry, type StateTuple, type BattleRow, type RoomOptions, DEFAULT_MISSILES,
+  type RtcData, type ServerMsg, type SnapEntry, type StateTuple, type BattleRow, type RoomOptions, DEFAULT_MISSILES, CLASSIC_LIMIT,
 } from "../../game/net/protocol";
 import type { AircraftId, PaintMod, SkinId } from "../../game/aircraft/catalog";
 import type { Difficulty } from "../../game/combat/campaign";
 import { COURSES, RaceTracker, clampLaps, gateIndexFor, respawnPoint, type BuiltCourse, type CourseId } from "../../game/race/courses";
 import type { StartLocation } from "../../game/types";
+import type { WorldId } from "../../game/geo/worlds";
 import type { Ground } from "../../game/terrain/surface";
 import { Battle } from "./battle";
 import { levelFor } from "../../game/progression/levels";
@@ -142,6 +143,7 @@ export class Room {
     public difficulty: Difficulty = "pilot",
     public teams = false,
     public missiles = DEFAULT_MISSILES,
+    readonly world: WorldId = "classic",
   ) {
     this.phase = mode === "free" ? "free" : "lobby";
     this.lastActivity = deps.now();
@@ -157,7 +159,7 @@ export class Room {
 
   info(): RoomInfo {
     return {
-      code: this.code, mode: this.mode, course: this.course, laps: this.laps, start: this.start, isPublic: this.isPublic,
+      code: this.code, world: this.world, mode: this.mode, course: this.course, laps: this.laps, start: this.start, isPublic: this.isPublic,
       difficulty: this.difficulty, teams: this.teamPlay, missiles: this.missiles, phase: this.phase, hostSlot: this.hostSlot, startAt: this.startAt, endsAt: this.endsAt,
       players: [...this.players.values()].sort((a, b) => a.slot - b.slot).map((p): PlayerInfo => ({
         slot: p.slot, userId: p.conn.user.userId, name: p.conn.user.name, color: p.color, guest: p.conn.user.guest,
@@ -175,7 +177,7 @@ export class Room {
   listing(): RoomListing {
     const host = this.players.get(this.hostSlot);
     return {
-      code: this.code, mode: this.mode, course: this.course, start: this.start, difficulty: this.difficulty, teams: this.teamPlay,
+      code: this.code, world: this.world, mode: this.mode, course: this.course, start: this.start, difficulty: this.difficulty, teams: this.teamPlay,
       phase: this.phase, players: this.size, host: host?.conn.user.name ?? "",
     };
   }
@@ -593,6 +595,7 @@ export class Room {
     const p = me && this.jetOf(me);
     // only the jet's current pilot reports its state
     if (!me || !p || p.flyer !== me.slot) return;
+    if (this.world === "classic" && (Math.abs(d[0]) > CLASSIC_LIMIT || Math.abs(d[2]) > CLASSIC_LIMIT)) return;
     const now = this.deps.now();
     // the client stamps states with its estimate of server time; trust it only within a small window
     let t = Math.min(now + 50, Math.max(now - 1000, ts));
@@ -860,8 +863,8 @@ export class RoomManager {
     throw new Error("no free room codes");
   }
 
-  private create(mode: RoomMode, o: RoomOptions): Room {
-    const room = new Room(this.newCode(), mode, o.course, clampLaps(COURSES[o.course], o.laps), o.start, o.isPublic, this.deps, o.difficulty, o.teams, o.missiles);
+  private create(mode: RoomMode, o: RoomOptions, world: WorldId): Room {
+    const room = new Room(this.newCode(), mode, o.course, clampLaps(COURSES[o.course], o.laps), o.start, o.isPublic, this.deps, o.difficulty, o.teams, o.missiles, world);
     this.rooms.set(room.code, room);
     return room;
   }
@@ -901,6 +904,9 @@ export class RoomManager {
     }
     const room = conn.room;
     const err = (message: string | null) => { if (message) conn.send({ t: "error", message }); };
+    const world: WorldId = "world" in m && m.world ? m.world : "classic";
+    // races, battles and their anti-cheat are built on the classic map
+    if (world === "real" && (m.t === "quick" || m.t === "create") && m.mode !== "free") { err("Real Nepal is for exploring together. Races and battles are in the classic world."); return; }
     switch (m.t) {
       case "ping":
         conn.send({ t: "pong", c: m.c, s: this.deps.now() });
@@ -908,12 +914,12 @@ export class RoomManager {
       case "list":
         conn.send({
           t: "list",
-          rooms: [...this.rooms.values()].filter((r) => r.isPublic && r.size > 0 && r.size < MAX_PLAYERS).map((r) => r.listing()).slice(0, 30),
+          rooms: [...this.rooms.values()].filter((r) => r.isPublic && r.world === world && r.size > 0 && r.size < MAX_PLAYERS).map((r) => r.listing()).slice(0, 30),
         });
         break;
       case "quick": {
         const open = [...this.rooms.values()]
-          .filter((r) => r.isPublic && r.mode === m.mode && r.size < MAX_PLAYERS && (r.phase === "lobby" || r.phase === "free"))
+          .filter((r) => r.isPublic && r.world === world && r.mode === m.mode && r.size < MAX_PLAYERS && (r.phase === "lobby" || r.phase === "free"))
           .sort((a, b) => b.size - a.size)[0];
         if (open) this.join(conn, open);
         else {
@@ -921,17 +927,19 @@ export class RoomManager {
           const course = courses[Math.floor(Math.random() * courses.length)];
           // quick dogfights are team games: more fun with a few players than everyone for themselves
           this.join(conn, this.create(m.mode, {
-            course, laps: COURSES[course].defaultLaps, start: "pokhara-air", isPublic: true, difficulty: "pilot", teams: m.mode === "dogfight", missiles: DEFAULT_MISSILES,
-          }));
+            course, laps: COURSES[course].defaultLaps, start: world === "real" ? "kathmandu" : "pokhara-air", isPublic: true, difficulty: "pilot", teams: m.mode === "dogfight", missiles: DEFAULT_MISSILES,
+          }, world));
         }
         break;
       }
       case "create":
-        this.join(conn, this.create(m.mode, m));
+        this.join(conn, this.create(m.mode, m, world));
         break;
       case "join": {
         const r = this.rooms.get(m.code);
         if (!r) err("No room with that code. Check it and try again.");
+        else if (r.world !== world && m.world) conn.send({ t: "world", code: r.code, world: r.world });
+        else if (r.world !== world) err("That room is on the other map. Reload the page and try again.");
         else this.join(conn, r);
         break;
       }
